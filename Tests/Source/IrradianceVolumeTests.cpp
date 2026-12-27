@@ -386,21 +386,26 @@ TEST_SUITE("IrradianceVolume")
 		add("Lamp on the crate", crate).AddComponent<PointLightComponent>();
 		add("Hero").AddComponent<CharacterControllerComponent>();
 		add("Dancer").AddComponent<AnimatorComponent>();
-		add("Fan").AddComponent<PropertyAnimationComponent>();
+		add("Fan").AddComponent<PropertyAnimationComponent>().Tracks.emplace_back();
+		// Follows a bone of an entity it is no child of.
+		add("Lantern").AddComponent<BoneAttachmentComponent>().Target = scene->FindEntityByName("Dancer").GetUUID();
+		// A timeline moves the door, not the entity that holds it.
+		add("Door");
+		add("Director").AddComponent<PropertyAnimationComponent>().Tracks.emplace_back().Target = scene->FindEntityByName("Door").GetUUID();
 		add("Mist").AddComponent<FogComponent>();
 		Entity ship = add("Ship");
 		ship.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
 		add("Hull", ship);
 		add("Cabin", ship).AddComponent<IrradianceVolumeComponent>();
 		add("Ball", ship).AddComponent<RigidBodyComponent>().Type = RigidBodyType::Dynamic;
-		CHECK(PrepareBakeScene(*scene) == 6);
+		CHECK(PrepareBakeScene(*scene) == 8);
 		std::string left;
 		for (Entity entity : scene->GetAllEntitiesOrdered())
 		{
 			left += entity.GetName() + ",";
 			CHECK_FALSE(entity.HasComponent<FogComponent>());
 		}
-		CHECK(left == "Floor,Mist,Ship,Hull,Cabin,");
+		CHECK(left == "Floor,Director,Mist,Ship,Hull,Cabin,");
 	}
 
 	TEST_CASE("lighting.bake writes a file per volume beside the scene and points the volumes at them")

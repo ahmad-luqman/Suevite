@@ -153,8 +153,8 @@ and `project.validate` tell which volumes are not baked or have changed size sin
 
 **The light is baked, so it stays as it was.** Bake again after changing lights, the sky, materials or the level; nothing
 notices those changes by itself. A lamp that is switched off in the game keeps its indirect light. Direct light and shadows are
-not baked and still follow every light. Things that move (dynamic and kinematic bodies, character controllers, and entities with
-an `Animator` or `PropertyAnimation`, with their children) are lit by the probes but leave no light or shadow in them. A volume
+not baked and still follow every light. Things that move (dynamic and kinematic bodies, character controllers, entities with
+an `Animator` or `BoneAttachment`, and what a `PropertyAnimation` animates, with their children) are lit by the probes but leave no light or shadow in them. A volume
 under a moving entity, such as a ship, is baked with it and moves along. What a script moves without any of these is baked where it stands.
 
 **Place volumes** so that the box ends at the room's walls, or a little inside them. Each probe lies in the middle of a cell, so none

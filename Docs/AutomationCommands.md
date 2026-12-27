@@ -2302,7 +2302,7 @@ Queues one Unicode scalar value for the focused text input this frame. Rejects C
 
 ### `lighting.bake`
 
-Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pictures what lights and sky make of the scene's lasting surfaces from each probe, writes a .bprobes file per volume into '<scene>_Lighting/' beside the scene and sets the volumes' Probes (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities. Run it again after changing lights, sky, surfaces or volumes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts; invalidProbes lie inside geometry and light nothing.
+Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pictures what lights and sky make of the scene's lasting surfaces from each probe, writes a .bprobes file per volume into '<scene>_Lighting/' beside the scene and sets the volumes' Probes (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities and what is attached to their bones. Run it again after changing lights, sky, surfaces or volumes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts; invalidProbes lie inside geometry and light nothing.
 
 | Parameter | Type / description |
 |-----------|--------------------|
