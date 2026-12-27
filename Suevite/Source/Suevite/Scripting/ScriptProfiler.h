@@ -68,6 +68,8 @@ namespace Suevite {
 		void BeginFrame();
 		// Never while a script runs.
 		void Reset();
+		// Time the running calls did not take: a debugger held them.
+		void Exclude(std::chrono::nanoseconds time);
 		ScriptProfile GetTotals() const;
 		// Null until RecentFrames frames ran with the overlay reading.
 		const std::optional<ScriptProfile>& GetRecent() const { return m_Recent; }
@@ -141,6 +143,8 @@ namespace Suevite {
 		std::chrono::steady_clock::time_point m_Start;
 		std::chrono::nanoseconds m_Nested{};
 		ProfileZone m_Zone;
+
+		friend class ScriptProfiler;
 	};
 
 	// {frames, ms, msPerFrame, scripts, callbacks} (see script.profile), with at most `limit` callbacks; `omitted` counts the rest.

@@ -76,18 +76,18 @@ namespace Suevite {
 		return registry.HandleRequest(session, parsed).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 	}
 
-	std::string AutomationConnection::ShutdownResponse(const std::string& line) const
+	std::string AutomationConnection::RefusalResponse(const std::string& line, const std::string& reason) const
 	{
 		const nlohmann::json parsed = ParseJson(line);
 		if (SelectProtocol(line, parsed) == Protocol::Mcp)
 		{
-			// Shutdown cannot turn a notification or a client response into a server reply.
+			// A refusal cannot turn a notification or a client response into a server reply.
 			if (parsed.is_object() && (!parsed.contains("id") || (!parsed.contains("method") && (parsed.contains("result") || parsed.contains("error")))))
 				return "";
 			const nlohmann::json id = parsed.is_object() ? parsed.value("id", nlohmann::json()) : nlohmann::json();
-			return McpServer::Error(id.is_string() || id.is_number_integer() ? id : nlohmann::json(), -32603, "editor is shutting down").dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+			return McpServer::Error(id.is_string() || id.is_number_integer() ? id : nlohmann::json(), -32603, reason).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 		}
-		return R"({"ok":false,"error":"editor is shutting down"})";
+		return nlohmann::json{ { "ok", false }, { "error", reason } }.dump();
 	}
 
 }

@@ -88,6 +88,12 @@ namespace Suevite {
 		m_Recent.reset();
 	}
 
+	void ScriptProfiler::Exclude(std::chrono::nanoseconds time)
+	{
+		for (ScriptCallTimer* timer = m_Current; timer; timer = timer->m_Parent)
+			timer->m_Start += std::chrono::duration_cast<std::chrono::steady_clock::duration>(time);
+	}
+
 	ScriptProfiler::Row& ScriptProfiler::FindRow(const Key& key)
 	{
 		if (const auto it = m_Rows.find(key); it != m_Rows.end())

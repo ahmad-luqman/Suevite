@@ -14,13 +14,14 @@ Only the newest release gets fixes.
   are fuzzed (`Tests/Fuzz`).
 - A Lua script that runs native code or other programs, or reads or changes data outside the project and its saved data.
   (It may name an image, a model or a sound outside the project, which the engine then loads, but cannot read what is in it.)
-- A web page, or another user of the computer, that can run commands in the editor's automation server.
+- A web page, or another user of the computer, that can run commands in the editor's automation server or its
+  script debugger.
 
 ## What does not
 
-- Programs on your own computer using the automation server. It listens only on this computer and wants an
-  access token, but the token is in a file that every program you run yourself can read ([MCP.md](Docs/MCP.md)). Start the
-  editor with `--no-server` to turn the server off.
+- Programs on your own computer using the automation server or the script debugger. They listen only on this computer and want
+  an access token, but the token is in a file that every program you run yourself can read ([MCP.md](Docs/MCP.md)). Start the
+  editor with `--no-server` to turn both off.
 - Another user of the computer keeping the server's only connection busy. Without the token they can block it, not use it.
 - A Lua script in an exported game that never returns, and so freezes that game. The editor and the CLI stop such scripts.
 - Cheating in multiplayer games beyond what [Networking.md](Docs/Networking.md) says the host checks.

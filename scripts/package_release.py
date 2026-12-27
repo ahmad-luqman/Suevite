@@ -49,6 +49,8 @@ import sys
 import tarfile
 import tempfile
 
+from package_vscode import package_extension
+
 ROOT = Path(__file__).resolve().parent.parent
 EXE = ".exe" if sys.platform == "win32" else ""
 SMOKE_TEST_FRAMES = 60
@@ -304,9 +306,11 @@ def package_engine(build, stage, output, name, options, target, env):
         # The folder: every executable and library bin/ holds.
         sign_windows([bin_dir], target)
     shutil.copytree(ROOT / "Docs", folder / "Docs", ignore=IGNORED)
-    # Connects MCP clients to the running editor (Docs/MCP.md).
+    # Connect MCP clients and debuggers to the running editor (Docs/MCP.md, Docs/Debugging.md).
     (folder / "scripts").mkdir()
-    shutil.copy2(ROOT / "scripts" / "mcp_editor.py", folder / "scripts")
+    for script in ("mcp_editor.py", "dap_editor.py"):
+        shutil.copy2(ROOT / "scripts" / script, folder / "scripts")
+    package_extension(folder / "Tools")
     shutil.copytree(ROOT / "Samples", folder / "Samples", ignore=IGNORED)
     for document in ("LICENSE", "THIRD_PARTY_NOTICES.txt"):
         shutil.copy2(ROOT / document, folder)

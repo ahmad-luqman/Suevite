@@ -1,0 +1,5 @@
+Content-Length: 93
+
+{"seq": 1, "type": "request", "command": "initialize", "arguments": {"linesStartAt1": false}}Content-Length: 83
+
+{"seq": 1, "type": "request", "command": "attach", "arguments": {"token": "token"}}

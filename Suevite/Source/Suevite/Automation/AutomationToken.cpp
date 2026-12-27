@@ -31,6 +31,16 @@ namespace Suevite {
 		return token;
 	}
 
+	bool AutomationToken::Matches(std::string_view sent, std::string_view token)
+	{
+		if (token.empty() || sent.size() != token.size())
+			return false;
+		unsigned difference = 0;
+		for (size_t i = 0; i < sent.size(); i++)
+			difference |= static_cast<unsigned char>(sent[i]) ^ static_cast<unsigned char>(token[i]);
+		return difference == 0;
+	}
+
 	std::optional<std::filesystem::path> AutomationToken::GetFile(uint16_t port, std::string& outError)
 	{
 		const auto directory = EditorPreferences::GetDirectory(outError);

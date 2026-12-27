@@ -96,7 +96,7 @@ namespace Suevite {
 		ScriptCallBudget(const ScriptCallBudget&) = delete;
 		ScriptCallBudget& operator=(const ScriptCallBudget&) = delete;
 
-		// limit 0 changes nothing. Call once on a new state with its base library open, whose xpcall it replaces, before the state
+		// limit 0 stops nothing. Call once on a new state with its base library open, whose xpcall it replaces, before the state
 		// has coroutines, which inherit the hook. The budget must outlive the state.
 		void Install(sol::state& lua, uint32_t limit);
 
@@ -105,6 +105,29 @@ namespace Suevite {
 		bool IsSpent() const { return m_Stop != nullptr; }
 		// Why and where it ran out (ScriptErrorText); of use while IsSpent.
 		const std::string& GetStopText() const { return m_StopText; }
+
+		// The budget of the state that `thread` belongs to.
+		static ScriptCallBudget& Get(lua_State* thread);
+		// Whether the hook also reports each line to ScriptDebugger: Lua has one hook per thread, so this one serves both. Threads
+		// get it from ApplyHook, those made later from the thread that makes them, and others at their next firing.
+		void SetDebugged(bool debugged) { m_Debugged = debugged; }
+		void ApplyHook(lua_State* thread) const;
+
+		// Code that a debugger runs inside a stopped call: the call pays for none of it, and is not spent meanwhile.
+		class Exemption
+		{
+		public:
+			explicit Exemption(ScriptCallBudget& budget);
+			~Exemption();
+			Exemption(const Exemption&) = delete;
+			Exemption& operator=(const Exemption&) = delete;
+
+		private:
+			ScriptCallBudget& m_Budget;
+			uint64_t m_Instructions;
+			const char* m_Stop;
+			std::string m_StopText;
+		};
 
 	private:
 		SV_NOINLINE static void OnInstructions(lua_State* state, lua_Debug* debug);
@@ -126,6 +149,7 @@ namespace Suevite {
 		int m_HeapLimitKilobytes = 0;
 		int m_HookPeriod = 0;
 		uint32_t m_Depth = 0;
+		bool m_Debugged = false;
 		uint64_t m_Instructions = 0;
 		int m_HeapAtEntryKilobytes = 0;
 		// Heap size at which to look closer: garbage counts until a collection says otherwise.

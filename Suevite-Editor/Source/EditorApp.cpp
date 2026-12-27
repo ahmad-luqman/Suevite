@@ -16,10 +16,10 @@ namespace Suevite {
 		}
 	};
 
-	// SueviteEditor [--project <dir>] [--port <n> | --no-server]
+	// SueviteEditor [--project <dir>] [--port <n> | --no-server] [--debug-port <n>]
 	Application* CreateApplication(const ApplicationCommandLineArgs& args)
 	{
-		const CommandLine commandLine(args.Arguments, { "project", "port", "gpu" });
+		const CommandLine commandLine(args.Arguments, { "project", "port", "debug-port", "gpu" });
 		for (const std::string& error : commandLine.GetErrors())
 			SV_CORE_ERROR("{}", error);
 
@@ -33,6 +33,14 @@ namespace Suevite {
 			SV_CORE_ERROR("--port must be in [0, 65535]");
 			return nullptr;
 		}
+		// Next to the automation port, so that two editors with ports of their own need no more options.
+		const int64_t debugPort = commandLine.GetInteger("debug-port").value_or(commandLine.HasFlag("no-server") || port == 0 || port == 65535 ? 0 : port + 1);
+		if (debugPort < 0 || debugPort > 65535)
+		{
+			SV_CORE_ERROR("--debug-port must be in [0, 65535]");
+			return nullptr;
+		}
+		options.DebugPort = static_cast<uint16_t>(debugPort);
 		options.AutomationPort = commandLine.HasFlag("no-server") ? 0 : static_cast<uint16_t>(port);
 
 		ApplicationSpecification specification;

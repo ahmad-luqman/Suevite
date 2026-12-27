@@ -54,6 +54,10 @@ In development.
   script caught have a call stack too. `scriptError` events carry it apart from the message, in `traceback`.
 - **A script profiler:** `script.profile` and the statistics overlay show which script callbacks take the time, and Tracy builds
   show each call as a zone ([how to use it](Docs/ScriptingAPI.md#finding-slow-scripts)).
+- **A Lua debugger in the editor:** breakpoints (with conditions, hit counts and log messages), stepping, variables, expressions,
+  and a stop where a script error is raised. It comes with a VS Code extension, and with `scripts/dap_editor.py` for agents and
+  other editors ([Debugging.md](Docs/Debugging.md)). The editor listens on one more local port for it, 7421 by default, behind
+  an access token; `--debug-port 0` turns it off.
 - **An agent benchmark** in [Benchmarks/Agents](Benchmarks/Agents/README.md): an agent builds the same six games in Suevite and
   Godot, and a program plays and scores them. It has no results yet.
 - The repository moved to [github.com/ahmad-luqman/Suevite](https://github.com/ahmad-luqman/Suevite). Links to the old

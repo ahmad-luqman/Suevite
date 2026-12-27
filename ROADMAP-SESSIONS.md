@@ -5,7 +5,7 @@ sessions retained for reference. The order follows the roadmap's priorities (P0 
 P2 scale, P3 debugging and editor workflow, P4 rendering, P5 gameplay systems, P6 follow-ups), adjusted so that work a
 later session depends on comes first. Sessions 1–24 were planned against the earlier roadmap; sessions 26 onward follow
 the maturity assessment (`Docs/MaturityAssessment.md`) and the scope settled in `ROADMAP.md`.
-Updated on 26 December 2026: sessions 1–35 have shipped, and session 36 is next.
+Updated on 27 December 2026: sessions 1–38 have shipped, and session 39 is next.
 
 Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or more.
 
@@ -48,7 +48,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 35 | **Scale II** ✅ | A GPU suballocator, memory budget and eviction, `Scene.Load` releasing unused assets (M); importance-based light selection past 256 point lights (S) | Shipped in three PRs from [PR #111](https://github.com/ahmad-luqman/Suevite/pull/111) on: past the light budget the most important lights in view are drawn, meshes and textures share GPU heaps within a budget (`GpuMemoryBudget`, or the driver's) and idle ones are evicted, and a scene load releases what only the old scene used. |
 | 36 | **Occlusion culling** ✅ | GPU two-phase HZB culling or CPU culling against baked occluders, chosen from the session 34 profile (L) | Neither: a software depth buffer on the CPU, drawn every frame from the largest opaque meshes, hides meshes, lights and sun shadow casters without baking or changing a pixel. The [level benchmark](Tests/Benchmarks/README.md)'s frame takes 43% of the time. |
 | 37 | **Script debugging** ✅ | Lua stack traces on every protected call (S); a per-script and per-callback Lua profiler with Tracy zones (M) | Shipped in [PR #115](https://github.com/ahmad-luqman/Suevite/pull/115). Most errors had a trace by then, from sol2; they now share one message handler and one form, and metamethods, caught endless loops and errors that are not text have one too. `script.profile`, the stats overlay and Tracy show the time per callback. |
-| 38 | **Lua debugger** | A Debug Adapter Protocol server in the editor, for VS Code and agents (L) | P3. Builds on session 37's error paths. |
+| 38 | **Lua debugger** ✅ | A Debug Adapter Protocol server in the editor, for VS Code and agents (L) | Shipped in [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116): breakpoints with conditions, hit counts and log messages, stepping through calls and coroutines, variables, expressions and a stop at uncaught errors ([Docs/Debugging.md](Docs/Debugging.md)), with a VS Code extension and `scripts/dap_editor.py` for agents and other editors. Exported games have no debugger. |
 | 39 | **Editor workflow** | Search, copy/paste, OS file drop, GUI rename and move (M); a curve and dope-sheet editor and free graph node placement (M) | P3. |
 | 40 | **Custom shaders** | User materials with their own GLSL fragment code against a documented interface, errors in `project.validate` (L) | P4, first among rendering items: teams cannot work around its absence. |
 | 41 | **Fog** | Height fog, then froxel volumetric fog lit by the clustered lights and shadows (M) | P4. Volumetric fog can reuse the clustered light lists. |
@@ -66,14 +66,14 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
     overflow reporting and temporary memory sized from capacity, an instruction limit for scripts in the editor and the
     CLI, non-JSON connections closed by the editor server, and undecodable clips refused by `project.validate`. Its
     residuals were in sessions 30 and 32.
-- **Shipped in sessions:** sessions 1–37, the last nineteen in [PR #68](https://github.com/ahmad-luqman/Suevite/pull/68), [#69](https://github.com/ahmad-luqman/Suevite/pull/69),
+- **Shipped in sessions:** sessions 1–38, the last twenty in [PR #68](https://github.com/ahmad-luqman/Suevite/pull/68), [#69](https://github.com/ahmad-luqman/Suevite/pull/69),
   [#70](https://github.com/ahmad-luqman/Suevite/pull/70), [#71](https://github.com/ahmad-luqman/Suevite/pull/71),
   [#72](https://github.com/ahmad-luqman/Suevite/pull/72), [#73](https://github.com/ahmad-luqman/Suevite/pull/73),
   [#75](https://github.com/ahmad-luqman/Suevite/pull/75), [#78](https://github.com/ahmad-luqman/Suevite/pull/78), [#79](https://github.com/ahmad-luqman/Suevite/pull/79), [#80](https://github.com/ahmad-luqman/Suevite/pull/80),
-  the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114) and [#115](https://github.com/ahmad-luqman/Suevite/pull/115).
+  the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** the Lua debugger (session 38), or the networking session gaps.
+- **Next:** the editor workflow (session 39), or the networking session gaps.
 
 ## Later (one session each)
 

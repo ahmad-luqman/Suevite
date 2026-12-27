@@ -1,0 +1,10 @@
+Content-Type: x
+Content-Length: 99
+
+{"seq": 1, "type": "request", "command": "stackTrace", "arguments": {"startFrame": 0, "levels": 2}}Content-Length: 93
+
+{"seq": 1, "type": "request", "command": "variables", "arguments": {"variablesReference": 1}}Content-Length: 79
+
+{"seq": 1, "type": "request", "command": "scopes", "arguments": {"frameId": 1}}Content-Length: 71
+
+{"seq": 1, "type": "request", "command": "disconnect", "arguments": {}}

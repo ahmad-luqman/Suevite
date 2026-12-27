@@ -277,20 +277,20 @@ TEST_CASE("Automation connections select, retain and reset their protocol withou
 	CHECK(connection.HandleRequest(registry, session, R"({"jsonrpc":"2.0","method":"notifications/initialized"})").empty());
 	CHECK(ParseJson(connection.HandleRequest(registry, session, Request("tools/list").dump()))["result"]["tools"].size() == registry.GetCommands().size());
 	CHECK(ParseJson(connection.HandleRequest(registry, session, R"({"command":"scene.info"})"))["error"]["code"] == -32600);
-	const auto shutdown = ParseJson(connection.ShutdownResponse(Request("ping").dump()));
+	const auto shutdown = ParseJson(connection.RefusalResponse(Request("ping").dump(), "editor is shutting down"));
 	CHECK(shutdown["jsonrpc"] == "2.0");
 	CHECK(shutdown["id"] == 7);
 	CHECK(shutdown["error"]["code"] == -32603);
-	CHECK(connection.ShutdownResponse(R"({"jsonrpc":"2.0","method":"notifications/initialized"})").empty());
-	CHECK(connection.ShutdownResponse(R"({"jsonrpc":"2.0","id":null,"error":{}})").empty());
+	CHECK(connection.RefusalResponse(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", "editor is shutting down").empty());
+	CHECK(connection.RefusalResponse(R"({"jsonrpc":"2.0","id":null,"error":{}})", "editor is shutting down").empty());
 	AutomationConnection fresh;
-	CHECK(ParseJson(fresh.ShutdownResponse(Request("ping").dump()))["id"] == 7);
+	CHECK(ParseJson(fresh.RefusalResponse(Request("ping").dump(), "editor is shutting down"))["id"] == 7);
 	CHECK(ParseJson(fresh.HandleRequest(registry, session, Request("tools/list").dump()))["error"]["code"] == -32600);
 	AutomationConnection legacy;
 	CHECK(ParseJson(legacy.HandleRequest(registry, session, "{bad}"))["ok"] == false);
 	CHECK(ParseJson(legacy.HandleRequest(registry, session, R"({"command":"scene.info"})"))["ok"] == true);
 	CHECK(legacy.HandleRequest(registry, session, "").empty());
-	CHECK(ParseJson(legacy.ShutdownResponse("{}"))["ok"] == false);
+	CHECK(ParseJson(legacy.RefusalResponse("{}", "editor is shutting down"))["ok"] == false);
 	CHECK(ParseJson(legacy.HandleRequest(registry, session, Request("ping").dump()))["ok"] == false);
 }
 

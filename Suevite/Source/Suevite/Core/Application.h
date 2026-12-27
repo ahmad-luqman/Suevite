@@ -81,6 +81,10 @@ namespace Suevite {
 		void OnEvent(Event& event);
 
 		// Queues work to run on the main thread at the start of the next frame (thread-safe).
+		// For work that holds the main thread for as long as someone likes (a stopped script): keeps the window answering the system.
+		// Key and button releases reach Input, so nothing stays held down; other events are dropped, as no layer expects one in the
+		// middle of an update. False once the user closed the window, which ends the application after the current frame.
+		bool PollEventsWhileBlocked();
 		void SubmitToMainThread(std::function<void()> function);
 
 		bool IsHeadless() const { return m_Specification.Headless; }

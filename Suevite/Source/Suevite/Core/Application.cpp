@@ -125,6 +125,22 @@ namespace Suevite {
 		m_Running = false;
 	}
 
+	bool Application::PollEventsWhileBlocked()
+	{
+		if (m_Window)
+		{
+			m_Window->SetEventCallback([this](Event& event) {
+				if (event.GetEventType() == EventType::KeyReleased || event.GetEventType() == EventType::MouseButtonReleased)
+					Input::OnEvent(event);
+				else if (event.GetEventType() == EventType::WindowClose)
+					m_Running = false;
+			});
+			m_Window->PollEvents();
+			m_Window->SetEventCallback(SV_BIND_EVENT_FN(Application::OnEvent));
+		}
+		return m_Running;
+	}
+
 	void Application::SubmitToMainThread(std::function<void()> function)
 	{
 		std::scoped_lock lock(m_MainThreadQueueMutex);

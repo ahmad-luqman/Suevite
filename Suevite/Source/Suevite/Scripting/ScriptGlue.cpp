@@ -21,6 +21,7 @@
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scripting/LuaJson.h"
+#include "Suevite/Scripting/ScriptDebugger.h"
 #include "Suevite/Scripting/ScriptEngine.h"
 #include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptEvents.h"
@@ -48,6 +49,8 @@ namespace Suevite {
 
 	void ScriptCallBudget::Install(sol::state& lua, uint32_t limit)
 	{
+		// Coroutines copy this space from the main state, so the hook reaches the budget from any of them.
+		*static_cast<ScriptCallBudget**>(lua_getextraspace(lua.lua_state())) = this;
 		if (limit == 0)
 			return;
 		// Past these a coroutine's count: one that ends before its first firing charges nothing, as a new thread starts a new
@@ -65,10 +68,34 @@ namespace Suevite {
 		constexpr std::string_view Advice = "without returning (an endless loop?); project.set scriptInstructionLimit changes the limit, 0 removes it";
 		m_InstructionStop = fmt::format("ran {} instructions {}", limit, Advice);
 		m_HeapStop = fmt::format("kept {} MiB more on the Lua heap {}", m_HeapLimitKilobytes / 1024, Advice);
-		// Coroutines copy this space from the main state, so the hook reaches the budget from any of them.
-		*static_cast<ScriptCallBudget**>(lua_getextraspace(m_State)) = this;
-		lua_sethook(m_State, &OnInstructions, LUA_MASKCOUNT, m_HookPeriod);
+		ApplyHook(m_State);
 		lua_register(m_State, "xpcall", &ProtectedCall);
+	}
+
+	ScriptCallBudget& ScriptCallBudget::Get(lua_State* thread)
+	{
+		return **static_cast<ScriptCallBudget**>(lua_getextraspace(thread));
+	}
+
+	void ScriptCallBudget::ApplyHook(lua_State* thread) const
+	{
+		const int mask = (m_State ? LUA_MASKCOUNT : 0) | (m_Debugged ? LUA_MASKLINE : 0);
+		lua_sethook(thread, mask != 0 ? &OnInstructions : nullptr, mask, m_HookPeriod);
+	}
+
+	ScriptCallBudget::Exemption::Exemption(ScriptCallBudget& budget)
+		: m_Budget(budget)
+		, m_Instructions(std::exchange(budget.m_Instructions, 0))
+		, m_Stop(std::exchange(budget.m_Stop, nullptr))
+		, m_StopText(budget.m_StopText)
+	{
+	}
+
+	ScriptCallBudget::Exemption::~Exemption()
+	{
+		m_Budget.m_Instructions = m_Instructions;
+		m_Budget.m_Stop = m_Stop;
+		m_Budget.m_StopText = std::move(m_StopText);
 	}
 
 	void ScriptCallBudget::Enter()
@@ -82,8 +109,11 @@ namespace Suevite {
 
 	void ScriptCallBudget::Leave()
 	{
-		if (--m_Depth == 0)
-			m_Stop = nullptr;
+		if (--m_Depth != 0)
+			return;
+		m_Stop = nullptr;
+		if (m_Debugged)
+			ScriptDebugger::OnCallEnded(*this);
 	}
 
 	void ScriptCallBudget::Charge(lua_State* state, int instructions)
@@ -111,12 +141,22 @@ namespace Suevite {
 	}
 
 	// Raising longjmps out of this frame, which must hold no C++ object (on MSVC that runs their destructors twice).
-	void ScriptCallBudget::OnInstructions(lua_State* state, lua_Debug*)
+	void ScriptCallBudget::OnInstructions(lua_State* state, lua_Debug* debug)
 	{
-		ScriptCallBudget& budget = **static_cast<ScriptCallBudget**>(lua_getextraspace(state));
+		ScriptCallBudget& budget = Get(state);
+		if (debug->event == LUA_HOOKLINE)
+		{
+			// Detaching reached the threads it knew.
+			if (budget.m_Debugged)
+				ScriptDebugger::OnLine(state, debug->currentline);
+			else
+				budget.ApplyHook(state);
+			return;
+		}
 		const int period = lua_gethookcount(state);
-		if (period != budget.m_HookPeriod)
-			lua_sethook(state, &OnInstructions, LUA_MASKCOUNT, budget.m_HookPeriod);
+		const bool debugged = (lua_gethookmask(state) & LUA_MASKLINE) != 0;
+		if (period != budget.m_HookPeriod || debugged != budget.m_Debugged)
+			budget.ApplyHook(state);
 		// Lua code outside a scope has no handler, so an error there would end the process.
 		if (budget.m_Depth == 0)
 			return;
@@ -135,7 +175,7 @@ namespace Suevite {
 		// This thread now stops at every instruction until the call ends, and another at its next firing: a pcall in the
 		// script catches one error, and the next instruction outside it raises the next, so a loop around pcall cannot outlast
 		// the limit. Level 0: a hook has no frame of its own, so that is the running function.
-		lua_sethook(state, &OnInstructions, LUA_MASKCOUNT, 1);
+		lua_sethook(state, &OnInstructions, LUA_MASKCOUNT | (budget.m_Debugged ? LUA_MASKLINE : 0), 1);
 		luaL_where(state, 0);
 		lua_pushstring(state, budget.m_Stop);
 		lua_concat(state, 2);
@@ -146,7 +186,7 @@ namespace Suevite {
 	// never returned would hang the host. The call has failed whatever the handler would say.
 	int ScriptCallBudget::HandleMessage(lua_State* state)
 	{
-		const ScriptCallBudget& budget = **static_cast<ScriptCallBudget**>(lua_getextraspace(state));
+		const ScriptCallBudget& budget = Get(state);
 		if (budget.IsSpent())
 			return 1;
 		lua_pushvalue(state, lua_upvalueindex(1));
