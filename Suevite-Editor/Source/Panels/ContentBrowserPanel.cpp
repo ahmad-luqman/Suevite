@@ -13,6 +13,7 @@
 #include "Suevite/Animation/AnimationJointMap.h"
 #include "Suevite/Animation/AnimationMask.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshSource.h"
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/Log.h"
@@ -90,6 +91,8 @@ return %s
 				return "[PFB]";
 			if (extension == MaterialAsset::Extension)
 				return "[MAT]";
+			if (extension == SurfaceShaderCompiler::Extension || extension == SurfaceShaderCompiler::IncludeExtension)
+				return "[SHD]";
 			if (extension == ".lua")
 				return "[LUA]";
 			if (extension == ".gltf" || extension == ".glb")
@@ -163,6 +166,11 @@ return %s
 				m_NewItem = NewItem::Material;
 				m_NewItemName = "NewMaterial";
 			}
+			if (ImGui::MenuItem("New Surface Shader..."))
+			{
+				m_NewItem = NewItem::Shader;
+				m_NewItemName = "NewShader";
+			}
 			if (ImGui::MenuItem("New Animation Mask..."))
 			{
 				m_NewItem = NewItem::AnimationMask;
@@ -196,6 +204,8 @@ return %s
 				label = "Script name:";
 			else if (m_NewItem == NewItem::Material)
 				label = "Material name:";
+			else if (m_NewItem == NewItem::Shader)
+				label = "Surface shader name:";
 			else if (m_NewItem == NewItem::AnimationMask)
 				label = "Animation mask name:";
 			else if (m_NewItem == NewItem::JointMap)
@@ -210,6 +220,8 @@ return %s
 				jointAssetPath = JointAssetEdit::MakeNewAssetPath(m_CurrentDirectory, m_NewItemName, m_NewItem == NewItem::AnimationMask ? AnimationMask::Extension : AnimationJointMap::Extension, nameProblem);
 			else if (m_NewItem == NewItem::Script && FileSystem::Exists(m_CurrentDirectory / FileSystem::PathFromUtf8(m_NewItemName + ".lua")))
 				nameProblem = "'" + m_NewItemName + ".lua' already exists";
+			else if (m_NewItem == NewItem::Shader && FileSystem::Exists(m_CurrentDirectory / FileSystem::PathFromUtf8(m_NewItemName + std::string(SurfaceShaderCompiler::Extension))))
+				nameProblem = "'" + m_NewItemName + std::string(SurfaceShaderCompiler::Extension) + "' already exists";
 			// A material's name must already be a safe file name on every platform (no device names such as CON).
 			const bool valid = jointAsset ? jointAssetPath.has_value() : nameProblem.empty() && !m_NewItemName.empty() && m_NewItemName.find_first_of("/\\.:") == std::string::npos && (m_NewItem != NewItem::Material || MaterialAsset::MakeFileName(m_NewItemName) == m_NewItemName);
 			if (!nameProblem.empty())
@@ -229,6 +241,9 @@ return %s
 							OnOpenAsset(path);
 						break;
 					}
+					case NewItem::Shader:
+						m_Context.Execute("asset.write", { { "path", Project::MakeRelative(m_CurrentDirectory / FileSystem::PathFromUtf8(m_NewItemName + std::string(SurfaceShaderCompiler::Extension))) }, { "content", std::string(SurfaceShaderCompiler::Template) } });
+						break;
 					case NewItem::AnimationMask:
 					case NewItem::JointMap:
 						// An empty list is a valid file of either kind.

@@ -2,6 +2,7 @@
 
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/Log.h"
 #include "Suevite/Core/Profiler.h"
@@ -251,6 +252,30 @@ namespace Suevite {
 			std::array<glm::vec4, 2 * MaterialTextureSlotCount> UVRows; // Common.glsl MaterialData::UVRows
 		};
 		static_assert(sizeof(GpuMaterialData) == 368);
+		// A surface shader's parameters are the UVRows of a record of their own, right after the material's (Surface.glsl).
+		static_assert(SurfaceShader::MaxParameters <= 2 * MaterialTextureSlotCount);
+
+		// Set 1's textures: the material's own, then its surface shader's (null without one).
+		constexpr size_t MaterialSetTextureCount = MaterialTextureSlotCount + SurfaceShader::MaxTextures;
+		// Slots of the material's own textures in set 1 (Material.glsl), by MaterialTextureSlot; slot 5 is the sampler.
+		constexpr uint32_t MaterialTextureBindings[] = { 0, 1, 2, 3, 4, 6, 7, 8, 9 };
+		static_assert(std::size(MaterialTextureBindings) == MaterialTextureSlotCount);
+		constexpr uint32_t FirstSurfaceTextureBinding = 10;
+
+		// What a surface shader draws with. Made before the frame's first pass, so that one which cannot be made falls back.
+		struct SurfacePipelines
+		{
+			// Keeps the key of Impl::Surfaces alive.
+			Ref<const SurfaceShader> Shader;
+			std::string Key;
+			std::array<nvrhi::ShaderHandle, SurfaceShader::PassCount> Modules;
+			// By sidedness; reset with the targets.
+			nvrhi::GraphicsPipelineHandle Prepass[2], Opaque[2], Transparent[2], Pick[2];
+			// Alpha-tested shadows: directional, local.
+			nvrhi::GraphicsPipelineHandle Shadow[2];
+			bool Failed = false;
+			uint64_t LastUsed = 0;
+		};
 
 		// Two affine rows per map: [cos*sx, -sin*sy, offset.x, texCoord] and [sin*sx, cos*sy, offset.y, 0], the
 		// glTF KHR_texture_transform T*R*S. The first row's w selects UV0/UV1 in MaterialUV.
@@ -327,6 +352,8 @@ namespace Suevite {
 			uint32_t BatchOrder = 0;
 			uint32_t Source = 0; // SceneMeshes::GetSources; one per Mesh.
 			nvrhi::IBindingSet* MaterialSet = nullptr;
+			// Null for the engine's own surface.
+			const SurfacePipelines* Surface = nullptr;
 			// The mesh's morph binding set (or the shared empty one). One per Mesh, so DrawBatchKey needs no entry for it.
 			nvrhi::IBindingSet* MorphSet = nullptr;
 			bool Blend = false;
@@ -338,7 +365,7 @@ namespace Suevite {
 			AABB WorldBounds;
 			// The shadow maps the item is drawn into, one bit per map: cascades first, then local maps.
 			ShadowMapMask Shadows;
-			DrawBatchKey Key() const { return { Mesh, MaterialSet, BaseIndex, BaseVertex, IndexCount, DoubleSided, AlphaTested }; }
+			DrawBatchKey Key() const { return { Mesh, MaterialSet, BaseIndex, BaseVertex, IndexCount, DoubleSided, AlphaTested, Surface }; }
 		};
 
 		// One emitter's batch with the binding set of its texture (a strong handle, so the draw never depends
@@ -415,7 +442,7 @@ namespace Suevite {
 		bool PickReady = false;
 
 		// Shaders
-		nvrhi::ShaderHandle ShadowMaskedVS, ShadowMaskedPS;
+		nvrhi::ShaderHandle ShadowMaskedVS, ShadowMaskedPS, ShadowSurfaceVS;
 		nvrhi::ShaderHandle MeshVS, MeshMotionVS, DepthNormalMotionPS, DepthNormalPickMotionPS, DepthNormalPS, PbrPS, ShadowVS, FullscreenVS, SsaoPS, SsaoBlurPS, SkyboxVS, SkyboxPS, TonemapPS, BlitPS, DepthUpsamplePS;
 		nvrhi::ShaderHandle EquirectCS, SkyCS, IrradianceCS, PrefilterCS, BrdfCS, DownsampleCS;
 		nvrhi::ShaderHandle ParticleVS, ParticlePS;
@@ -550,7 +577,10 @@ namespace Suevite {
 			uint64_t LastUsed = 0;
 		};
 		// Keyed by base PBR and extension textures; factors and UV transforms stay in the material buffer.
-		std::map<std::array<nvrhi::ITexture*, 9>, CachedBindingSet> MaterialSets;
+		std::map<std::array<nvrhi::ITexture*, MaterialSetTextureCount>, CachedBindingSet> MaterialSets;
+		// Like MaterialLayout, with the textures of surface shaders.
+		nvrhi::BindingLayoutHandle SurfaceLayout;
+		std::map<const SurfaceShader*, SurfacePipelines> Surfaces;
 		// Keyed by particle texture; they also reference the particle buffer, so they are rebuilt when it grows.
 		std::map<nvrhi::ITexture*, CachedBindingSet> ParticleSets;
 		// Keyed by morph delta texture (the empty one for meshes without morph targets).
@@ -587,7 +617,118 @@ namespace Suevite {
 		bool ReportedShadowOverflow = false;
 		bool ReportedLightOverflow = false;
 		bool ReportedInvalidSpotTransform = false;
+
+		// framebuffer is the prepass, picking or lighting one.
+		nvrhi::GraphicsPipelineHandle CreateMeshPipeline(nvrhi::IDevice* device, nvrhi::IShader* pixelShader, nvrhi::IBindingLayout* materialLayout, nvrhi::IFramebuffer* framebuffer, bool doubleSided, bool depthWrite, bool blend) const;
+		// A null pixel shader is the opaque casters' pipeline, which binds no material. Local lights clip at their near plane;
+		// only directional cascades clamp depth.
+		nvrhi::GraphicsPipelineHandle CreateShadowPipeline(nvrhi::IDevice* device, nvrhi::IInputLayout* input, nvrhi::IShader* vertexShader, nvrhi::IShader* pixelShader, nvrhi::IBindingLayout* materialLayout, bool local) const;
+		// The shader's pipelines with those this draw needs, or null when one cannot be created (logged once).
+		const SurfacePipelines* PrepareSurface(nvrhi::IDevice* device, const Ref<const SurfaceShader>& shader, const std::string& key, bool picking, bool doubleSided, bool blend, bool alphaTestedShadow);
 	};
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::Impl::CreateMeshPipeline(nvrhi::IDevice* device, nvrhi::IShader* pixelShader, nvrhi::IBindingLayout* materialLayout, nvrhi::IFramebuffer* framebuffer, bool doubleSided, bool depthWrite, bool blend) const
+	{
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.inputLayout = MeshInputLayout;
+		desc.VS = TargetsTAA && framebuffer == PrepassFramebuffer ? MeshMotionVS : MeshVS;
+		desc.PS = pixelShader;
+		// Meshes wind counter-clockwise (glTF convention).
+		desc.renderState.rasterState.setFrontCounterClockwise(true);
+		if (doubleSided)
+			desc.renderState.rasterState.setCullNone();
+		else
+			desc.renderState.rasterState.setCullBack();
+		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(depthWrite).setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
+		if (blend)
+		{
+			desc.renderState.blendState.targets[0]
+				.setBlendEnable(true)
+				// Premultiplied reflection stays visible when transmission lowers destination occlusion.
+				.setSrcBlend(nvrhi::BlendFactor::One)
+				.setDestBlend(nvrhi::BlendFactor::InvSrcAlpha)
+				.setSrcBlendAlpha(nvrhi::BlendFactor::One)
+				.setDestBlendAlpha(nvrhi::BlendFactor::InvSrcAlpha);
+		}
+		desc.bindingLayouts = { FrameLayout, materialLayout, MorphLayout };
+		return device->createGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+	}
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::Impl::CreateShadowPipeline(nvrhi::IDevice* device, nvrhi::IInputLayout* input, nvrhi::IShader* vertexShader, nvrhi::IShader* pixelShader, nvrhi::IBindingLayout* materialLayout, bool local) const
+	{
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.inputLayout = input;
+		desc.VS = vertexShader;
+		desc.PS = pixelShader;
+		desc.renderState.rasterState.setCullNone().setDepthBias(1).setDepthClipEnable(local);
+		// gl_FrontFacing, which surface shaders read. Culling is off, so nothing else notices.
+		desc.renderState.rasterState.setFrontCounterClockwise(true);
+		desc.renderState.rasterState.slopeScaledDepthBias = 1.5f;
+		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
+		// Without a material set 1 is a hole.
+		if (pixelShader)
+			desc.bindingLayouts = { ShadowFrameLayout, materialLayout, MorphLayout };
+		else
+			desc.bindingLayouts = { ShadowFrameLayout, MorphLayout };
+		return device->createGraphicsPipeline(desc, ShadowFramebuffers[0]->getFramebufferInfo());
+	}
+
+	const SurfacePipelines* SceneRenderer::Impl::PrepareSurface(nvrhi::IDevice* device, const Ref<const SurfaceShader>& shader, const std::string& key, bool picking, bool doubleSided, bool blend, bool alphaTestedShadow)
+	{
+		SurfacePipelines& surface = Surfaces[shader.get()];
+		surface.Shader = shader;
+		surface.Key = key;
+		surface.LastUsed = FrameCounter;
+		if (surface.Failed)
+			return nullptr;
+		const auto fail = [&](const char* what) {
+			SV_CORE_ERROR("SceneRenderer: cannot create the {} of surface shader '{}'; it draws as an error", what, key);
+			surface.Failed = true;
+			return nullptr;
+		};
+		const auto module = [&](SurfaceShader::Pass pass) -> nvrhi::IShader* {
+			nvrhi::ShaderHandle& handle = surface.Modules[static_cast<size_t>(pass)];
+			if (!handle)
+			{
+				const std::vector<uint32_t>& code = shader->Code[static_cast<size_t>(pass)];
+				nvrhi::ShaderDesc desc;
+				desc.shaderType = nvrhi::ShaderType::Pixel;
+				desc.debugName = key;
+				desc.entryName = "main";
+				handle = device->createShader(desc, code.data(), code.size() * sizeof(uint32_t));
+			}
+			return handle;
+		};
+		// Creates one unless it exists; whether it does now.
+		const auto ensure = [&](nvrhi::GraphicsPipelineHandle& pipeline, SurfaceShader::Pass pass, const auto& create) {
+			if (!pipeline)
+				if (nvrhi::IShader* pixelShader = module(pass))
+					pipeline = create(pixelShader);
+			return pipeline != nullptr;
+		};
+		const size_t side = doubleSided ? 1 : 0;
+		const auto mesh = [&](nvrhi::IFramebuffer* framebuffer, bool depthWrite, bool blended) {
+			return [&, framebuffer, depthWrite, blended](nvrhi::IShader* pixelShader) { return CreateMeshPipeline(device, pixelShader, SurfaceLayout, framebuffer, doubleSided, depthWrite, blended); };
+		};
+		if (blend)
+		{
+			if (!ensure(surface.Transparent[side], SurfaceShader::Pass::Lighting, mesh(LightingFramebuffer, false, true)))
+				return fail("blended pipeline");
+			if (picking && !ensure(surface.Pick[side], SurfaceShader::Pass::Pick, mesh(PickFramebuffer, true, false)))
+				return fail("picking pipeline");
+			return &surface;
+		}
+		const auto prepass = picking ? (TargetsTAA ? SurfaceShader::Pass::PrepassPickMotion : SurfaceShader::Pass::PrepassPick) : (TargetsTAA ? SurfaceShader::Pass::PrepassMotion : SurfaceShader::Pass::Prepass);
+		if (!ensure(surface.Prepass[side], prepass, mesh(PrepassFramebuffer, true, false)))
+			return fail("prepass pipeline");
+		if (!ensure(surface.Opaque[side], SurfaceShader::Pass::Lighting, mesh(LightingFramebuffer, false, false)))
+			return fail("lighting pipeline");
+		if (alphaTestedShadow)
+			for (const bool local : { false, true })
+				if (!ensure(surface.Shadow[local ? 1 : 0], SurfaceShader::Pass::Shadow, [&](nvrhi::IShader* pixelShader) { return CreateShadowPipeline(device, MeshInputLayout, ShadowSurfaceVS, pixelShader, SurfaceLayout, local); }))
+					return fail("shadow pipeline");
+		return &surface;
+	}
 
 	SceneRenderer::SceneRenderer(nvrhi::IDevice* device, const SceneRendererSpecification& specification)
 		: m_Impl(CreateScope<Impl>())
@@ -628,6 +769,7 @@ namespace Suevite {
 		impl.ShadowVS = CreateEmbeddedShader(device, "Shadow.vert", nvrhi::ShaderType::Vertex);
 		impl.ShadowMaskedVS = CreateEmbeddedShader(device, "ShadowMasked.vert", nvrhi::ShaderType::Vertex);
 		impl.ShadowMaskedPS = CreateEmbeddedShader(device, "ShadowMasked.frag", nvrhi::ShaderType::Pixel);
+		impl.ShadowSurfaceVS = CreateEmbeddedShader(device, "ShadowSurface.vert", nvrhi::ShaderType::Vertex);
 		impl.FullscreenVS = CreateEmbeddedShader(device, "Fullscreen.vert", nvrhi::ShaderType::Vertex);
 		impl.SsaoPS = CreateEmbeddedShader(device, "SSAO.frag", nvrhi::ShaderType::Pixel);
 		impl.SsaoBlurPS = CreateEmbeddedShader(device, "SSAOBlur.frag", nvrhi::ShaderType::Pixel);
@@ -644,7 +786,7 @@ namespace Suevite {
 		impl.DownsampleCS = CreateEmbeddedShader(device, "CubeDownsample.comp", nvrhi::ShaderType::Compute);
 		impl.ParticleVS = CreateEmbeddedShader(device, "Particle.vert", nvrhi::ShaderType::Vertex);
 		impl.ParticlePS = CreateEmbeddedShader(device, "Particle.frag", nvrhi::ShaderType::Pixel);
-		for (const nvrhi::ShaderHandle& shader : { impl.MeshVS, impl.MeshMotionVS, impl.DepthNormalMotionPS, impl.DepthNormalPickMotionPS, impl.DepthNormalPS, impl.PbrPS, impl.ShadowVS, impl.FullscreenVS, impl.SsaoPS, impl.SsaoBlurPS, impl.SkyboxVS, impl.SkyboxPS, impl.TonemapPS, impl.BlitPS, impl.DepthUpsamplePS, impl.EquirectCS, impl.SkyCS, impl.IrradianceCS, impl.PrefilterCS, impl.BrdfCS, impl.DownsampleCS, impl.ParticleVS, impl.ParticlePS })
+		for (const nvrhi::ShaderHandle& shader : { impl.MeshVS, impl.MeshMotionVS, impl.DepthNormalMotionPS, impl.DepthNormalPickMotionPS, impl.DepthNormalPS, impl.PbrPS, impl.ShadowVS, impl.ShadowSurfaceVS, impl.FullscreenVS, impl.SsaoPS, impl.SsaoBlurPS, impl.SkyboxVS, impl.SkyboxPS, impl.TonemapPS, impl.BlitPS, impl.DepthUpsamplePS, impl.EquirectCS, impl.SkyCS, impl.IrradianceCS, impl.PrefilterCS, impl.BrdfCS, impl.DownsampleCS, impl.ParticleVS, impl.ParticlePS })
 		{
 			if (!shader)
 				return false;
@@ -736,6 +878,9 @@ namespace Suevite {
 			nvrhi::BindingLayoutItem::Texture_SRV(9),
 		};
 		impl.MaterialLayout = device->createBindingLayout(materialDesc);
+		for (uint32_t i = 0; i < SurfaceShader::MaxTextures; i++)
+			materialDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(FirstSurfaceTextureBinding + i));
+		impl.SurfaceLayout = device->createBindingLayout(materialDesc);
 
 		// Morph target deltas are a texture so the vertex stage stays within four storage buffers (see the frame layout).
 		nvrhi::BindingLayoutDesc morphDesc = MakeLayout(2, nvrhi::ShaderType::Vertex);
@@ -929,23 +1074,10 @@ namespace Suevite {
 		impl.BrdfPipeline = makeCompute(impl.BrdfCS);
 		impl.DownsamplePipeline = makeCompute(impl.DownsampleCS);
 
-		// Opaque/masked pairs share the same depth policy. Only directional cascades use depth clamp.
+		// Opaque/masked pairs share the same depth policy.
 		auto createShadowPipelines = [&](bool local, nvrhi::GraphicsPipelineHandle& opaque, nvrhi::GraphicsPipelineHandle& masked) {
-			nvrhi::GraphicsPipelineDesc desc;
-			desc.inputLayout = impl.ShadowInputLayout;
-			desc.VS = impl.ShadowVS;
-			desc.renderState.rasterState.setCullNone().setDepthBias(1).setDepthClipEnable(local);
-			desc.renderState.rasterState.slopeScaledDepthBias = 1.5f;
-			desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
-			// Set 1 is a hole here: the opaque shadow pipeline binds no material.
-			desc.bindingLayouts = { impl.ShadowFrameLayout, impl.MorphLayout };
-			const auto& framebufferInfo = impl.ShadowFramebuffers[0]->getFramebufferInfo();
-			opaque = device->createGraphicsPipeline(desc, framebufferInfo);
-			desc.inputLayout = impl.ShadowMaskedInputLayout;
-			desc.VS = impl.ShadowMaskedVS;
-			desc.PS = impl.ShadowMaskedPS;
-			desc.bindingLayouts = { impl.ShadowFrameLayout, impl.MaterialLayout, impl.MorphLayout };
-			masked = device->createGraphicsPipeline(desc, framebufferInfo);
+			opaque = impl.CreateShadowPipeline(device, impl.ShadowInputLayout, impl.ShadowVS, nullptr, nullptr, local);
+			masked = impl.CreateShadowPipeline(device, impl.ShadowMaskedInputLayout, impl.ShadowMaskedVS, impl.ShadowMaskedPS, impl.MaterialLayout, local);
 			if (!opaque || !masked)
 			{
 				SV_CORE_ERROR("SceneRenderer: failed to create {} {} shadow pipeline", local ? "local" : "directional", !opaque ? "opaque" : "masked");
@@ -965,7 +1097,7 @@ namespace Suevite {
 		impl.CommandList->close();
 		device->executeCommandList(impl.CommandList);
 
-		const bool valid = impl.MorphLayout && m_Resources->GetEmptyMorphTexture() && impl.ShadowFrameLayout && impl.LocalShadowPipeline && impl.LocalShadowMaskedPipeline && impl.MeshInputLayout && impl.ShadowInputLayout && impl.FrameLayout && impl.MaterialLayout && impl.SsaoLayout && impl.BlurLayout && impl.TextureSamplerLayout && impl.ComputeLayout && impl.ShadowMap && impl.ShadowPipeline && impl.ShadowMaskedPipeline && impl.ShadowMaskedInputLayout && impl.EquirectPipeline && impl.SkyPipeline && impl.IrradiancePipeline && impl.PrefilterPipeline && impl.BrdfPipeline && impl.DownsamplePipeline && impl.ViewConstantsBuffer && impl.ParticleLayout && impl.ParticleTexture;
+		const bool valid = impl.MorphLayout && m_Resources->GetEmptyMorphTexture() && impl.ShadowFrameLayout && impl.LocalShadowPipeline && impl.LocalShadowMaskedPipeline && impl.MeshInputLayout && impl.ShadowInputLayout && impl.FrameLayout && impl.MaterialLayout && impl.SurfaceLayout && impl.SsaoLayout && impl.BlurLayout && impl.TextureSamplerLayout && impl.ComputeLayout && impl.ShadowMap && impl.ShadowPipeline && impl.ShadowMaskedPipeline && impl.ShadowMaskedInputLayout && impl.EquirectPipeline && impl.SkyPipeline && impl.IrradiancePipeline && impl.PrefilterPipeline && impl.BrdfPipeline && impl.DownsamplePipeline && impl.ViewConstantsBuffer && impl.ParticleLayout && impl.ParticleTexture;
 		if (!valid)
 			SV_CORE_ERROR("SceneRenderer: failed to create GPU resources");
 		return valid;
@@ -1180,6 +1312,10 @@ namespace Suevite {
 		if (impl.TargetsTAA)
 			prepassDesc.addColorAttachment(impl.MotionTexture);
 		impl.PrepassFramebuffer = m_Device->createFramebuffer(prepassDesc);
+		// Made again when next drawn, for the new targets' formats; the shadow maps stay.
+		for (auto& [shader, surface] : impl.Surfaces)
+			for (auto* pipelines : { &surface.Prepass, &surface.Opaque, &surface.Transparent, &surface.Pick })
+				std::ranges::fill(*pipelines, nullptr);
 		if (!impl.PrepassFramebuffer || (m_Picking && (!impl.PickFramebuffer || !impl.OutlineSet)))
 		{
 			SV_CORE_ERROR("SceneRenderer: failed to create prepass/picking framebuffer/bindings");
@@ -1195,29 +1331,7 @@ namespace Suevite {
 
 		// Pipelines depend only on formats, but are cheap to create; rebuild them with the targets.
 		auto meshPipeline = [&](nvrhi::IShader* pixelShader, nvrhi::IFramebuffer* framebuffer, bool doubleSided, bool depthWrite, bool blend) {
-			nvrhi::GraphicsPipelineDesc desc;
-			desc.inputLayout = impl.MeshInputLayout;
-			desc.VS = impl.TargetsTAA && framebuffer == impl.PrepassFramebuffer ? impl.MeshMotionVS : impl.MeshVS;
-			desc.PS = pixelShader;
-			// Meshes wind counter-clockwise (glTF convention).
-			desc.renderState.rasterState.setFrontCounterClockwise(true);
-			if (doubleSided)
-				desc.renderState.rasterState.setCullNone();
-			else
-				desc.renderState.rasterState.setCullBack();
-			desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(depthWrite).setDepthFunc(nvrhi::ComparisonFunc::LessOrEqual);
-			if (blend)
-			{
-				desc.renderState.blendState.targets[0]
-					.setBlendEnable(true)
-					// Premultiplied reflection stays visible when transmission lowers destination occlusion.
-					.setSrcBlend(nvrhi::BlendFactor::One)
-					.setDestBlend(nvrhi::BlendFactor::InvSrcAlpha)
-					.setSrcBlendAlpha(nvrhi::BlendFactor::One)
-					.setDestBlendAlpha(nvrhi::BlendFactor::InvSrcAlpha);
-			}
-			desc.bindingLayouts = { impl.FrameLayout, impl.MaterialLayout, impl.MorphLayout };
-			return m_Device->createGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+			return impl.CreateMeshPipeline(m_Device, pixelShader, impl.MaterialLayout, framebuffer, doubleSided, depthWrite, blend);
 		};
 		nvrhi::IShader* prepassPS = m_Picking ? impl.DepthNormalPickPS : impl.DepthNormalPS;
 		if (impl.TargetsTAA)
@@ -1415,6 +1529,8 @@ namespace Suevite {
 			Ref<const MaterialData> Asset;
 			MaterialData Inline;
 			std::array<const std::string*, MaterialTextureSlotCount> Maps{};
+			// The component's own values of its shader's parameters; null for none.
+			const std::vector<MaterialParameterValue>* Values = nullptr;
 			const MaterialData& Get() const { return Asset ? *Asset : Inline; }
 		};
 		auto resolveOverride = [&](Entity entity) {
@@ -1424,6 +1540,7 @@ namespace Suevite {
 				material.IsSet = true;
 				if (!component->Material.empty())
 					material.Asset = resolveMaterial(component->Material);
+				material.Values = &component->Parameters;
 				if (material.Asset)
 					material.Maps = MaterialAsset::GetMaps(*material.Asset);
 				else
@@ -1757,7 +1874,7 @@ namespace Suevite {
 		view.ClusterGrid = glm::uvec4(LightClusterDimensions, m_ClusteredLighting ? 1u : 0u);
 		view.ClusterDepths = LightClusterDepths(camera.Near, camera.Far, orthographic);
 		view.ClusterDepths.w = m_VisualizeLightCount ? 1.0f : 0.0f;
-		view.Quality = glm::vec4(graphics.ShadowQuality == GraphicsQuality::Low ? 1.0f : 0.0f, 0, 0, 0);
+		view.Quality = glm::vec4(graphics.ShadowQuality == GraphicsQuality::Low ? 1.0f : 0.0f, scene.GetTime(), 0, 0);
 
 		const bool shadowsActive = sun.Direction.w > 0.5f && sun.Color.w > 0.5f;
 		// How far from a caster's bounds, in world units, its shadow can still darken a surface: what Shadows.glsl adds to the
@@ -1927,8 +2044,8 @@ namespace Suevite {
 		items.clear();
 
 		bool materialSetFailed = false;
-		// Textures in MaterialTextureSlot order.
-		auto materialSet = [&](const std::array<nvrhi::ITexture*, MaterialTextureSlotCount>& key) -> nvrhi::IBindingSet* {
+		// Textures in MaterialTextureSlot order, then a surface shader's.
+		auto materialSet = [&](const std::array<nvrhi::ITexture*, MaterialSetTextureCount>& key) -> nvrhi::IBindingSet* {
 			if (materialSetFailed)
 				return nullptr;
 			auto it = impl.MaterialSets.find(key);
@@ -1937,18 +2054,15 @@ namespace Suevite {
 				it->second.LastUsed = impl.FrameCounter;
 				return it->second.Set;
 			}
-			nvrhi::BindingSetHandle set = m_Device->createBindingSet(nvrhi::BindingSetDesc()
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(0, key[0]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(1, key[1]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(2, key[2]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(3, key[3]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(4, key[4]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(6, key[5]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(7, key[6]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(8, key[7]))
-																		 .addItem(nvrhi::BindingSetItem::Texture_SRV(9, key[8]))
-																		 .addItem(nvrhi::BindingSetItem::Sampler(5, impl.LinearWrapAniso)),
-																	 impl.MaterialLayout);
+			nvrhi::BindingSetDesc desc;
+			desc.addItem(nvrhi::BindingSetItem::Sampler(5, impl.LinearWrapAniso));
+			for (uint32_t slot = 0; slot < MaterialTextureSlotCount; slot++)
+				desc.addItem(nvrhi::BindingSetItem::Texture_SRV(MaterialTextureBindings[slot], key[slot]));
+			// All or none of a surface shader's are set.
+			const bool surface = key[MaterialTextureSlotCount] != nullptr;
+			for (uint32_t i = 0; surface && i < SurfaceShader::MaxTextures; i++)
+				desc.addItem(nvrhi::BindingSetItem::Texture_SRV(FirstSurfaceTextureBinding + i, key[MaterialTextureSlotCount + i]));
+			nvrhi::BindingSetHandle set = m_Device->createBindingSet(desc, surface ? impl.SurfaceLayout : impl.MaterialLayout);
 			if (!set)
 			{
 				if (!impl.ReportedMaterialSetFailure)
@@ -2076,15 +2190,44 @@ namespace Suevite {
 				resources.MorphSet = morphSet(resources.Mesh->MorphDeltas ? resources.Mesh->MorphDeltas.Get() : m_Resources->GetEmptyMorphTexture(), source->Key);
 			resources.Touched.resize(source->Materials.size());
 		}
+		auto resolveShader = [&](const std::string& key) { return m_AsyncLoading ? AssetManager::RequestShader(key) : AssetManager::GetShader(key); };
 		// Requests the textures of something in view but hidden, so that they are there when it comes out.
 		auto touchTextures = [&](const std::array<const std::string*, MaterialTextureSlotCount>& maps) {
 			for (size_t slot = 0; slot < maps.size(); slot++)
 				if (!maps[slot]->empty())
 					resolveTexture(*maps[slot], slot == static_cast<size_t>(MaterialTextureSlot::Albedo) || slot == static_cast<size_t>(MaterialTextureSlot::Emissive), nullptr);
 		};
+		auto touchSurface = [&](const MaterialData& material) {
+			const Ref<const SurfaceShader> shader = material.Shader.empty() ? nullptr : resolveShader(material.Shader);
+			if (shader)
+				for (const MaterialParameter& parameter : material.Parameters)
+					if (const SurfaceShader::Texture* declared = shader->FindTexture(parameter.Name); declared && !parameter.Texture.empty())
+						resolveTexture(parameter.Texture, declared->Color, nullptr);
+		};
+		// A surface shader's parameters as its record: the defaults, the material's values, then the entity's own.
+		auto parameterRecord = [](const SurfaceShader& shader, const MaterialData& material, const std::vector<MaterialParameterValue>* values) {
+			GpuMaterialData record{};
+			for (size_t i = 0; i < shader.Parameters.size(); i++)
+			{
+				const SurfaceShader::Parameter& declared = shader.Parameters[i];
+				const uint32_t components = SurfaceShaderCompiler::GetComponentCount(declared.Type);
+				glm::vec4& value = record.UVRows[i];
+				value = declared.Default;
+				const auto given = std::ranges::find(material.Parameters, declared.Name, &MaterialParameter::Name);
+				// What does not fit the declaration is what project.validate reports; the default stands.
+				const auto kind = declared.Type == ShaderParameterType::Bool ? MaterialParameter::Kind::Bool : MaterialParameter::Kind::Number;
+				if (given != material.Parameters.end() && given->Type == kind && given->Components == components)
+					value = given->Value;
+				if (values)
+					if (const auto own = std::ranges::find(*values, declared.Name, &MaterialParameterValue::Name); own != values->end())
+						value = own->Value;
+			}
+			return record;
+		};
+		uint32_t parameterRecords = 0;
 
 		// The textures each binding set of this frame holds, by name; empty for a fallback.
-		std::unordered_map<nvrhi::IBindingSet*, std::array<std::string, MaterialTextureSlotCount>> setTextures;
+		std::unordered_map<nvrhi::IBindingSet*, std::array<std::string, MaterialSetTextureCount>> setTextures;
 		auto addMesh = [&](const SceneMesh& mesh) {
 			Entity entity = mesh.Owner;
 			const Ref<MeshSource>& source = meshes.GetSources()[mesh.Source];
@@ -2118,7 +2261,10 @@ namespace Suevite {
 			if (hidden)
 			{
 				if (materialOverride.IsSet)
+				{
 					touchTextures(materialOverride.Maps);
+					touchSurface(materialOverride.Get());
+				}
 				else
 					for (const uint32_t index : submeshes)
 						if (const size_t material = materialIndexOf(*source, source->Submeshes[index]); !resources.Touched[material])
@@ -2172,15 +2318,59 @@ namespace Suevite {
 				uint32_t flags = 0;
 				nvrhi::ITexture* white = m_Resources->GetWhiteTexture();
 				nvrhi::ITexture* flatNormal = m_Resources->GetFlatNormalTexture();
-				nvrhi::IBindingSet* set = materialSet({ texture(map(MaterialTextureSlot::Albedo), true, white, MaterialHasAlbedoMap, flags),
-														texture(map(MaterialTextureSlot::Normal), false, flatNormal, MaterialHasNormalMap, flags),
-														texture(map(MaterialTextureSlot::MetallicRoughness), false, white, MaterialHasMetallicRoughnessMap, flags),
-														texture(map(MaterialTextureSlot::Occlusion), false, white, MaterialHasOcclusionMap, flags),
-														texture(map(MaterialTextureSlot::Emissive), true, white, MaterialHasEmissiveMap, flags),
-														texture(map(MaterialTextureSlot::Clearcoat), false, white, MaterialHasClearcoatMap, flags),
-														texture(map(MaterialTextureSlot::ClearcoatRoughness), false, white, MaterialHasClearcoatRoughnessMap, flags),
-														texture(map(MaterialTextureSlot::ClearcoatNormal), false, flatNormal, MaterialHasClearcoatNormalMap, flags),
-														texture(map(MaterialTextureSlot::Transmission), false, white, MaterialHasTransmissionMap, flags) });
+				// A shader that is still compiling draws as the plain material; one that failed, unmistakably.
+				const SurfacePipelines* surface = nullptr;
+				bool surfaceFailed = false;
+				if (!m.Shader.empty())
+				{
+					const Ref<const SurfaceShader> shader = resolveShader(m.Shader);
+					if (shader)
+						surface = impl.PrepareSurface(m_Device, shader, m.Shader, m_Picking, m.DoubleSided, m.IsBlended(), m.Alpha == AlphaMode::Mask && m.AlphaCutoff > 0.0f && shadows.any());
+					surfaceFailed = !surface && !(m_AsyncLoading && AssetManager::IsLoading(m.Shader));
+				}
+				std::array<nvrhi::ITexture*, MaterialSetTextureCount> textures = { texture(map(MaterialTextureSlot::Albedo), true, white, MaterialHasAlbedoMap, flags),
+																				   texture(map(MaterialTextureSlot::Normal), false, flatNormal, MaterialHasNormalMap, flags),
+																				   texture(map(MaterialTextureSlot::MetallicRoughness), false, white, MaterialHasMetallicRoughnessMap, flags),
+																				   texture(map(MaterialTextureSlot::Occlusion), false, white, MaterialHasOcclusionMap, flags),
+																				   texture(map(MaterialTextureSlot::Emissive), true, white, MaterialHasEmissiveMap, flags),
+																				   texture(map(MaterialTextureSlot::Clearcoat), false, white, MaterialHasClearcoatMap, flags),
+																				   texture(map(MaterialTextureSlot::ClearcoatRoughness), false, white, MaterialHasClearcoatRoughnessMap, flags),
+																				   texture(map(MaterialTextureSlot::ClearcoatNormal), false, flatNormal, MaterialHasClearcoatNormalMap, flags),
+																				   texture(map(MaterialTextureSlot::Transmission), false, white, MaterialHasTransmissionMap, flags) };
+				std::array<const std::string*, SurfaceShader::MaxTextures> surfaceTextures{};
+				if (surface)
+				{
+					const std::vector<SurfaceShader::Texture>& declared = surface->Shader->Textures;
+					for (size_t i = 0; i < SurfaceShader::MaxTextures; i++)
+					{
+						nvrhi::ITexture*& bound = textures[MaterialTextureSlotCount + i];
+						bound = white;
+						if (i >= declared.size())
+							continue;
+						switch (declared[i].Default)
+						{
+							case ShaderTextureDefault::White:
+								break;
+							case ShaderTextureDefault::Black:
+								bound = m_Resources->GetBlackTexture();
+								break;
+							case ShaderTextureDefault::Gray:
+								bound = m_Resources->GetGrayTexture();
+								break;
+							case ShaderTextureDefault::Normal:
+								bound = flatNormal;
+								break;
+						}
+						const auto given = std::ranges::find(m.Parameters, declared[i].Name, &MaterialParameter::Name);
+						if (given == m.Parameters.end() || given->Texture.empty())
+							continue;
+						nvrhi::ITexture* const fallback = bound;
+						bound = resolveTexture(given->Texture, declared[i].Color, fallback);
+						if (bound != fallback)
+							surfaceTextures[i] = &given->Texture;
+					}
+				}
+				nvrhi::IBindingSet* set = materialSet(textures);
 
 				GpuMaterialData material{};
 				material.AlbedoColor = m.AlbedoColor;
@@ -2194,12 +2384,27 @@ namespace Suevite {
 				for (size_t slot = 0; slot < MaterialTextureSlotCount; slot++)
 					WriteUVRows(material.UVRows, slot, m.TextureTransforms[slot]);
 
+				if (surfaceFailed)
+				{
+					material = {};
+					material.AlbedoColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+					material.Emissive = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
+					material.Params.y = 1.0f;
+				}
+
 				if (!set)
 					return;
 				if (const auto [names, first] = setTextures.try_emplace(set); first)
 					for (size_t slot = 0; slot < MaterialTextureSlotCount; slot++)
 						if (flags & (1u << slot))
 							names->second[slot] = *maps[slot];
+				if (surface)
+				{
+					std::array<std::string, MaterialSetTextureCount>& names = setTextures[set];
+					for (size_t i = 0; i < SurfaceShader::MaxTextures; i++)
+						if (surfaceTextures[i])
+							names[MaterialTextureSlotCount + i] = *surfaceTextures[i];
+				}
 
 				// Transparent geometry cannot keep an off-camera draw alive through shadow visibility.
 				if (!visible && blend)
@@ -2209,6 +2414,11 @@ namespace Suevite {
 				}
 				const uint32_t materialIndex = static_cast<uint32_t>(materials.size());
 				materials.push_back(material);
+				if (surface)
+				{
+					materials.push_back(parameterRecord(*surface->Shader, m, materialOverride.Values));
+					parameterRecords++;
+				}
 				// Upload each instance's skin once, only if a camera or shadow pass needs it.
 				// Palettes share the draw SSBO to retain the portable storage-buffer descriptor count.
 				uint32_t paletteOffset = palette.empty() ? 0 : paletteOffsets[mesh.Palette];
@@ -2274,6 +2484,7 @@ namespace Suevite {
 				item.BaseVertex = submesh.BaseVertex;
 				item.DrawIndex = drawIndex;
 				item.MaterialSet = set;
+				item.Surface = surface;
 				item.MorphSet = meshMorphSet;
 				item.Blend = blend;
 				item.DoubleSided = doubleSided;
@@ -2295,7 +2506,7 @@ namespace Suevite {
 		}
 		impl.ReportedMaterialSetFailure = false;
 		impl.ReportedMorphSetFailure = false;
-		m_Statistics.Materials = static_cast<uint32_t>(materials.size());
+		m_Statistics.Materials = static_cast<uint32_t>(materials.size()) - parameterRecords;
 		if (m_InstancingEnabled)
 		{
 			// Of surfaces at exactly the same depth the batch drawn last wins, so batches are ordered by what they draw, never by
@@ -2314,7 +2525,8 @@ namespace Suevite {
 			std::vector<uint32_t> sorted(batches.size());
 			std::iota(sorted.begin(), sorted.end(), 0u);
 			std::ranges::sort(sorted, [&](uint32_t a, uint32_t b) {
-				const auto contents = [&](const DrawItem& item) { return std::tie(item.Source, item.BaseVertex, item.BaseIndex, item.IndexCount, item.DoubleSided, item.AlphaTested, setTextures[item.MaterialSet]); };
+				static const std::string s_NoShader;
+				const auto contents = [&](const DrawItem& item) { return std::tie(item.Surface ? item.Surface->Key : s_NoShader, item.Source, item.BaseVertex, item.BaseIndex, item.IndexCount, item.DoubleSided, item.AlphaTested, setTextures[item.MaterialSet]); };
 				return contents(*batches[a]) < contents(*batches[b]);
 			});
 			std::vector<uint32_t> ranks(batches.size());
@@ -2528,7 +2740,7 @@ namespace Suevite {
 					++count;
 					++i;
 				}
-				drawItem(first, pipeline(firstKey), framebuffer, viewport, shadowIndex, !shadow || first.AlphaTested,
+				drawItem(first, pipeline(first), framebuffer, viewport, shadowIndex, !shadow || first.AlphaTested,
 						 shadow ? impl.ShadowFrameSet.Get() : nullptr, count);
 				if (shadow)
 					++m_Statistics.ShadowDrawCalls;
@@ -2550,14 +2762,19 @@ namespace Suevite {
 		// --- Shadow maps --------------------------------------------------------------------------
 		{
 			const GpuPassScope pass(profiler, commandList, PassShadows);
-			auto drawShadowCasters = [&](nvrhi::IGraphicsPipeline* opaque, nvrhi::IGraphicsPipeline* masked, nvrhi::IFramebuffer* framebuffer, const nvrhi::Viewport& viewport, uint32_t index) {
+			auto drawShadowCasters = [&](nvrhi::IGraphicsPipeline* opaque, nvrhi::IGraphicsPipeline* masked, bool local, nvrhi::IFramebuffer* framebuffer, const nvrhi::Viewport& viewport, uint32_t index) {
 				drawBatches([index](const DrawItem& item) { return item.Shadows[index]; },
-							[&](const DrawBatchKey& key) { return key.AlphaTested ? masked : opaque; }, framebuffer, viewport, index, BatchPass::Shadow);
+							[&](const DrawItem& item) -> nvrhi::IGraphicsPipeline* {
+								if (!item.AlphaTested)
+									return opaque;
+								return item.Surface ? item.Surface->Shadow[local ? 1 : 0].Get() : masked;
+							},
+							framebuffer, viewport, index, BatchPass::Shadow);
 			};
 			commandList->clearDepthStencilTexture(impl.ShadowMap, nvrhi::AllSubresources, true, 1.0f, false, 0);
 			if (shadowsActive)
 				for (uint32_t cascade = 0; cascade < MaxCascades; cascade++)
-					drawShadowCasters(impl.ShadowPipeline, impl.ShadowMaskedPipeline, impl.ShadowFramebuffers[cascade], shadowViewport, cascade);
+					drawShadowCasters(impl.ShadowPipeline, impl.ShadowMaskedPipeline, false, impl.ShadowFramebuffers[cascade], shadowViewport, cascade);
 			// With no maps every light has Params.y == 0, so no shader samples the never-written fallback
 			// or a previous frame's atlas. nvrhi clears whole depth subresources, not tile rectangles.
 			if (!localShadows.Maps.empty())
@@ -2566,7 +2783,7 @@ namespace Suevite {
 			{
 				const glm::vec4 rect = localShadows.Maps[map].AtlasRect * static_cast<float>(LocalShadowAtlasSize);
 				const nvrhi::Viewport viewport(rect.z, rect.z + rect.x, rect.w, rect.w + rect.y, 0.0f, 1.0f);
-				drawShadowCasters(impl.LocalShadowPipeline, impl.LocalShadowMaskedPipeline, impl.LocalShadowFramebuffer, viewport, MaxCascades + map);
+				drawShadowCasters(impl.LocalShadowPipeline, impl.LocalShadowMaskedPipeline, true, impl.LocalShadowFramebuffer, viewport, MaxCascades + map);
 			}
 		}
 
@@ -2580,7 +2797,7 @@ namespace Suevite {
 			if (taa)
 				commandList->clearTextureFloat(impl.MotionTexture, nvrhi::AllSubresources, nvrhi::Color(0));
 			commandList->clearTextureFloat(impl.NormalTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 1.0f, 0.0f));
-			drawBatches(visibleOpaque, [&](const DrawBatchKey& key) { return impl.PrepassPipeline[key.DoubleSided ? 1 : 0].Get(); }, impl.PrepassFramebuffer, renderViewport, 0, BatchPass::Prepass);
+			drawBatches(visibleOpaque, [&](const DrawItem& item) { return (item.Surface ? item.Surface->Prepass : impl.PrepassPipeline)[item.DoubleSided ? 1 : 0].Get(); }, impl.PrepassFramebuffer, renderViewport, 0, BatchPass::Prepass);
 		}
 
 		// Transparent selection gets its own nearest-surface depth, leaving lighting/SSAO depth intact.
@@ -2589,7 +2806,7 @@ namespace Suevite {
 			commandList->copyTexture(impl.PickDepth, nvrhi::TextureSlice(), m_DepthTexture, nvrhi::TextureSlice());
 			for (const DrawItem& item : items)
 				if (item.Blend && item.WorldBounds.IsValid())
-					drawItem(item, impl.PickPipeline[item.DoubleSided ? 1 : 0], impl.PickFramebuffer, renderViewport, 0, true);
+					drawItem(item, (item.Surface ? item.Surface->Pick : impl.PickPipeline)[item.DoubleSided ? 1 : 0], impl.PickFramebuffer, renderViewport, 0, true);
 		}
 
 		// --- SSAO ---------------------------------------------------------------------------------
@@ -2648,7 +2865,7 @@ namespace Suevite {
 		{
 			const GpuPassScope pass(profiler, commandList, PassLighting);
 			commandList->clearTextureFloat(impl.HdrTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
-			drawBatches(visibleOpaque, [&](const DrawBatchKey& key) { return impl.OpaquePipeline[key.DoubleSided ? 1 : 0].Get(); }, impl.LightingFramebuffer, renderViewport, 0, BatchPass::Lighting);
+			drawBatches(visibleOpaque, [&](const DrawItem& item) { return (item.Surface ? item.Surface->Opaque : impl.OpaquePipeline)[item.DoubleSided ? 1 : 0].Get(); }, impl.LightingFramebuffer, renderViewport, 0, BatchPass::Lighting);
 
 			if (!skyLight || skyLight->ShowBackground)
 			{
@@ -2696,7 +2913,7 @@ namespace Suevite {
 			// std::visit: a new kind of transparent draw must be handled here to compile.
 			const auto drawTransparent = Overloaded{
 				[&](const DrawItem* item) {
-					drawItem(*item, impl.TransparentPipeline[item->DoubleSided ? 1 : 0], impl.LightingFramebuffer, renderViewport, 0, true);
+					drawItem(*item, (item->Surface ? item->Surface->Transparent : impl.TransparentPipeline)[item->DoubleSided ? 1 : 0], impl.LightingFramebuffer, renderViewport, 0, true);
 					m_Statistics.Triangles += item->IndexCount / 3;
 					++m_Statistics.Instances;
 				},
@@ -2859,6 +3076,7 @@ namespace Suevite {
 		std::erase_if(impl.MaterialSets, isStale);
 		std::erase_if(impl.ParticleSets, isStale);
 		std::erase_if(impl.MorphSets, isStale);
+		std::erase_if(impl.Surfaces, isStale);
 		std::erase_if(impl.ReportedMorphTruncation, [&](const auto& entry) { return entry.second + 1 < impl.FrameCounter; });
 		if (impl.FrameCounter % 300 == 0)
 			m_Resources->CollectGarbage();

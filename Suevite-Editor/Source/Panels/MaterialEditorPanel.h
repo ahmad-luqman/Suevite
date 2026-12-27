@@ -54,6 +54,8 @@ namespace Suevite {
 		bool Save();
 		void Revert();
 		void DrawFields();
+		// The shader field and a widget for each parameter it declares.
+		void DrawShader();
 		void DrawDiscardPrompt();
 
 		EditorContext& m_Context;

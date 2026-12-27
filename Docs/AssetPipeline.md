@@ -245,6 +245,8 @@ model streams in) or when it cannot load (the failure is logged once, and the pr
   embedded images are `Model.glb#image/N`. Files written by the engine (`material.create`, `material.extract`, the
   editor's Material Editor) use UUIDs. `asset.move`/`asset.rename` migrate material files with scenes and prefabs, so a
   moved texture keeps resolving; a UUID whose file is gone renders without that texture and is reported.
+- **Shader and Parameters.** `Shader` names the project's own surface code (a `.bshader`) and `Parameters` sets the values and
+  textures it declares ([CustomShaders.md](CustomShaders.md)). Files without them do not have the keys.
 - **Commands.** `asset.write` validates a `.bmaterial` before replacing it and warns about its textures the way
   `project.validate` reports them: missing files, wrong letter case, unresolved UUIDs, keys that are not textures,
   paths outside `Assets/`, and embedded images the model lacks (or that are external files). `material.create {path,

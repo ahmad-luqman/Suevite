@@ -283,6 +283,10 @@ reflection; refraction and volume absorption are not modeled. See [AssetPipeline
 asset has not loaded or when it cannot); `""` returns to the inline fields. Other paths are rejected. See
 [AssetPipeline.md](AssetPipeline.md#material-assets).
 
+`Parameters` gives this entity its own values of what the material's surface shader declares
+([CustomShaders.md](CustomShaders.md#parameters)): a list of `{ Name = "Amount", Value = { 0.8, 0, 0, 0 } }`, where a number
+is the first of the four. `SetComponent` replaces the whole list.
+
 Component names and fields are listed by `suevite component.types` (and in Docs/Components.md).
 Vectors in component tables are arrays (`{1, 2, 3}`); rotations are Euler degrees.
 

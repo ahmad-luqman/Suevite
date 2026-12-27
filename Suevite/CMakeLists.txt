@@ -63,7 +63,9 @@ target_link_libraries(Suevite
 		libzstd_static
 		SueviteEnet
 		SueviteVorbis
-		SueviteOpusFile)
+		SueviteOpusFile
+		glslang
+		glslang-default-resource-limits)
 
 if(WIN32)
 	# dbghelp: crash report stack traces and minidumps (Core/CrashReporter). shell32: CommandLineToArgvW (Core/Platform).
@@ -90,6 +92,8 @@ suevite_embed_shaders(Suevite
 	INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/Include"
 	EXTRA_INCLUDE_DIRS "${fsr1_SOURCE_DIR}/ffx-fsr"
 	SOURCES ${SUEVITE_SHADER_SOURCES})
+include(ShaderSources)
+suevite_embed_shader_sources(Suevite "${CMAKE_CURRENT_SOURCE_DIR}/Shaders")
 
 include(ThirdPartyNotices)
 suevite_embed_notices(Suevite "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt")

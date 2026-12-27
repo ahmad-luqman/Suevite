@@ -872,11 +872,11 @@ Moves or renames a folder within Assets/ with everything in it, sidecars include
 
 ### `asset.preload`
 
-Requests mesh/texture CPU loads on the shared worker pool. A .bmaterial is read at once and its textures are requested too (each reported as its own path after the requested ones; one whose UUID does not resolve is failed). Returns a status (pending, ready or failed) and error for each path. Poll by repeating in a persistent serve/mcp/editor session; use wait=true for one-shot CLI calls. wait=true joins these requests, including embedded image dependencies. Reload/refresh retries failed loads. GPU upload happens in the renderer.
+Requests mesh/texture CPU loads and surface shader (.bshader) compilation on the shared worker pool. A .bmaterial is read at once and its textures and shader are requested too (each reported as its own path after the requested ones; one whose UUID does not resolve is failed). Returns a status (pending, ready or failed) and error for each path. Poll by repeating in a persistent serve/mcp/editor session; use wait=true for one-shot CLI calls. wait=true joins these requests, including embedded image dependencies. Reload/refresh retries failed loads. GPU upload happens in the renderer.
 
 | Parameter | Type / description |
 |-----------|--------------------|
-| `paths` | array of mesh/texture/.bmaterial paths, Model.glb#image/N keys or built-in mesh keys |
+| `paths` | array of mesh/texture/.bmaterial/.bshader paths, Model.glb#image/N keys or built-in mesh keys |
 | `wait` | wait for these loads, default false |
 
 <details><summary>Parameter JSON Schema</summary>
@@ -886,7 +886,7 @@ Requests mesh/texture CPU loads on the shared worker pool. A .bmaterial is read 
   "additionalProperties": false,
   "properties": {
     "paths": {
-      "description": "array of mesh/texture/.bmaterial paths, Model.glb#image/N keys or built-in mesh keys",
+      "description": "array of mesh/texture/.bmaterial/.bshader paths, Model.glb#image/N keys or built-in mesh keys",
       "items": {
         "description": "string",
         "minLength": 1,
@@ -1035,7 +1035,7 @@ Resolves an asset UUID (decimal string) to its current project-relative path. Re
 
 ### `asset.write`
 
-Writes a text asset (script, prefab, scene, animation graph, mask or joint map, material...) to a project-relative path and reloads it. A .banimgraph, .banimmask, .bjointmap or .bmaterial is validated before replacing the file; a material's texture problems (missing, wrong letter case, unresolved, not a texture, outside Assets/, an embedded image the model lacks) are reported in 'warnings', as project.validate reports them. A script written while the game runs (Play, not Simulate) is hot reloaded (see 'scripts'). A .bprefab merges into the instances that read it in the edit scene and a waiting scene ('prefabInstances'); what reading it finds, instances that cannot merge and what those merges find are 'warnings'.
+Writes a text asset (script, prefab, scene, animation graph, mask or joint map, material...) to a project-relative path and reloads it. A .banimgraph, .banimmask, .bjointmap, .bmaterial or .bshader is validated before replacing the file (a shader must compile, so write the .glsl files it includes first); a material's texture and shader problems (parameters the shader does not take; missing, wrong letter case, unresolved, not a texture, outside Assets/, an embedded image the model lacks) are reported in 'warnings', as project.validate reports them. A script written while the game runs (Play, not Simulate) is hot reloaded (see 'scripts'). A .bprefab merges into the instances that read it in the edit scene and a waiting scene ('prefabInstances'); what reading it finds, instances that cannot merge and what those merges find are 'warnings'.
 
 | Parameter | Type / description |
 |-----------|--------------------|
@@ -4904,6 +4904,37 @@ Measures the time scripts take, per callback. enabled turns it on (from zero; be
     }
   },
   "required": [],
+  "type": "object"
+}
+```
+
+</details>
+
+## shader
+
+### `shader.info`
+
+Compiles a surface shader file (.bshader under Assets/) as it is on disk and describes it: {path, lighting: "lit", "unlit" or "custom", parameters: [{name, type, default}] (type float, vec2, vec3, vec4, color, int or bool), textures: [{name, type, default}] (type texture or color_texture; default white, black, gray or normal), includes: [paths]}. Fails with '<file>:<line>: <problem>' when it does not compile. A material (.bmaterial) names the file in Shader and gives the values in Parameters. See Docs/CustomShaders.md.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `path` | Assets/...bshader |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "description": "Assets/...bshader",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "path"
+  ],
   "type": "object"
 }
 ```

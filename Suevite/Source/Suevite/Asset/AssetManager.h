@@ -17,6 +17,7 @@ namespace Suevite {
 	struct AnimationGraph;
 	struct AnimationJointMap;
 	struct AnimationMask;
+	struct SurfaceShader;
 
 	// Loads and caches CPU-side assets by key. Keys are project-relative paths ("Assets/Models/Ship.glb"),
 	// built-in meshes ("builtin://Cube"), embedded glTF images ("Assets/Models/Ship.glb#image/0") or imported glTF
@@ -38,6 +39,10 @@ namespace Suevite {
 		// cached and logged once. Texture keys inside are loaded separately (GetTexture/RequestTexture).
 		static Ref<const MaterialData> GetMaterial(const std::string& key);
 		static Ref<const MaterialData> RequestMaterial(const std::string& key);
+		// A surface shader file (.bshader), compiled on a worker (some 50 ms): GetShader waits for it. Failures are cached and logged
+		// once, with the file and line.
+		static Ref<const SurfaceShader> GetShader(const std::string& key);
+		static Ref<const SurfaceShader> RequestShader(const std::string& key);
 		// Starts a deduplicated worker load and returns only already-published assets. Call PublishCompleted each frame before polling.
 		// GetMesh/GetTexture join and publish only the requested key and its mesh dependency, including retries.
 		static Ref<MeshSource> RequestMesh(const std::string& key);
@@ -61,7 +66,7 @@ namespace Suevite {
 		// Drops what a change to these project-relative files affects (including animation graphs, masks and materials): the files' own cache entries
 		// (with a model's embedded images and imported materials), models that read one of them (external buffers and images; also for a model that failed
 		// to load once its glTF parsed, so a buffer that appears retries it), and material files whose textures (or their
-		// sidecars) changed or, for a reference that did not resolve, whenever metadata changed. Failed loads count, so a fixed file is tried
+		// sidecars) or shader changed, shaders whose included files changed, or, for a reference that did not resolve, whenever metadata changed. Failed loads count, so a fixed file is tried
 		// again. Returns the keys dropped immediately, sorted; unrequested files drop nothing. A change to a pending mesh
 		// file drops it immediately. Changes to other files are retained until its dependencies are known,
 		// then retry at publication only if affected (with a diagnostic naming the changed dependency).
@@ -74,7 +79,7 @@ namespace Suevite {
 		// Every request of an asset (Get*, Request*) is stamped with the current mark; this starts a new one and returns it.
 		static uint64_t MarkRequests();
 		// Drops the entries that are neither in `used` nor requested since `mark` (MarkRequests), and returns their keys,
-		// sorted. What a kept entry needs stays too: the textures of a material or model, and the embedded images and imported
+		// sorted. What a kept entry needs stays too: the textures and shader of a material, the textures of a model, and the embedded images and imported
 		// materials of a model along with the model itself. Built-in meshes and loads in progress stay. A dropped asset loads
 		// again on its next request, and whoever holds its Ref keeps it.
 		static std::vector<std::string> ReleaseUnused(std::unordered_set<std::string> used, uint64_t mark);
@@ -100,6 +105,7 @@ namespace Suevite {
 			std::vector<std::string> m_Masks;
 			std::vector<std::string> m_JointMaps;
 			std::vector<std::string> m_Materials;
+			std::vector<std::string> m_Shaders;
 		};
 
 		// Imports a static entity hierarchy or a single Animator root for a skinned/animated model.

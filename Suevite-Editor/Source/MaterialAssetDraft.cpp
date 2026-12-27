@@ -53,6 +53,11 @@ namespace Suevite {
 		for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
 			if (!transforms.contains(slot.Name))
 				transforms[slot.Name] = { { "Offset", { 0.0f, 0.0f } }, { "Scale", { 1.0f, 1.0f } }, { "Rotation", 0.0f }, { "TexCoord", 0 } };
+		if (!data->contains("Shader"))
+		{
+			(*data)["Shader"] = "";
+			(*data)["Parameters"] = nlohmann::json::object();
+		}
 		MakeFloats(*data);
 		return std::move(*data);
 	}
@@ -161,17 +166,20 @@ namespace Suevite {
 		{
 			if (!data->is_object())
 				continue;
-			for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
-			{
-				if (!data->contains(slot.MapField))
-					continue;
-				nlohmann::json& value = (*data)[slot.MapField];
+			const auto follow = [&](nlohmann::json& value) {
 				if (!value.is_string())
-					continue;
+					return;
 				const std::string key = value.get<std::string>();
 				if (assets.ReferencesSource(key, from))
 					value = to + std::string(GetSubAssetFragment(key));
-			}
+			};
+			for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
+				if (data->contains(slot.MapField))
+					follow((*data)[slot.MapField]);
+			follow((*data)["Shader"]);
+			if (auto& parameters = (*data)["Parameters"]; parameters.is_object())
+				for (auto& [name, value] : parameters.items())
+					follow(value);
 		}
 		m_SavedCanonical = Canonical(m_Saved);
 	}

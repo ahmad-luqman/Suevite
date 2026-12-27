@@ -69,5 +69,9 @@ void main()
 		v_PreviousClip = u_View.PreviousViewProjection * previous.Model * SkinMatrix(previous, a_Joints, a_Weights) * vec4(previousPosition, 1.0);
 	}
 #endif
+#ifdef SUEVITE_SHADOW_PASS
+	gl_Position = ShadowViewProjection(u_Push.ShadowViewIndex) * world;
+#else
 	gl_Position = u_View.ViewProjection * world;
+#endif
 }

@@ -1,6 +1,9 @@
 // All prepass variants share skin/material coverage; the editor variant additionally writes IDs.
 #include "Common.glsl"
 #include "Material.glsl"
+#ifdef SUEVITE_SURFACE_SHADER
+#include "Surface.glsl"
+#endif
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -30,7 +33,11 @@ layout(location = 6) in vec4 v_PreviousClip;
 void main()
 {
 	MaterialData material = u_Materials.Materials[v_InstanceIndices.x];
+#ifdef SUEVITE_SURFACE_SHADER
+	Surface surface = EvaluateCustomSurface(material, v_InstanceIndices.x, v_Normal, v_Tangent, v_TexCoord, v_TexCoord1, v_WorldPosition, gl_FrontFacing);
+#else
 	Surface surface = EvaluateSurface(material, v_Normal, v_Tangent, v_TexCoord, v_TexCoord1, v_WorldPosition, gl_FrontFacing);
+#endif
 	if (material.Params.z > 0.0 && surface.Alpha < material.Params.z)
 		discard;
 #ifdef SUEVITE_PICKING

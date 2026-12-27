@@ -124,17 +124,17 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P4 — Rendering
 
-Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom) matches its peers; everything above it is missing.
-Custom shaders come first because teams cannot work around their absence.
+Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom) matches its peers; most of what goes above it is missing.
+Projects can write their own surface shaders ([CustomShaders.md](Docs/CustomShaders.md)); the passes below are to work with
+those too.
 
-- **Custom shaders — L.** User materials with their own GLSL fragment code against a documented interface (inputs,
-  lighting helpers, the binding convention), compiled at import with errors reported through `project.validate`;
-  embedded shaders stay for the engine's own passes.
 - **Fog and volumetrics — M.** Height fog first, then froxel volumetric fog lit by the clustered lights and shadows.
 - **Global illumination — L.** One technique, chosen for MoltenVK (no ray tracing): baked irradiance probes or DDGI-style
   probes updated by compute.
 - **Reflection probes and SSR — L.** Local box-projected cubemap probes captured in the editor, then screen-space
   reflections for contact detail.
+- **Custom shader follow-ups — M.** Moving vertices (wind, waves) in every pass with motion vectors, reading the scene's
+  color and depth behind a surface (refraction, shorelines), and shaders for particles and the whole screen.
 - **Decals — L.** Clustered decals with albedo, normal and roughness.
 - **Text in 3D — L.** World-space text through the UI fonts.
 - **GPU particle simulation — M.** Move CPU particle simulation to a compute pass if particle counts demand it; particle

@@ -376,6 +376,8 @@ namespace Suevite {
 		void Fields(FieldReader& r, AnimationClipLibrary& c);
 		void Fields(FieldReader& r, AnimationRetargetJoint& c);
 		void Fields(FieldReader& r, AnimatorHiddenNode& c);
+		void Fields(FieldReader& r, MaterialParameterValue& c);
+		json Write(const MaterialParameterValue& c);
 		json Write(const AnimatorHiddenNode& c);
 		json Write(const AnimationClipLibrary& c);
 		json Write(const AnimationRetargetJoint& c);
@@ -826,6 +828,12 @@ namespace Suevite {
 			r.Field("BalanceMaxTilt", c.BalanceMaxTilt);
 		}
 
+		void Fields(FieldReader& r, MaterialParameterValue& c)
+		{
+			r.Field("Name", c.Name);
+			r.Field("Value", c.Value);
+		}
+
 		void Fields(FieldReader& r, MaterialComponent& c)
 		{
 			r.AssetField("Material", c.Material);
@@ -849,6 +857,7 @@ namespace Suevite {
 			r.Field("UVOffset", c.UVOffset);
 			r.Field("UVScale", c.UVScale);
 			r.Field("UVRotation", c.UVRotation);
+			r.ListField("Parameters", c.Parameters, MaterialComponent::MaxParameters);
 		}
 
 		void Fields(FieldReader& r, DirectionalLightComponent& c)
@@ -1498,6 +1507,11 @@ namespace Suevite {
 			return { { "Enabled", c.Enabled }, { "RootJoint", c.RootJoint }, { "KinematicRoot", c.KinematicRoot }, { "Mass", c.Mass }, { "RadiusRatio", c.RadiusRatio }, { "Layer", c.Layer }, { "RecoveryTime", c.RecoveryTime }, { "Bones", ListToJson(c.Bones) }, { "MotorStrength", c.MotorStrength }, { "MotorFrequency", c.MotorFrequency }, { "MotorDamping", c.MotorDamping }, { "MotorTorque", c.MotorTorque }, { "BalanceStrength", c.BalanceStrength }, { "BalanceFrequency", c.BalanceFrequency }, { "BalanceDamping", c.BalanceDamping }, { "BalanceMaxTilt", c.BalanceMaxTilt } };
 		}
 
+		json Write(const MaterialParameterValue& c)
+		{
+			return { { "Name", c.Name }, { "Value", ToJson(c.Value) } };
+		}
+
 		json Write(const MaterialComponent& c)
 		{
 			return {
@@ -1522,6 +1536,7 @@ namespace Suevite {
 				{ "UVOffset", ToJson(c.UVOffset) },
 				{ "UVScale", ToJson(c.UVScale) },
 				{ "UVRotation", c.UVRotation },
+				{ "Parameters", ListToJson(c.Parameters) },
 			};
 		}
 
@@ -1963,6 +1978,16 @@ namespace Suevite {
 			// Unresolved UUID references stay opaque keys so the project validator can report them.
 			if (!c.Material.empty() && !MaterialAsset::IsMaterialKey(c.Material) && !AssetRegistry::IsUnresolvedKey(c.Material))
 				return fmt::format("Material '{}' must be a .bmaterial file or <.gltf/.glb model>#material/<n>", c.Material);
+			for (size_t i = 0; i < c.Parameters.size(); i++)
+			{
+				// Any name is allowed, also one no shader declares: the material may change later.
+				const std::string& name = c.Parameters[i].Name;
+				if (name.empty() || name.size() > MaterialParameterValue::MaxNameLength)
+					return fmt::format("Parameters[{}].Name must have 1 to {} bytes", i, MaterialParameterValue::MaxNameLength);
+				for (size_t j = 0; j < i; j++)
+					if (c.Parameters[j].Name == name)
+						return fmt::format("Parameters[{}].Name '{}' is already used by Parameters[{}]", i, name, j);
+			}
 			return {};
 		}
 

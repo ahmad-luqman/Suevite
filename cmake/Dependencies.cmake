@@ -213,6 +213,13 @@ FetchContent_Declare(opusfile
 	GIT_TAG 6dfd29e7adb87f2e193575fc3fa88cbf1a0b27df
 	SOURCE_SUBDIR _SueviteNoCMake)
 
+# Compiles projects' surface shaders (Renderer/ShaderCompiler). The engine's own shaders are compiled at build time by glslc.
+FetchContent_Declare(glslang
+	SYSTEM
+	GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+	GIT_TAG 16.7.0
+	GIT_SHALLOW TRUE)
+
 # ---------------------------------------------------------------------------------------------
 # Options for CMake-based dependencies
 # ---------------------------------------------------------------------------------------------
@@ -284,13 +291,25 @@ set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
 set(OPUS_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
+# glslang: the GLSL front end and SPIR-V writer alone. Drivers optimize what they are given, so SPIRV-Tools stays out. RTTI
+# and exceptions match the engine, which derives from its classes; a precompiled header could not be cached (see below).
+set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+set(ENABLE_RTTI ON CACHE BOOL "" FORCE)
+set(ENABLE_EXCEPTIONS ON CACHE BOOL "" FORCE)
+set(ENABLE_PCH OFF CACHE BOOL "" FORCE)
+set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+
 # Vorbis includes CTest, which turns this on, and Opus then adds its own tests to ours.
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(VulkanHeaders)
 FetchContent_MakeAvailable(glfw glm nvrhi spdlog entt json jolt sol2 doctest
 	lua imgui imguizmo miniaudio cgltf stb fsr1 meshoptimizer bc7enc basisu zstd enet
-	ogg vorbis opus opusfile)
+	ogg vorbis opus opusfile glslang)
 # A universal macOS build (CMAKE_OSX_ARCHITECTURES with arm64 and x86_64) takes Jolt's arm64 branch, which sets no x86
 # flags, so the x86-64 half would get SSE2 only. SSE4.2 and POPCNT are what Jolt's own Xcode builds give it, and every Mac
 # the deployment target allows has them; PUBLIC, since Jolt's headers pick its SIMD paths from them (Core.h).
@@ -410,6 +429,11 @@ endif()
 if(UNIX)
 	target_link_libraries(SueviteVorbis PUBLIC m)
 	target_link_libraries(SueviteOpusFile PUBLIC m)
+endif()
+
+# Unoptimized, glslang takes several times as long per shader, which every Debug test that compiles one would pay.
+if(NOT MSVC)
+	target_compile_options(glslang PRIVATE $<$<CONFIG:Debug>:-O2>)
 endif()
 
 # nvrhi's Vulkan backend uses nvrhi's common code; express that so static link order is correct on GNU ld.

@@ -47,6 +47,13 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
 - **Asset identity.** Project-owned `AssetRegistry` reads `.meta` UUIDs. Scene/prefab disk saves encode declared
   `ComponentInfo::AssetFields` as UUID/path objects; runtime snapshots keep paths. `asset.move`/`asset.rename`
   migrate legacy references and carry sidecars; loading never writes metadata. KTX2/BC7 imports use `asset.compress_texture` (separate output, content cache in `Cache/Textures`, originals retained in the project, and left out of archives when a same-named `.ktx2` sits beside them and nothing else mentions them). Basis ETC1S/UASTC transcode in the texture load job; renderer uploads block mips. Material files (`.bmaterial`, `Asset/MaterialAsset`) hold the full `MaterialData` with texture references as UUID/path objects (engine-written) or paths, and migrate with moves; `Material.Material` names one or a model's `#material/N`, replacing the inline values, and inline overrides render through the same `MaterialData` path (`MaterialAsset::FromComponent`). Sub-asset keys split in `Asset/AssetKey.h`. See `Docs/AssetPipeline.md`.
+- **Surface shaders.** A `.bshader` (`Asset/SurfaceShader`, `Docs/CustomShaders.md`) is a project's own `SurfaceMain`, compiled at
+  load on a worker by glslang into every `SurfaceShader::Pass`: `PBR.frag`, `Pick.frag` and `Include/*.glsl` are embedded as text
+  too (`ShaderSources`), and `Include/Surface.glsl` wraps the user's code under `SUEVITE_SURFACE_SHADER`, so built-in SPIR-V never
+  changes. A new pass that shades or cuts meshes needs a `Pass`, its hook and its pipeline in `PrepareSurface`. Alpha testing stays
+  the material's (no `discard`), which occlusion culling relies on. Parameters are a second material record right after the
+  material's own; textures are slots 10-17 of `SurfaceLayout`. What is wrong with a shader falls back to magenta, and
+  pipelines are made before a frame's first pass so that a failure can.
 - **One data path.** Components are plain structs. `ComponentRegistry` gives each a strict JSON reader/
   writer that every consumer shares: scene and prefab files, Lua `GetComponent/SetComponent`, the
   automation commands and the editor inspector. Adding a component = one registry entry (see the
@@ -603,6 +610,7 @@ Other rules:
 - Debugging: `Docs/Debugging.md` (the script debugger, its clients: the VS Code extension in `Tools/VSCode`, `scripts/dap_editor.py`).
 - Networking: `Docs/Networking.md` (sessions, the handshake and disconnect reasons, replication, authority, the transport).
 - Shipping: `Docs/Shipping.md` (project identity, export and platform packages, signing, the release pipeline).
+- Custom shaders: `Docs/CustomShaders.md` (the interface of `.bshader` files, which projects rely on, and how it is compiled).
 - Rendering: `Docs/Rendering.md` (clustered lighting, FSR 1 settings, diagnostics and GPU tests).
 - Lua API: `Docs/ScriptingAPI.md` and the LuaLS definitions `Docs/suevite.d.lua` (update both with every binding change;
   the `LuaTypeDefinitions` test checks declared names and component fields and types; signatures are kept by hand).

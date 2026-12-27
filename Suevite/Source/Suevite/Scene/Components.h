@@ -671,6 +671,18 @@ namespace Suevite {
 		bool operator==(const RagdollComponent&) const = default;
 	};
 
+	// This entity's own value of a parameter of its material's surface shader.
+	struct MaterialParameterValue
+	{
+		static constexpr const char* TypeName = "MaterialParameterValue";
+		static constexpr const char* UniqueField = "Name";
+		static constexpr size_t MaxNameLength = 64;
+		std::string Name = "Parameter";
+		// A float, int or bool (0 or 1) is the first number.
+		glm::vec4 Value = glm::vec4(0.0f);
+		bool operator==(const MaterialParameterValue&) const = default;
+	};
+
 	// Replaces the whole imported material of every submesh. Material names a material asset: a .bmaterial file or a
 	// model's imported material ("<model>#material/<n>"), which carry the full model (alpha mode and cutoff, sidedness,
 	// normal/occlusion strengths, per-map UV transforms and sets). While Material is set the inline values below are
@@ -702,6 +714,10 @@ namespace Suevite {
 		glm::vec2 UVOffset = glm::vec2(0);
 		glm::vec2 UVScale = glm::vec2(1);
 		float UVRotation = 0.0f; // Radians; shared by this override's textures.
+		static constexpr uint32_t MaxParameters = 16;
+		// Over the Material asset's Parameters, for this entity alone; textures are the asset's. Names its shader does not
+		// declare do nothing.
+		std::vector<MaterialParameterValue> Parameters;
 	};
 
 	// Light shining along the entity's forward axis (-Z). A scene may have several; only the primary one

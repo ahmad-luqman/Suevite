@@ -16,6 +16,7 @@ namespace Suevite {
 
 	class AssetRegistry;
 	struct MaterialComponent;
+	struct SurfaceShader;
 
 	// Reads and writes material asset files (.bmaterial): a JSON object holding the full material model (MaterialData),
 	// so authored materials keep alpha modes, sidedness, normal/occlusion strengths and per-map UV transforms and sets.
@@ -53,6 +54,9 @@ namespace Suevite {
 		// The other top-level fields after "Version", in the order the Material Editor shows them (written files sort their
 		// keys); then the maps and TextureTransforms. A test keeps this list equal to what ToJson writes.
 		inline constexpr const char* ScalarFields[] = { "AlbedoColor", "Metallic", "Roughness", "EmissiveColor", "EmissiveIntensity", "AlphaMode", "AlphaCutoff", "DoubleSided", "NormalScale", "OcclusionStrength", "Clearcoat", "ClearcoatRoughness", "ClearcoatNormalScale", "Transmission" };
+		// "Shader" and "Parameters" follow, written only by materials that have a shader or parameters: an object of parameter
+		// names with a number, an array of 2 to 4 numbers, a boolean or a texture reference each.
+		inline constexpr size_t MaxParameters = 24;
 		// The keys of one TextureTransforms entry.
 		inline constexpr const char* TransformFields[] = { "Offset", "Scale", "Rotation", "TexCoord" };
 		// Alpha mode names, indexed by AlphaMode.
@@ -107,8 +111,22 @@ namespace Suevite {
 		std::array<const std::string*, MaterialTextureSlotCount> GetMaps(const MaterialComponent& component);
 		std::array<const std::string*, MaterialTextureSlotCount> GetMaps(MaterialData&&) = delete;
 		std::array<const std::string*, MaterialTextureSlotCount> GetMaps(MaterialComponent&&) = delete;
-		// The non-empty texture keys of a material, in slot order.
+		// The non-empty texture keys of a material, in slot order, then its parameters'.
 		std::vector<std::string> GetTextures(const MaterialData& material);
+
+		// Something a material file names: a texture or its shader.
+		struct AssetUse
+		{
+			// "AlbedoMap", "Parameters.Noise" or "Shader".
+			std::string Field;
+			const std::string* Key = nullptr;
+			bool IsShader = false;
+		};
+		// Every non-empty one, into the argument, which must outlive them.
+		std::vector<AssetUse> GetAssetUses(const MaterialData& material);
+		std::vector<AssetUse> GetAssetUses(MaterialData&&) = delete;
+		// What the shader cannot take of the material's parameters: a name it does not declare, or another type.
+		std::vector<std::string> CheckParameters(const MaterialData& material, const SurfaceShader& shader);
 
 		// A file name (without extension) for a material named `name`: characters outside [A-Za-z0-9 ._-] replaced, no
 		// leading or trailing dots and spaces (Windows drops trailing ones; a leading dot would hide the file), Windows

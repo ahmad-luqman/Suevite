@@ -72,6 +72,7 @@ namespace Suevite {
 			None,
 			Script,
 			Material,
+			Shader,
 			AnimationMask,
 			JointMap,
 			Folder

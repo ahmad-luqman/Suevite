@@ -198,7 +198,7 @@ if(Python3_Interpreter_FOUND)
 	# THIRD_PARTY_NOTICES.txt must hold the license of every dependency, as this build fetched it.
 	set(noticeSources "")
 	foreach(dependency IN ITEMS glfw glm VulkanHeaders nvrhi spdlog entt json jolt sol2 fsr1 lua imgui imguizmo miniaudio meshoptimizer
-			cgltf zstd bc7enc basisu stb enet ogg vorbis opus opusfile tracy nativefiledialog)
+			cgltf glslang zstd bc7enc basisu stb enet ogg vorbis opus opusfile tracy nativefiledialog)
 		string(TOLOWER "${dependency}" variable)
 		list(APPEND noticeSources --source "${dependency}=${${variable}_SOURCE_DIR}")
 	endforeach()
@@ -219,6 +219,7 @@ if(SUEVITE_GPU_TESTS AND TARGET SueviteRuntime)
 	endfunction()
 	suevite_add_gpu_test(LightClustersGPU Rendering/LightClustersGPU.cpp 120)
 	suevite_add_gpu_test(OcclusionGPU Rendering/OcclusionGPU.cpp 300)
+	suevite_add_gpu_test(SurfaceShaderGPU Rendering/SurfaceShaderGPU.cpp 120)
 	suevite_add_gpu_test(GpuMemoryGPU Rendering/GpuMemoryGPU.cpp 120)
 	suevite_add_gpu_test(ViewportGPU Rendering/ViewportGPU.cpp 120)
 	suevite_add_gpu_test(PreviewRendererGPU Rendering/PreviewRendererGPU.cpp 120)
@@ -248,7 +249,7 @@ if(SUEVITE_GPU_TESTS AND TARGET SueviteRuntime)
 	set(sueviteGoldenOutput "${CMAKE_CURRENT_BINARY_DIR}/Golden")
 	file(MAKE_DIRECTORY "${sueviteGoldenOutput}")
 
-	set(sueviteGpuTests OcclusionGPU GpuMemoryGPU TemporalAAGPU PostProcessGPU ViewportGPU FSR1GPU SSAOBlurGPU LightClustersGPU AnimationGPU PreviewRendererGPU)
+	set(sueviteGpuTests SurfaceShaderGPU OcclusionGPU GpuMemoryGPU TemporalAAGPU PostProcessGPU ViewportGPU FSR1GPU SSAOBlurGPU LightClustersGPU AnimationGPU PreviewRendererGPU)
 	# "Scaled" is the lit image rendered at half resolution and upsampled by the tonemap pass (render scale).
 	# "Dynamic" reaches the same image through dynamic resolution: an unreachable frame-rate target drops the
 	# scale to its 0.5 minimum (once GPU timer results arrive), and the scene renders into the top-left of

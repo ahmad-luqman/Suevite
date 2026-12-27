@@ -1,0 +1,7 @@
+#pragma param vec3 A 1 2 3
+#pragma param vec4 B
+ #  pragma param texture C normal
+#pragma lighting custom
+/* x */ #include "../Lib/D.glsl"
+#pragma param bool E true
+void F() { discarded; } // discard

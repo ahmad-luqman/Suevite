@@ -1,0 +1,21 @@
+// Glowing cracks that drift over a dark crust.
+#include "Noise.glsl"
+#pragma param color Glow 1 0.35 0.05 1
+#pragma param float Scale 6
+#pragma param vec2 Drift 0.05 0.02
+#pragma param int Octaves 3
+#pragma param bool Cooled false
+#pragma param color_texture Crust gray
+
+void SurfaceMain(SurfaceInput fragment, inout Surface surface)
+{
+	vec2 p = (fragment.UV + params.Drift * fragment.Time) * params.Scale;
+	float value = 0.0, weight = 0.5;
+	for (int i = 0; i < clamp(params.Octaves, 1, 6); i++, p *= 2.03, weight *= 0.5)
+		value += ValueNoise(p) * weight;
+	float crack = smoothstep(0.12, 0.0, abs(value - 0.45));
+	surface.Albedo = texture(Crust, fragment.UV).rgb * 0.2;
+	surface.Roughness = mix(0.9, 0.4, crack);
+	if (!params.Cooled)
+		surface.Emissive = params.Glow.rgb * crack * 4.0;
+}

@@ -1784,6 +1784,7 @@ function SueviteScript:StopAllCoroutines() end
 ---@field UVOffset number[]
 ---@field UVScale number[]
 ---@field UVRotation number
+---@field Parameters MaterialParameterValue[]
 
 ---DirectionalLight data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class DirectionalLightComponent
@@ -2290,6 +2291,11 @@ function SueviteScript:StopAllCoroutines() end
 ---@field TwistMin number
 ---@field TwistMax number
 ---@field MotorStrength number
+
+---An element of a component list field.
+---@class MaterialParameterValue
+---@field Name string
+---@field Value number[]
 
 ---An element of a component list field.
 ---@class ParticleSizeKey

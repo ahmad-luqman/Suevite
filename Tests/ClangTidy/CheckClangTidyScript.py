@@ -46,7 +46,7 @@ owned_dirs = [os.path.join(real_source, path) for path in ("Suevite/Source", "Su
     "Suevite-CLI/Source", "Tests/Source", "Tests/Rendering", "Tests/Benchmarks", "Tests/Fuzz")]
 engine_build_dir = os.path.join(os.path.realpath(build_dir), "Suevite")
 generated = [os.path.join(engine_build_dir, "EmbeddedShaders", "EmbeddedShaders.cpp"), os.path.join(engine_build_dir, "ThirdPartyNotices.cpp"),
-    os.path.join(engine_build_dir, "ProjectTemplateFiles.cpp")]
+    os.path.join(engine_build_dir, "ProjectTemplateFiles.cpp"), os.path.join(engine_build_dir, "ShaderSourceFiles.cpp")]
 
 
 def in_owned_dirs(path):

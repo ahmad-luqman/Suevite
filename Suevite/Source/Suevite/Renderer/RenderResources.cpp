@@ -116,6 +116,7 @@ namespace Suevite {
 	{
 		m_White = CreateTexture(*TextureSource::CreateSolid(0xFFFFFFFF, "White"), false, "White", commandList);
 		m_Black = CreateTexture(*TextureSource::CreateSolid(0x000000FF, "Black"), false, "Black", commandList);
+		m_Gray = CreateTexture(*TextureSource::CreateSolid(0x808080FF, "Gray"), false, "Gray", commandList);
 		m_FlatNormal = CreateTexture(*TextureSource::CreateSolid(0x8080FFFF, "FlatNormal"), false, "FlatNormal", commandList);
 		m_EmptyMorph = CreateMorphTexture(1, 1, "EmptyMorphDeltas");
 		if (m_EmptyMorph)
