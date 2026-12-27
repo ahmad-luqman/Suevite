@@ -4,10 +4,33 @@
 #include "Suevite/Physics/PhysicsWorld.h"
 #include "Suevite/Renderer/RenderUtils.h"
 #include "Suevite/Scene/Scene.h"
+#include "Suevite/Scripting/ScriptEngine.h"
 
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
+#include <string_view>
+
 namespace Suevite {
+
+	namespace {
+
+		// The costliest callbacks shown: the overlay names suspects, script.profile lists everything.
+		constexpr size_t ShownCallbacks = 5;
+
+		std::string FormatScripts(const ScriptProfile& scripts)
+		{
+			std::string text = fmt::format("Scripts {:.2f} ms\n", scripts.Milliseconds / std::max(scripts.Frames, 1u));
+			for (size_t i = 0; i < std::min(scripts.Rows.size(), ShownCallbacks); i++)
+			{
+				const ScriptProfileRow& row = scripts.Rows[i];
+				const std::string_view name = std::string_view(row.Script).substr(row.Script.find_last_of('/') + 1);
+				text += fmt::format("  {} {}: {:.2f} ms ({:.1f} calls)\n", name, row.Callback, row.SelfMilliseconds / std::max(scripts.Frames, 1u), static_cast<double>(row.Calls) / std::max(scripts.Frames, 1u));
+			}
+			return text;
+		}
+
+	}
 
 	PlayStatistics CollectPlayStatistics(const Scene& scene, const PlayStatisticsSources& sources)
 	{
@@ -16,6 +39,8 @@ namespace Suevite {
 		if (const auto* physics = scene.GetPhysicsWorld())
 			statistics.PhysicsBodies = physics->GetBodyCount();
 		statistics.LuaBytes = MemoryTracker::Get(MemoryCategory::Lua).Bytes;
+		if (const ScriptEngine* scripts = scene.GetScriptEngine())
+			statistics.Scripts = scripts->GetProfiler().GetRecent();
 		if (sources.Renderer && !sources.Renderer->GetStatistics().Failed)
 		{
 			statistics.Renderer = sources.Renderer->GetStatistics();
@@ -33,6 +58,7 @@ namespace Suevite {
 			{ "frameMs", statistics.FrameMilliseconds ? nlohmann::json(*statistics.FrameMilliseconds) : nlohmann::json() },
 			{ "physicsBodies", statistics.PhysicsBodies ? nlohmann::json(*statistics.PhysicsBodies) : nlohmann::json() },
 			{ "luaBytes", statistics.LuaBytes },
+			{ "scripts", statistics.Scripts ? ScriptProfileToJson(*statistics.Scripts, ShownCallbacks) : nlohmann::json() },
 			{ "renderStats", statistics.RenderDetails },
 			{ "imguiGpu", GpuStatisticsToJson(statistics.ImGuiGpu) },
 			{ "blitGpu", GpuStatisticsToJson(statistics.BlitGpu) }
@@ -46,6 +72,8 @@ namespace Suevite {
 							   : "Frame n/a (waiting for a completed frame)\n";
 		text += fmt::format("Physics bodies {}  |  Lua {:.2f} MiB (process)\n",
 							statistics.PhysicsBodies ? std::to_string(*statistics.PhysicsBodies) : "n/a", static_cast<double>(statistics.LuaBytes) / 1048576.0);
+		if (statistics.Scripts)
+			text += FormatScripts(*statistics.Scripts);
 		if (statistics.Renderer)
 		{
 			const auto& renderer = *statistics.Renderer;

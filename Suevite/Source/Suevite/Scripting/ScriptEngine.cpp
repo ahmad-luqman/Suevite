@@ -13,6 +13,7 @@
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneEventListener.h"
 #include "Suevite/Scripting/LuaJson.h"
+#include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptEvents.h"
 #include "Suevite/Scripting/ScriptGlue.h"
 #include "Suevite/Scripting/ScriptTasks.h"
@@ -179,7 +180,8 @@ namespace Suevite {
 				if (!source)
 					return failed(readError);
 				const std::string_view chunk = SkipFilePrefix(std::string_view(reinterpret_cast<const char*>(source->data()), source->size()));
-				const std::string chunkName = "@" + file;
+				// Named like scripts are, in errors and tracebacks: Lua cuts long names, and a full path loses its beginning.
+				const std::string chunkName = "@" + Project::MakeRelative(FileSystem::PathFromUtf8(file).lexically_normal());
 				if (luaL_loadbufferx(state, chunk.data(), chunk.size(), chunkName.c_str(), "t") != LUA_OK)
 				{
 					const char* message = lua_tostring(state, -1);
@@ -368,6 +370,12 @@ namespace Suevite {
 			lua_setwarnf(lua.lua_state(), &LuaWarnings::Receive, &warnings);
 			lua.set_exception_handler(&QuietExceptionHandler);
 			lua.open_libraries(sol::lib::base, sol::lib::package, sol::lib::string, sol::lib::math, sol::lib::table, sol::lib::utf8, sol::lib::coroutine);
+			sol::protected_function::set_default_handler(sol::object(lua, sol::in_place, &ScriptErrorText::HandleMessage));
+			// sol2 loads the base library as a module "base", which tracebacks would put before every global function's name; under
+			// Lua's own name for it they leave it out.
+			sol::table loaded = lua.registry()[LUA_LOADED_TABLE];
+			loaded["base"] = sol::lua_nil;
+			loaded[LUA_GNAME] = lua.globals();
 			lua.registry()[ToStringRegistryKey] = lua["tostring"];
 			// Scripts load code only through require (resolved inside the project).
 			lua["dofile"] = sol::lua_nil;
@@ -420,7 +428,10 @@ namespace Suevite {
 			}
 
 			sol::protected_function function = chunk;
-			sol::protected_function_result result = function();
+			sol::protected_function_result result = [&]() {
+				const ScriptCallTimer timer(scope, "class load", function, {}, scriptPath);
+				return function();
+			}();
 			if (scope.Failed(result, outError))
 				return std::nullopt;
 			if (result.get_type() != sol::type::table)
@@ -524,6 +535,7 @@ namespace Suevite {
 		bool IsOwnerActive(UUID owner) const override;
 		bool IsSharedOwner(UUID owner) const override { return owner == 0 || ClassOwners.contains(owner); }
 		void FailOwner(UUID owner, const std::string& message, const std::string& where) override;
+		std::string_view GetOwnerScript(UUID owner) const override;
 		ScriptTasks& GetTasks() override { return Tasks; }
 		ScriptEvents& GetEvents() override { return Events; }
 		ScriptEvents& GetNetworkEvents() override { return NetworkEvents; }
@@ -559,14 +571,13 @@ namespace Suevite {
 		sol::state Lua{ sol::default_at_panic, &MemoryTracker::LuaAllocator };
 		// Declared after Lua: they hold Lua references, which must be released before the state closes.
 		ScriptTasks Tasks{ Lua, Context, *this };
-		ScriptEvents Events{ Lua, Context, *this };
-		ScriptEvents NetworkEvents{ Lua, Context, *this };
+		ScriptEvents Events{ Lua, Context, *this, "event" };
+		ScriptEvents NetworkEvents{ Lua, Context, *this, "network event" };
 		// Loaded on the first Storage call, so sessions that never use it never touch the disk.
 		std::optional<SaveData> Storage;
 		std::unordered_map<std::string, ScriptClass> Classes;
 		std::unordered_set<std::string> FailedClasses;
-		// Owner of a script's or module's top level -> what it is, for messages ("'Assets/Scripts/Player.lua'",
-		// "module 'Assets.Scripts.Util'").
+		// Owner of a script's or module's top level -> which it is ("Assets/Scripts/Player.lua", "module 'Assets.Scripts.Util'").
 		std::unordered_map<UUID, std::string> ClassOwners;
 		uint64_t ClassLoads = 0;
 		// Module name -> the owner of what its top level started (it runs once, for whichever script requires it first,
@@ -652,23 +663,26 @@ namespace Suevite {
 		// Calls self:<name>(args...) if defined, with the instance as the current owner. Returns false (after
 		// reporting) if the call raised an error.
 		template<typename... Args>
-		static bool Invoke(ScriptEngine& engine, UUID id, const sol::table& self, const char* name, Args&&... args)
+		static bool Invoke(ScriptEngine& engine, UUID id, const std::string& script, const sol::table& self, const char* name, Args&&... args)
 		{
 			ScriptOwnerScope scope(engine.m_Impl->Context, id, name);
 			std::string error;
 			const std::optional<sol::object> callback = scope.Index(self, name, error);
 			if (!callback)
 			{
-				engine.ReportError(error + " (finding " + name + ")");
+				engine.ReportError(ScriptErrorText::AddContext(std::move(error), std::string(" (finding ") + name + ")"));
 				return false;
 			}
 			if (callback->get_type() != sol::type::function)
 				return true;
 			sol::protected_function function = callback->as<sol::protected_function>();
-			const sol::protected_function_result result = function(self, std::forward<Args>(args)...);
+			const sol::protected_function_result result = [&]() {
+				const ScriptCallTimer timer(scope, name, function, {}, script);
+				return function(self, std::forward<Args>(args)...);
+			}();
 			if (!scope.Failed(result, error))
 				return true;
-			engine.ReportError(error + " (in " + name + ")");
+			engine.ReportError(ScriptErrorText::AddContext(std::move(error), std::string(" (in ") + name + ")"));
 			return false;
 		}
 
@@ -680,9 +694,9 @@ namespace Suevite {
 			if (it == engine.m_Impl->Instances.end() || it->second.Failed)
 				return;
 
-			// Copy the table: the callback may destroy this instance (e.g. by removing its component).
+			// Copy the table: the callback may destroy this instance (e.g. by removing its component). The path is only read before.
 			const sol::table self = it->second.Self;
-			if (!Invoke(engine, id, self, name, std::forward<Args>(args)...))
+			if (!Invoke(engine, id, it->second.ScriptPath, self, name, std::forward<Args>(args)...))
 				Fail(engine, id);
 		}
 
@@ -714,7 +728,7 @@ namespace Suevite {
 			// error instead of silently never running.
 			ReleaseOwned(engine, id);
 			if (instance.Created && !instance.Failed)
-				Invoke(engine, id, instance.Self, "OnDestroy");
+				Invoke(engine, id, instance.ScriptPath, instance.Self, "OnDestroy");
 		}
 
 		// Reports an error of an owner's timer, coroutine or event handler, naming the owner, and disables it.
@@ -724,7 +738,8 @@ namespace Suevite {
 			// handler ends (its caller ends it).
 			if (const auto it = engine.m_Impl->ClassOwners.find(owner); it != engine.m_Impl->ClassOwners.end())
 			{
-				engine.ReportError(message + " (in " + where + " started by the top level of " + it->second + ")");
+				const bool module = it->second.starts_with("module ");
+				engine.ReportError(ScriptErrorText::AddContext(message, " (in " + where + " started by the top level of " + (module ? it->second : "'" + it->second + "'") + ")"));
 				return;
 			}
 			std::string ownerName = "the play session";
@@ -733,7 +748,7 @@ namespace Suevite {
 				Entity entity = engine.m_Scene->GetEntityByUUID(owner);
 				ownerName = "'" + (entity ? entity.GetName() : std::string("<destroyed>")) + "' (" + std::to_string(static_cast<uint64_t>(owner)) + ")";
 			}
-			engine.ReportError(message + " (in " + where + " of " + ownerName + ")");
+			engine.ReportError(ScriptErrorText::AddContext(message, " (in " + where + " of " + ownerName + ")"));
 			if (owner != 0)
 				Fail(engine, owner);
 		}
@@ -788,7 +803,7 @@ namespace Suevite {
 		static std::optional<ScriptEngine::Impl::ScriptClass> Load(ScriptEngine& engine, const std::string& path, std::string& outError)
 		{
 			ScriptEngine::Impl& impl = *engine.m_Impl;
-			const UUID owner = NewOwner(engine, "'" + path + "'");
+			const UUID owner = NewOwner(engine, path);
 			// Released unless the load succeeds, whatever leaves this function.
 			struct ReleaseUnlessKept
 			{
@@ -858,6 +873,7 @@ namespace Suevite {
 			} pop{ impl.ModuleStack };
 			sol::protected_function_result result = [&]() {
 				ScriptOwnerScope scope(impl.Context, module.empty() ? impl.Context.GetCurrentOwner() : ModuleOwner(engine, module), "module load");
+				const ScriptCallTimer timer(scope, "module load", require);
 				return require(name);
 			}();
 			if (!result.valid())
@@ -986,7 +1002,7 @@ namespace Suevite {
 			{
 				// Still spent with this scope closed: an enclosing call ran out, and it reports that.
 				if (!engine.m_Impl->Context.Budget.IsSpent())
-					engine.ReportError(readError + " (reading Properties)");
+					engine.ReportError(ScriptErrorText::AddContext(std::move(readError), " (reading Properties)"));
 				return false;
 			}
 			if (properties->get_type() != sol::type::table)
@@ -1028,6 +1044,14 @@ namespace Suevite {
 		return owner == 0 || ClassOwners.contains(owner) || ScriptEngineAccess::IsActive(Engine, owner);
 	}
 
+	std::string_view ScriptEngine::Impl::GetOwnerScript(UUID owner) const
+	{
+		if (const auto it = Instances.find(owner); it != Instances.end())
+			return it->second.ScriptPath;
+		const auto it = ClassOwners.find(owner);
+		return it != ClassOwners.end() ? std::string_view(it->second) : std::string_view();
+	}
+
 	void ScriptEngine::Impl::FailOwner(UUID owner, const std::string& message, const std::string& where)
 	{
 		ScriptEngineAccess::FailOwner(Engine, owner, message, where);
@@ -1046,6 +1070,16 @@ namespace Suevite {
 	bool ScriptEngine::Impl::LoadStorage(std::string& outError)
 	{
 		return ScriptEngineAccess::LocateStorage(Engine).Load(outError);
+	}
+
+	ScriptProfiler& ScriptEngine::GetProfiler()
+	{
+		return m_Impl->Context.Profiler;
+	}
+
+	const ScriptProfiler& ScriptEngine::GetProfiler() const
+	{
+		return m_Impl->Context.Profiler;
 	}
 
 	void ScriptEngine::DisableInstructionLimit()
@@ -1109,7 +1143,10 @@ namespace Suevite {
 		SV_CORE_ERROR("Script error: {}", message);
 		m_Errors.push_back(message);
 		if (SceneEventListener* listener = m_Scene ? m_Scene->GetEventListener() : nullptr)
-			listener->OnScriptError(*m_Scene, message);
+		{
+			const auto [text, traceback] = ScriptErrorText::Split(message);
+			listener->OnScriptError(*m_Scene, std::string(text), std::string(traceback));
+		}
 	}
 
 	void ScriptEngine::EnsureInstance(Entity entity)
@@ -1259,6 +1296,7 @@ namespace Suevite {
 	{
 		SV_PROFILE_SCOPE("Scripts");
 		Impl& impl = *m_Impl;
+		impl.Context.Profiler.BeginFrame();
 		impl.Context.DeltaTime = ts.GetSeconds();
 		// While game time stands still (Scene::SetTimeScale), so do tasks: a wait counted in frames would go on otherwise.
 		const bool timePasses = ts.GetSeconds() > 0.0f;
@@ -1340,7 +1378,7 @@ namespace Suevite {
 			return;
 		}
 		problems.Keys.insert(key);
-		SV_CORE_WARN("Network: {} (not logged again)", message);
+		SV_CORE_WARN("Network: {}", ScriptErrorText::AddContext(message, " (not logged again)"));
 	}
 
 	void ScriptEngine::DispatchNetworkEvent(const NetworkEvent& event)
@@ -1442,7 +1480,7 @@ namespace Suevite {
 		const std::optional<sol::object> method = scope.Index(self, event.Name, error);
 		if (!method)
 		{
-			ReportError(error + " (finding " + event.Name + ")");
+			ReportError(ScriptErrorText::AddContext(std::move(error), " (finding " + event.Name + ")"));
 			ScriptEngineAccess::Fail(*this, event.Entity);
 			return;
 		}
@@ -1452,10 +1490,13 @@ namespace Suevite {
 			return;
 		}
 		sol::protected_function function = method->as<sol::protected_function>();
-		const sol::protected_function_result result = function(self, sol::as_args(args));
+		const sol::protected_function_result result = [&]() {
+			const ScriptCallTimer timer(scope, "RPC", function, event.Name);
+			return function(self, sol::as_args(args));
+		}();
 		if (scope.Failed(result, error))
 		{
-			ReportError(error + " (in RPC " + event.Name + ")");
+			ReportError(ScriptErrorText::AddContext(std::move(error), " (in RPC " + event.Name + ")"));
 			ScriptEngineAccess::Fail(*this, event.Entity);
 		}
 	}
@@ -1791,7 +1832,10 @@ namespace Suevite {
 
 		ScriptOwnerScope scope(m_Impl->Context, UUID(0), "console");
 		sol::protected_function function = chunk;
-		sol::protected_function_result result = function();
+		sol::protected_function_result result = [&]() {
+			const ScriptCallTimer timer(scope, "chunk", function);
+			return function();
+		}();
 		if (scope.Failed(result, outResult))
 			return false;
 		outResult.clear();

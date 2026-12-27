@@ -2310,7 +2310,7 @@ Returns logical retained CPU asset payload bytes, requested GPU buffer bytes, th
 
 ### `net.command`
 
-Runs a command against an in-process client's scene instead of the playing scene, and returns its result: scene.hash, scene.get, scene.info, scene.snapshot, scene.diff, entity.get, entity.list, entity.transform, component.get, component.set, assert.entity_exists, assert.component, lua.exec, input.actions.
+Runs a command against an in-process client's scene instead of the playing scene, and returns its result: scene.hash, scene.get, scene.info, scene.snapshot, scene.diff, entity.get, entity.list, entity.transform, component.get, component.set, assert.entity_exists, assert.component, lua.exec, script.profile, input.actions.
 
 | Parameter | Type / description |
 |-----------|--------------------|
@@ -4636,6 +4636,68 @@ Compiles a Lua script in isolation and returns its Properties, or the error.
   "required": [
     "path"
   ],
+  "type": "object"
+}
+```
+
+</details>
+
+### `script.profile`
+
+Measures the time scripts take, per callback. enabled turns it on (from zero; before play.start to include OnCreate) or off (the results stay until play stops); it stays on across plays. Without parameters returns the results so far. frames: frames measured. ms: all time in scripts; bindings count, so a slow Physics query is its caller's. scripts: per script, costliest first. callbacks: per script, callback (OnUpdate, timer, coroutine, event 'Name', class load) and function (file:line), costliest first, the first `limit` of them (omitted: how many more): calls (a coroutine's are its resumes), selfMs without the calls it caused in turn (handlers of its events), totalMs with them, maxMs the longest call. instructionLimit: the project's limit in force (0: none), whose hook slows scripts down up to 2.7 times: set scriptInstructionLimit to 0 for times like the finished game's. {enabled} alone while not playing.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `enabled` | bool: turn measuring on or off |
+| `limit` | integer: most callbacks returned (default 50) |
+| `reset` | bool: start again from zero, after returning the results so far |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "anyOf": [
+        {
+          "description": "bool: turn measuring on or off",
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bool: turn measuring on or off"
+    },
+    "limit": {
+      "anyOf": [
+        {
+          "description": "integer: most callbacks returned (default 50)",
+          "maximum": 1025,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "integer: most callbacks returned (default 50)"
+    },
+    "reset": {
+      "anyOf": [
+        {
+          "description": "bool: start again from zero, after returning the results so far",
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bool: start again from zero, after returning the results so far"
+    }
+  },
+  "required": [],
   "type": "object"
 }
 ```

@@ -181,7 +181,7 @@ Agents can follow a running game and check it without polling or screenshots:
   "Goal"}}` asks for a triggerEnter in which Goal is either body. A pattern names at least one field, and its
   `event`, if given, must be an event type. When no event matches a pattern, the failure also says how the closest
   queued event of the pattern's kind differs from it.
-  `pause` and `resume` come from the editor's Pause button; no command pauses.
+  `scriptError` events have the `message` and the call stack, `traceback` (null when there is none), apart.
 - `scene.snapshot {name}` keeps the current state in memory; `scene.diff {from, to?}` compares two snapshots or
   `.bscene` files (omit `to` to compare with the current scene) by entity ID and lists every changed field, and
   whether the entities were reordered.
@@ -296,6 +296,7 @@ costs one view.
   session and does not save or dirty the project. The result includes `stats` (the choice), `statsVisible`,
   `frameMs` (mean wall-clock frame interval of the last 60 completed host frames; null before any complete frame),
   `physicsBodies` (live system count, null without a physics world), `luaBytes` (process Lua heap),
+  `scripts` (the costliest script callbacks of the last 60 frames, in `script.profile`'s form; null until measured),
   `renderStats` (live Game renderer snapshot, null unless the last Game frame rendered successfully (`status` is `rendered`)), and `imguiGpu`
   (null without an initialized ImGui profiler). GPU timing objects include `timers`, `stalled`,
   `consecutiveDrops` and `disabledReason` in addition to `frames`, `frameMs`, `droppedFrames` and `passes`.

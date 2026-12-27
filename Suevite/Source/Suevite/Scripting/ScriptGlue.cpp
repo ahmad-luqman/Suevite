@@ -22,6 +22,7 @@
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scripting/LuaJson.h"
 #include "Suevite/Scripting/ScriptEngine.h"
+#include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptEvents.h"
 #include "Suevite/Scripting/ScriptTasks.h"
 #include "Suevite/Scripting/ScriptUI.h"
@@ -103,6 +104,12 @@ namespace Suevite {
 		m_HeapCheckKilobytes = heap + m_HeapLimitKilobytes;
 	}
 
+	void ScriptCallBudget::KeepStopText(lua_State* state) noexcept
+	{
+		m_StopText = lua_tostring(state, -1);
+		lua_pop(state, 1);
+	}
+
 	// Raising longjmps out of this frame, which must hold no C++ object (on MSVC that runs their destructors twice).
 	void ScriptCallBudget::OnInstructions(lua_State* state, lua_Debug*)
 	{
@@ -114,9 +121,17 @@ namespace Suevite {
 		if (budget.m_Depth == 0)
 			return;
 		if (!budget.m_Stop)
+		{
 			budget.Charge(state, period);
-		if (!budget.m_Stop)
-			return;
+			if (!budget.m_Stop)
+				return;
+			luaL_where(state, 0);
+			lua_pushstring(state, budget.m_Stop);
+			lua_concat(state, 2);
+			luaL_traceback(state, state, lua_tostring(state, -1), 0);
+			budget.KeepStopText(state);
+			lua_pop(state, 1);
+		}
 		// This thread now stops at every instruction until the call ends, and another at its next firing: a pcall in the
 		// script catches one error, and the next instruction outside it raises the next, so a loop around pcall cannot outlast
 		// the limit. Level 0: a hook has no frame of its own, so that is the running function.
@@ -183,14 +198,14 @@ namespace Suevite {
 
 	bool ScriptOwnerScope::Failed(const sol::protected_function_result& result, std::string& outError) const
 	{
+		if (m_Context.Budget.IsSpent())
+		{
+			outError = m_Context.Budget.GetStopText();
+			return true;
+		}
 		if (!result.valid())
 		{
 			outError = GetErrorText(result);
-			return true;
-		}
-		if (const char* stop = m_Context.Budget.GetStop())
-		{
-			outError = stop;
 			return true;
 		}
 		return false;
@@ -199,21 +214,21 @@ namespace Suevite {
 	std::optional<sol::object> ScriptOwnerScope::Index(const sol::table& table, std::string_view key, std::string& outError)
 	{
 		lua_State* state = table.lua_state();
+		lua_pushcfunction(state, &ScriptErrorText::HandleMessage);
 		lua_pushcfunction(state, &IndexFirstArgument);
 		table.push(state);
 		lua_pushlstring(state, key.data(), key.size());
-		if (lua_pcall(state, 2, 1, 0) != LUA_OK)
+		if (lua_pcall(state, 2, 1, -4) != LUA_OK)
 		{
-			const char* text = lua_tostring(state, -1);
-			outError = text ? text : "a metamethod raised an error that is not text";
+			outError = ScriptErrorText::PopAsText(state);
 			lua_pop(state, 1);
 			return std::nullopt;
 		}
 		sol::object value(state, -1);
-		lua_pop(state, 1);
-		if (const char* stop = m_Context.Budget.GetStop())
+		lua_pop(state, 2);
+		if (m_Context.Budget.IsSpent())
 		{
-			outError = stop;
+			outError = m_Context.Budget.GetStopText();
 			return std::nullopt;
 		}
 		return value;

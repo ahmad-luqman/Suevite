@@ -40,6 +40,7 @@
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scene/Prefab.h"
 #include "Suevite/Scripting/ScriptEngine.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 #include "Suevite/UI/GameUI.h"
 #include "Suevite/UI/UIFonts.h"
 #include "Suevite/UI/UIInteraction.h"
@@ -2990,6 +2991,26 @@ namespace Suevite {
 				return json{ { "result", result } };
 			});
 
+			Add(registry, "script.profile", "Measures the time scripts take, per callback. enabled turns it on (from zero; before play.start to include OnCreate) or off (the results stay until play stops); it stays on across plays. Without parameters returns the results so far. frames: frames measured. ms: all time in scripts; bindings count, so a slow Physics query is its caller's. scripts: per script, costliest first. callbacks: per script, callback (OnUpdate, timer, coroutine, event 'Name', class load) and function (file:line), costliest first, the first `limit` of them (omitted: how many more): calls (a coroutine's are its resumes), selfMs without the calls it caused in turn (handlers of its events), totalMs with them, maxMs the longest call. instructionLimit: the project's limit in force (0: none), whose hook slows scripts down up to 2.7 times: set scriptInstructionLimit to 0 for times like the finished game's. {enabled} alone while not playing.", Schema::Object({ { "enabled", Schema::Nullable(Schema::Boolean("bool: turn measuring on or off")) }, { "reset", Schema::Nullable(Schema::Boolean("bool: start again from zero, after returning the results so far")) }, { "limit", Schema::Nullable(Schema::Integer("integer: most callbacks returned (default 50)", 1, int64_t{ ScriptProfiler::MaxRows + 1 })) } }), [](AutomationSession& session, const json& params) {
+				constexpr auto Reader = ScriptProfiler::Reader::Command;
+				ScriptEngine* engine = session.IsPlaying() ? RequireScene(session).GetScriptEngine() : nullptr;
+				const bool wasEnabled = ScriptProfiler::IsEnabled(Reader);
+				const bool enabled = OptionalBool(params, "enabled", wasEnabled);
+				if (!engine && enabled == wasEnabled && !params.contains("enabled"))
+					throw CommandError(session.IsSimulating() ? "scripts do not run in Simulate" : "not playing (use play.start; enabled turns measuring on before it)");
+				ScriptProfiler::SetEnabled(Reader, enabled);
+				if (engine && enabled && !wasEnabled)
+					engine->GetProfiler().Reset();
+				json result = { { "enabled", enabled } };
+				if (!engine)
+					return result;
+				result.update(ScriptProfileToJson(engine->GetProfiler().GetTotals(), static_cast<size_t>(OptionalInteger(params, "limit", 50, 1, int64_t{ ScriptProfiler::MaxRows + 1 }))));
+				result["instructionLimit"] = ScriptEngine::GetInstructionLimit();
+				if (OptionalBool(params, "reset", false))
+					engine->GetProfiler().Reset();
+				return result;
+			});
+
 			Add(registry, "audio.stats", "Returns the playing scene's sounds: playing (heard), silenced (AudioSources over the project's MaxVoices, which keep their place), dropped (one-shots MaxVoices refused or cut short since play started), maxVoices, and limiterReduction, how far the limiter after the Master bus turns the mix down now, in dB (0: not at all).", Schema::Object(), [](AutomationSession& session, const json&) {
 				const Scene& scene = RequireScene(session);
 				if (!session.IsPlaying() || !scene.GetAudioSystem())
@@ -3460,7 +3481,7 @@ namespace Suevite {
 
 		// Commands net.command may run on an in-process client: they read a scene or change the playing one, never edit state
 		// or play itself (stepping one peer alone would leave the others behind).
-		constexpr std::array<const char*, 14> ClientCommands = { "scene.hash", "scene.get", "scene.info", "scene.snapshot", "scene.diff", "entity.get", "entity.list", "entity.transform", "component.get", "component.set", "assert.entity_exists", "assert.component", "lua.exec", "input.actions" };
+		constexpr std::array<const char*, 15> ClientCommands = { "scene.hash", "scene.get", "scene.info", "scene.snapshot", "scene.diff", "entity.get", "entity.list", "entity.transform", "component.get", "component.set", "assert.entity_exists", "assert.component", "lua.exec", "script.profile", "input.actions" };
 
 		json NetTrafficJson(const NetTraffic& traffic)
 		{

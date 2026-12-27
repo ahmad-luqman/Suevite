@@ -32,10 +32,11 @@ namespace Suevite {
 
 	}
 
-	ScriptEvents::ScriptEvents(const sol::state_view& lua, ScriptContext& context, ScriptHost& host)
+	ScriptEvents::ScriptEvents(const sol::state_view& lua, ScriptContext& context, ScriptHost& host, const char* kind)
 		: m_MainState(lua.lua_state())
 		, m_Context(context)
 		, m_Host(host)
+		, m_Kind(kind)
 	{
 	}
 
@@ -125,7 +126,10 @@ namespace Suevite {
 
 			called++;
 			ScriptOwnerScope scope(m_Context, owner, "event handler");
-			const sol::protected_function_result result = call(handler);
+			const sol::protected_function_result result = [&]() {
+				const ScriptCallTimer timer(scope, m_Kind, handler, name);
+				return call(handler);
+			}();
 			if (std::string error; scope.Failed(result, error))
 			{
 				// A shared owner's handler (the session's, a script's or module's top level) would fail again on every

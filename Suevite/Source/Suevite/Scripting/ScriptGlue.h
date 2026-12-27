@@ -3,6 +3,7 @@
 #include "Suevite/Core/Base.h"
 #include "Suevite/Core/UUID.h"
 #include "Suevite/Math/Random.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 #include "Suevite/UI/UIGeometry.h"
 
 #include <sol/sol.hpp>
@@ -53,6 +54,8 @@ namespace Suevite {
 		// disables the owning instance, cancelling everything it owns, like an error in any other callback. For a
 		// shared owner the error is only reported (the caller ends the failing timer or handler itself).
 		virtual void FailOwner(UUID owner, const std::string& message, const std::string& where) = 0;
+		// The script (or module) whose code an owner runs, for ScriptProfiler. Empty for the session and for an owner that is gone.
+		virtual std::string_view GetOwnerScript(UUID owner) const = 0;
 
 		virtual ScriptTasks& GetTasks() = 0;
 		virtual ScriptEvents& GetEvents() = 0;
@@ -100,8 +103,8 @@ namespace Suevite {
 		// True once the current call has run out: everything it nests fails, so a caller stops running more of it. Never true
 		// outside a call.
 		bool IsSpent() const { return m_Stop != nullptr; }
-		// Why it ran out; null while it has not.
-		const char* GetStop() const { return m_Stop; }
+		// Why and where it ran out (ScriptErrorText); of use while IsSpent.
+		const std::string& GetStopText() const { return m_StopText; }
 
 	private:
 		SV_NOINLINE static void OnInstructions(lua_State* state, lua_Debug* debug);
@@ -113,6 +116,8 @@ namespace Suevite {
 		void Leave();
 		// Sets the stop, if the call has gone past a limit, given what the last firing charged.
 		void Charge(lua_State* state, int instructions);
+		// Keeps the text on top of the stack (popped) as the stop's.
+		void KeepStopText(lua_State* state) noexcept;
 
 		// Lua's state, for its heap size; null with no limit.
 		lua_State* m_State = nullptr;
@@ -128,6 +133,9 @@ namespace Suevite {
 		const char* m_Stop = nullptr;
 		std::string m_InstructionStop;
 		std::string m_HeapStop;
+		// Made where the call first ran out. The error it ends with may come from elsewhere, or not at all: a script that catches
+		// the first one gets the next wherever it goes on.
+		std::string m_StopText;
 
 		friend class ScriptOwnerScope;
 	};
@@ -161,6 +169,7 @@ namespace Suevite {
 		UUID GetCurrentOwner() const { return m_CurrentOwner; }
 		// See ScriptCallBudget.
 		ScriptCallBudget Budget;
+		ScriptProfiler Profiler;
 
 		static constexpr size_t MaxClipLeakWarnings = 1024;
 		// A reload makes repaired callbacks eligible for a fresh diagnostic.
@@ -209,6 +218,8 @@ namespace Suevite {
 		UUID m_Owner;
 		const char* m_Callback;
 		std::vector<UIBox> m_Clips;
+
+		friend class ScriptCallTimer;
 	};
 
 	// Lua's tostring, kept where a script's _G cannot reach it: reading a global from C++ runs _G's metamethods.
@@ -216,8 +227,8 @@ namespace Suevite {
 
 	// Registers the complete Suevite Lua API (see Docs/ScriptingAPI.md) into the state.
 	void RegisterScriptBindings(sol::state& lua, ScriptContext& context);
-	// The text of a failed call's error. Never sol::error, which throws for one that is not text: sol2's handler turns every
-	// error into text, but it is a global that scripts can replace.
+	// The text of a failed call's error. Never sol::error, which throws for one that is not text: the engine's message handler
+	// (ScriptErrorText) turns every error into text, but sol2 keeps it in a global that scripts can replace.
 	std::string GetErrorText(const sol::protected_function_result& result);
 	// The metatable shared by a script class's instances: keys resolve in the class (and its own metatable
 	// chain), then in the methods every instance has (StartCoroutine, ...). Needs RegisterScriptBindings. nullopt, with the

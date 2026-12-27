@@ -118,10 +118,6 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P3 — Debugging and editor workflow
 
-- **Lua stack traces — S.** Script errors carry file and line but no call stack; add `traceback` to the error path for
-  every protected call, in the log, `events.*` and the editor console.
-- **Lua profiler — M.** Per-script and per-callback time in the stats overlay and an automation command; Tracy zones
-  when `SUEVITE_PROFILE` is on.
 - **Lua debugger — L.** A Debug Adapter Protocol server in the editor (breakpoints, stepping, locals), usable from VS Code
   and by agents through the same protocol.
 - **Editor search, copy/paste, file drop, rename and move — M.** Hierarchy and content-browser search; entity copy and

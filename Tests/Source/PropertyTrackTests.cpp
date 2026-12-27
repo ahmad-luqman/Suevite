@@ -47,7 +47,7 @@ namespace {
 			(type == ContactEventType::CollisionBegin || type == ContactEventType::TriggerEnter ? Begin : End)++;
 		}
 		void OnAnimationEvent(Scene&, Entity, const std::string&, const std::string&, const std::string&) override {}
-		void OnScriptError(Scene&, const std::string&) override {}
+		void OnScriptError(Scene&, const std::string&, const std::string&) override {}
 	};
 
 	// A dynamic crate that has come to rest on a static floor, tilted by `slope` degrees.

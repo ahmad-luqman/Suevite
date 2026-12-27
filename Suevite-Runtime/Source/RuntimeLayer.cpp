@@ -14,6 +14,7 @@
 #include "Suevite/Renderer/RenderUtils.h"
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scripting/ScriptEngine.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 #include "Suevite/UI/GameUI.h"
 
 #include <imgui.h>
@@ -30,6 +31,7 @@ namespace Suevite {
 	void RuntimeLayer::OnAttach()
 	{
 		Application& application = Application::Get();
+		ScriptProfiler::SetEnabled(ScriptProfiler::Reader::Overlay, m_Options.ShowStats);
 		const auto fail = [&application](const std::string& message) {
 			SV_CORE_CRITICAL("Runtime: {}", message);
 			CrashReporter::ShowErrorDialog(message);

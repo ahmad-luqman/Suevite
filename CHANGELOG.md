@@ -49,6 +49,11 @@ In development.
   the driver; the graphics setting `GpuMemoryBudget` sets it in MiB. `memory.stats` reports use, budget and evictions.
 - **`Scene.Load` frees memory:** assets that only the previous scene used are released about a second after the switch. Before,
   everything a game had loaded stayed until it closed.
+- **Script errors show one clear call stack:** what was running comes with the message, coroutines show who started them, modules
+  have short project paths, and tables raised as errors show their `__tostring`. Errors in metamethods and endless loops that a
+  script caught have a call stack too. `scriptError` events carry it apart from the message, in `traceback`.
+- **A script profiler:** `script.profile` and the statistics overlay show which script callbacks take the time, and Tracy builds
+  show each call as a zone ([how to use it](Docs/ScriptingAPI.md#finding-slow-scripts)).
 - **An agent benchmark** in [Benchmarks/Agents](Benchmarks/Agents/README.md): an agent builds the same six games in Suevite and
   Godot, and a program plays and scores them. It has no results yet.
 - The repository moved to [github.com/ahmad-luqman/Suevite](https://github.com/ahmad-luqman/Suevite). Links to the old

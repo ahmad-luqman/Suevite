@@ -37,6 +37,7 @@
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scene/VertexSnap.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 #include "Suevite/UI/GameUI.h"
 #include "Suevite/UI/UILayout.h"
 #include "Suevite/UI/UIRules.h"
@@ -1330,6 +1331,7 @@ namespace Suevite {
 		// The game's cursor and view (geometry, resolution, routing) are decided before the scene updates rather than
 		// after the previous one: focus and hover come from the last drawn frame, the mouse position is the current one.
 		UpdateGameCursor();
+		ScriptProfiler::SetEnabled(ScriptProfiler::Reader::Overlay, IsStatsOverlayActive());
 		if (IsGameRunning())
 			ApplyGameView();
 		if (m_Session.IsPlaying())

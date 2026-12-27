@@ -459,7 +459,7 @@ but deferred embedded-image work is never submitted without another publication 
 Use `wait=true` for one-shot warmup and diagnostics.
 
 Configure with `-DSUEVITE_PROFILE=ON` to enable pinned Tracy 0.12.2 CPU zones for frames, jobs, scene,
-scripts, animation, physics, glTF import, texture decode and rendering. Run a matching Tracy profiler
+scripts (one zone per callback, named after the script), animation, physics, glTF import, texture decode and rendering. Run a matching Tracy profiler
 and connect locally; the client records on demand. Default builds do not fetch or link Tracy, and
 Dist builds compile instrumentation out. The ASan+UBSan CI job (Linux, Clang Debug) builds and tests the
 profiled configuration.
@@ -510,6 +510,10 @@ physics bodies and the process's accounted Lua heap. Frame latency includes wait
 editor overhead; it remains wall time during fixed-step runs. Before rendering or when rendering is
 unavailable, the overlay says so rather than showing old counters.
 
+After its first 60 frames it also shows the time per frame in scripts and the five callbacks that take most of it, averaged over
+60 frames and without the calls they cause ([Finding slow scripts](ScriptingAPI.md#finding-slow-scripts)). Scripts are measured
+only while the overlay shows or `script.profile` is on.
+
 Scene GPU passes and the ImGui and runtime blit passes use separate `GpuProfiler` instances: timer
 readback never waits, results arrive at least four frames late, and each profiler averages its last
 30 results. Missing timers, their disable reason, pending results and stalled averages are explicit. A stalled
@@ -521,7 +525,7 @@ samples. Runtime `--frames` logs scene, blit and ImGui timing even when the over
 
 `render.stats.triangles` returns the color-pass count. `editor.game_view` also returns `stats`,
 `statsVisible`, `frameMs` (null before any complete host frame), `physicsBodies` (null without a physics
-world), `luaBytes`, `renderStats` (the live Game renderer, or null), and `imguiGpu` (null without an
+world), `luaBytes`, `scripts` (what the overlay shows of the scripts, or null), `renderStats` (the live Game renderer, or null), and `imguiGpu` (null without an
 initialized profiler). GPU diagnostics include `timers`, `consecutiveDrops`, `stalled` and
 `disabledReason`, alongside the timing samples. `frameMs` and pass `ms` are null while timers are
 disabled, pending or stalled; `droppedFrames` is the session total. The same GPU schema is used by
