@@ -22,7 +22,7 @@ from EditorProjectSettings import check_project_settings
 from EditorGameView import check_game_view
 from EditorThumbnails import EXPECTED_ERRORS, check_thumbnails
 from EditorUI import check_ui
-from EditorAnimationAuthoring import check_animation_authoring
+from EditorAnimationAuthoring import check_animation_authoring, check_timeline_panels
 from EditorFirstLaunch import check_first_launch
 from EditorDebugger import check_debugger
 from EditorInterpolation import check_interpolation
@@ -330,6 +330,7 @@ def main():
                     check_project_settings(call, require, output)
                     check_ui(call, require, output)
                     check_animation_authoring(call, require, output)
+                    check_timeline_panels(call, require, output)
                     check_ragdolls(call, require, output)
                     check_interpolation(call, require, output)
                     check_debugger(call, require, port, env)

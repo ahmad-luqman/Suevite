@@ -4,6 +4,7 @@
 #include "Suevite/Core/JsonUtils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -127,7 +128,7 @@ namespace Suevite {
 			}
 			AnimationState ParseState(const json& s)
 			{
-				Object(s, { "Name", "Clip", "BlendSpace", "ParameterX", "ParameterY", "Looping", "RootMotion" });
+				Object(s, { "Name", "Clip", "BlendSpace", "ParameterX", "ParameterY", "Looping", "RootMotion", "Position" });
 				AnimationState state;
 				state.Name = Name(s.at("Name"));
 				if (!m_Names.insert(state.Name).second)
@@ -144,6 +145,15 @@ namespace Suevite {
 					throw std::runtime_error("clip states cannot have blend axes");
 				state.Looping = s.value("Looping", true);
 				state.RootMotion = s.value("RootMotion", false);
+				// Where the editor draws the state. Playback has no use for it, but a broken one must not reach the editor.
+				if (const auto position = s.find("Position"); position != s.end())
+				{
+					if (!position->is_array() || position->size() != 2)
+						throw std::runtime_error("Position must be two numbers");
+					for (const json& coordinate : *position)
+						if (std::abs(Number(coordinate)) > AnimationGraph::MaxPosition)
+							throw std::runtime_error("Position must be within " + std::to_string(static_cast<int>(AnimationGraph::MaxPosition)));
+				}
 				return state;
 			}
 

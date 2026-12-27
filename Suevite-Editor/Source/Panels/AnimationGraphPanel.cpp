@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <utility>
 
 namespace Suevite {
 	namespace {
@@ -123,6 +125,7 @@ namespace Suevite {
 		m_ReloadAfterRename = false;
 		m_Error.clear();
 		m_SelectedState = 0;
+		m_FrameGraph = true;
 		ResetNameEdits();
 		m_PathInput = path;
 		return true;
@@ -134,6 +137,7 @@ namespace Suevite {
 		m_Project.reset();
 		m_Error.clear();
 		m_SelectedState = 0;
+		m_FrameGraph = true;
 		ResetNameEdits();
 	}
 	void AnimationGraphPanel::OnFilesChanged(const std::vector<FileChange>& changes)
@@ -181,11 +185,36 @@ namespace Suevite {
 		m_Error.clear();
 		return true;
 	}
+	void AnimationGraphPanel::FrameGraph(ImVec2 canvas)
+	{
+		glm::vec2 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+		for (size_t i = 0; i < m_Draft.Data["States"].size(); i++)
+		{
+			low = glm::min(low, m_Draft.GetPosition(i) - AnimationGraphDraft::NodeSize * 0.5f);
+			high = glm::max(high, m_Draft.GetPosition(i) + AnimationGraphDraft::NodeSize * 0.5f);
+		}
+		constexpr float Margin = 8.0f;
+		m_GraphPan = ImVec2(std::max((canvas.x - (high.x - low.x)) * 0.5f, Margin) - low.x, std::max((canvas.y - (high.y - low.y)) * 0.5f, Margin) - low.y);
+	}
 	void AnimationGraphPanel::DrawGraph()
 	{
 		const auto& states = m_Draft.Data["States"];
-		const auto origin = ImGui::GetCursorScreenPos();
-		auto center = [&](size_t i) { return ImVec2(origin.x + 80 + static_cast<float>(i % 3) * 180, origin.y + 30 + std::floor(static_cast<float>(i) / 3.0f) * 80); };
+		const auto corner = ImGui::GetCursorScreenPos();
+		const auto canvas = ImGui::GetContentRegionAvail();
+		if (canvas.x <= 0.0f || canvas.y <= 0.0f)
+			return;
+		if (std::exchange(m_FrameGraph, false))
+			FrameGraph(canvas);
+		// Behind the nodes, which take the mouse first.
+		ImGui::SetNextItemAllowOverlap();
+		ImGui::InvisibleButton("##Canvas", canvas, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+		if (ImGui::IsItemActive())
+			m_GraphPan = ImVec2(m_GraphPan.x + ImGui::GetIO().MouseDelta.x, m_GraphPan.y + ImGui::GetIO().MouseDelta.y);
+		const ImVec2 origin(corner.x + m_GraphPan.x, corner.y + m_GraphPan.y);
+		auto center = [&](size_t i) {
+			const glm::vec2 position = m_Draft.GetPosition(i);
+			return ImVec2(origin.x + position.x, origin.y + position.y);
+		};
 		auto* draw = ImGui::GetWindowDrawList();
 		for (const auto& t : m_Draft.Data["Transitions"])
 		{
@@ -211,14 +240,22 @@ namespace Suevite {
 			draw->AddRect(ImVec2(c.x - 75, c.y - 22), ImVec2(c.x + 75, c.y + 22), IM_COL32(100, 120, 150, 255), 4);
 			ImGui::SetCursorScreenPos(ImVec2(c.x - 75, c.y - 22));
 			const auto name = states[i]["Name"].get<std::string>();
-			const auto label = (states[i]["Name"] == m_Draft.Data["InitialState"] ? "> " : "") + name;
+			const auto label = (states[i]["Name"] == m_Draft.Data["InitialState"] ? "> " : "") + name + "###Node";
+			ImGui::Selectable(label.c_str(), m_SelectedState == static_cast<int>(i), 0, ImVec2(150, 44));
 			// The detail widget keeps one ID across selections; finish its old state before switching targets.
-			if (ImGui::Selectable(label.c_str(), m_SelectedState == static_cast<int>(i), 0, ImVec2(150, 44)) && CommitStateRename())
+			if (ImGui::IsItemActivated() && CommitStateRename())
+			{
 				m_SelectedState = static_cast<int>(i);
+				m_DragStart = m_Draft.GetPosition(i);
+			}
+			// While the node is held the draft records nothing, so a drag is one undo step.
+			if (ImGui::IsItemActive() && m_SelectedState == static_cast<int>(i) && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+			{
+				const ImVec2 delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+				m_Draft.MoveState(i, m_DragStart + glm::vec2(delta.x, delta.y));
+			}
 			ImGui::PopID();
 		}
-		ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + std::ceil(static_cast<float>(states.size()) / 3.0f) * 80));
-		ImGui::Dummy(ImVec2(540, 1));
 	}
 	void AnimationGraphPanel::DrawFields(bool discardNameEvents)
 	{
@@ -240,6 +277,7 @@ namespace Suevite {
 		{
 			states.push_back({ { "Name", UniqueName(states, "State") }, { "Clip", "" }, { "Looping", true }, { "RootMotion", false } });
 			m_SelectedState = static_cast<int>(states.size() - 1);
+			m_Draft.PlaceNewState(states.size() - 1);
 		}
 		m_SelectedState = std::clamp(m_SelectedState, 0, static_cast<int>(states.size()) - 1);
 		auto& state = states[static_cast<size_t>(m_SelectedState)];
@@ -402,12 +440,16 @@ namespace Suevite {
 				if (ImGui::Button("Apply to Selection"))
 					if (m_Context.Execute("component.set", { { "entity", static_cast<uint64_t>(m_Context.Session.GetSelection()) }, { "component", "Animator" }, { "data", { { "StateMachine", m_Draft.Path } } } }))
 						m_Context.CommitHistory();
+				ImGui::SameLine();
+				if (ImGui::Button("Frame All"))
+					m_FrameGraph = true;
+				ImGui::SetItemTooltip("Drag a state to place it, and the background to look around.");
 				if (m_Draft.ExternalChange)
 					ImGui::TextColored(EditorColors::Warning(), "Changed on disk: Save replaces it; Revert loads it.");
 				std::string problem;
 				if (!m_Draft.Validate(problem))
 					ImGui::TextColored(EditorColors::Error(), "%s", problem.c_str());
-				ImGui::BeginChild("Graph", ImVec2(0, 220), true, ImGuiWindowFlags_HorizontalScrollbar);
+				ImGui::BeginChild("Graph", ImVec2(0, 220), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 				DrawGraph();
 				ImGui::EndChild();
 				const bool discardNameEvents = m_DiscardNameEvents;

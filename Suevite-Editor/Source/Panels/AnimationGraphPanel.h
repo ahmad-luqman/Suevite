@@ -6,6 +6,8 @@
 #include "Suevite/Core/FileWatcher.h"
 #include "Suevite/Automation/EditorCommandSchemas.h"
 
+#include <imgui.h>
+
 #include <memory>
 #include <map>
 #include <cstdint>
@@ -32,6 +34,8 @@ namespace Suevite {
 
 	private:
 		void DrawGraph();
+		// Brings every state into view, or the first ones when they need more room.
+		void FrameGraph(ImVec2 canvas);
 		void DrawFields(bool discardNameEvents);
 		bool Save();
 		EditorContext& m_Context;
@@ -39,6 +43,11 @@ namespace Suevite {
 		std::weak_ptr<Project> m_Project;
 		std::string m_Error;
 		int m_SelectedState = 0;
+		// Where the diagram's origin is in its canvas.
+		ImVec2 m_GraphPan{ 0.0f, 0.0f };
+		bool m_FrameGraph = true;
+		// Of the node being dragged, when the mouse took it.
+		glm::vec2 m_DragStart{ 0.0f };
 		std::map<uint32_t, AnimationGraphNameEdit> m_NameEdits;
 		bool HasPendingRename() const;
 		bool m_DiscardNameEvents = true;

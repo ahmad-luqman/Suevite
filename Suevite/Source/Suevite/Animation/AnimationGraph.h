@@ -67,6 +67,8 @@ namespace Suevite {
 	// Immutable declarations shared by Animators using a .banimgraph asset. Transitions use array order as priority.
 	struct AnimationGraph
 	{
+		// How far a state's Position, which only the editor reads, may lie from the origin.
+		static constexpr float MaxPosition = 100000.0f;
 		static constexpr const char* Extension = ".banimgraph";
 
 		// Authored name is diagnostic; InitialStateIndex selects the initial state at runtime.

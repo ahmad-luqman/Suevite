@@ -150,3 +150,27 @@ def check_joint_assets(call, require, output):
     # The same report without the editor, from saved files.
     matched = call("animator.match_joints", {"source": "Assets/MixamoRig.gltf", "target": "Assets/UnrealRig.gltf", "jointMap": path})
     require(any(joint["target"] == "clavicle_l" and joint["match"] == "joint map" and joint["offset"] == [0, 0, 25] for joint in matched["joints"]), f"animator.match_joints missed the pair: {matched}")
+
+
+def check_timeline_panels(call, require, output):
+    """The dope sheet and a graph with placed states, for a look at the pictures; TimelineTests.cpp drives them."""
+    call("scene.new", {"empty": True})
+    keys = [{"Time": time, "Value": [value, value / 2, 0, 0]} for time, value in ((0, 0), (.4, 3), (.7, -1), (1, 0))]
+    entity = call("entity.create", {"name": "Timeline", "components": {
+        "Mesh": {"Mesh": "builtin://Cube"},
+        "Animator": {"Events": [{"Clip": "", "Time": .5, "Name": "Step"}]},
+        "PropertyAnimation": {"Duration": 2, "Tracks": [{"Component": "Transform", "Field": "Translation", "Keys": keys},
+                                                        {"Component": "Transform", "Field": "Scale", "Keys": [{"Time": .5, "Value": [1, 1, 1, 0]}]}]}}})["id"]
+    call("editor.select", {"entity": entity})
+    placed = {"InitialState": "Idle", "States": [{"Name": "Idle", "Clip": "", "Position": [0, 0]}, {"Name": "Run", "Clip": "", "Position": [260, 90]}],
+              "Transitions": [{"From": "Idle", "To": "Run"}]}
+    path = "Assets/Placed.banimgraph"
+    call("asset.write", {"path": path, "content": json.dumps(placed)})
+    state = call("editor.animation_graph", {"path": path})
+    require(state["open"] and state["valid"] and not state["dirty"], f"Graph with placed states did not open clean: {state}")
+    call("editor.panel", {"name": "Animation Graph", "focus": True})
+    call("editor.panel", {"name": "Property Animation", "focus": True})
+    call("editor.viewport")
+    call("editor.window_screenshot", {"path": str(Path(output, "timeline.png"))})
+    call("editor.animation_graph", {"close": True})
+    call("asset.delete", {"path": path})
