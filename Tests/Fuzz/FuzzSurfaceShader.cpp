@@ -17,18 +17,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 		if (!include.starts_with("Assets/") || include.find("..") == 0 || include.find("/../") != std::string::npos)
 			std::abort();
 	std::string error;
-	const auto shader = SurfaceShaderCompiler::ParseDeclarations(text, error);
-	if (!shader)
+	const auto parsed = SurfaceShaderCompiler::ParseDeclarations(text, error);
+	if (!parsed)
 	{
 		if (error.empty())
 			std::abort();
 		return 0;
 	}
-	if (shader->Parameters.size() > SurfaceShader::MaxParameters || shader->Textures.size() > SurfaceShader::MaxTextures)
+	const SurfaceShader& shader = *parsed;
+	if (shader.Parameters.size() > SurfaceShader::MaxParameters || shader.Textures.size() > SurfaceShader::MaxTextures)
 		std::abort();
-	for (const SurfaceShader::Parameter& parameter : shader->Parameters)
+	for (const SurfaceShader::Parameter& parameter : shader.Parameters)
 	{
-		if (!SurfaceShaderCompiler::IsParameterName(parameter.Name) || shader->FindParameter(parameter.Name) != &parameter || shader->FindTexture(parameter.Name))
+		if (!SurfaceShaderCompiler::IsParameterName(parameter.Name) || shader.FindParameter(parameter.Name) != &parameter || shader.FindTexture(parameter.Name))
 			std::abort();
 		for (int i = 0; i < 4; i++)
 			if (!std::isfinite(parameter.Default[i]))
