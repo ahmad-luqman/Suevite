@@ -390,6 +390,8 @@ TEST_CASE("Every material registry field participates in the editor preview key"
 			value = 0.25f;
 		else if (value.is_string())
 			value = it.key() == "Material" ? "Assets/changed.bmaterial" : "Assets/changed.ktx2";
+		else if (it.key() == "Parameters")
+			value = { { { "Name", "Speed" }, { "Value", { 0.25f, 0.0f, 0.0f, 0.0f } } } };
 		else if (value.is_array())
 			for (auto& element : value)
 				element = 0.25f;

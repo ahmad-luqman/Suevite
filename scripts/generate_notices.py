@@ -79,6 +79,17 @@ def comment(name, needle):
     return extract
 
 
+def between(name, start, end):
+    """A file's text from start up to end (to its own end for None), both of which must occur once."""
+    def extract(source):
+        content = read(source / name)
+        for mark in filter(None, (start, end)):
+            if content.count(mark) != 1:
+                raise ValueError(f"{source / name}: '{mark}' occurs {content.count(mark)} times, not once")
+        return with_terms(content[content.index(start):content.index(end) if end else None].strip("\n -"), f"{source / name}: from '{start}'")
+    return extract
+
+
 def wayland_protocols(source):
     """The licenses of the protocol descriptions GLFW compiles on Linux; files sharing a license text share one copy."""
     groups = {}
@@ -130,6 +141,13 @@ ENTRIES = (
     Entry("ENet", "https://github.com/lsalzman/enet", "enet", (file("LICENSE"),)),
     Entry("EnTT", "https://github.com/skypjack/entt", "entt", (file("LICENSE"),)),
     Entry("GLFW", "https://github.com/glfw/glfw", "glfw", (file("LICENSE.md"), text("Contains gamepad mappings:"), comment("src/mappings.h", "Sam Lantinga"), wayland_protocols)),
+    # Of its GPL section only the exception applies, which frees programs that contain a parser Bison made.
+    Entry("glslang", "https://github.com/KhronosGroup/glslang", "glslang",
+          (between("LICENSE.txt", "3-Clause BSD License", "APACHE LICENSE, VERSION 2.0"),
+           between("LICENSE.txt", "The preprocessor has the core licenses", None),
+           text("The parser glslang/MachineIndependent/glslang_tab.cpp:"),
+           comment("glslang/MachineIndependent/glslang_tab.cpp", "As a special exception"),
+           text("SPIRV/hex_float.h and SPIRV/bitutils.h:"), comment("SPIRV/hex_float.h", "Apache License"))),
     Entry("GLM", "https://github.com/g-truc/glm", "glm",
           (file("copying.txt"), text("Contains:"), comment("glm/ext/scalar_ulp.inl", "Sun Microsystems"))),
     Entry("ImGuizmo", "https://github.com/CedricGuillemet/ImGuizmo", "imguizmo", (file("LICENSE"),)),

@@ -4,6 +4,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
 #include "Suevite/Asset/ImageUtils.h"
 #include "Suevite/Asset/TextureSource.h"
@@ -446,18 +447,18 @@ namespace Suevite {
 		void AddMaterialTextureWarnings(const MaterialData& material, std::vector<std::string>& warnings)
 		{
 			const auto& project = Project::GetActive();
-			for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
+			if (material.Shader.empty() && !material.Parameters.empty())
+				warnings.emplace_back("Parameters do nothing without a Shader");
+			for (const MaterialAsset::AssetUse& use : MaterialAsset::GetAssetUses(material))
 			{
-				const std::string& key = material.*slot.Map;
-				const auto warn = [&](const std::string& problem) { warnings.push_back(fmt::format("{}: {}", slot.MapField, problem)); };
-				if (key.empty())
-					continue;
+				const std::string& key = *use.Key;
+				const auto warn = [&](const std::string& problem) { warnings.push_back(fmt::format("{}: {}", use.Field, problem)); };
 				if (AssetRegistry::IsUnresolvedKey(key))
 				{
 					warn(project->GetAssets().DescribeUnresolved(key));
 					continue;
 				}
-				if (!MaterialAsset::IsTextureKey(key))
+				if (!use.IsShader && !MaterialAsset::IsTextureKey(key))
 				{
 					warn(fmt::format("'{}' is not a texture (an image file or <model>#image/<n>)", key));
 					continue;
@@ -487,7 +488,15 @@ namespace Suevite {
 						warn(fmt::format("'{}' cannot be checked: {}", source, problem));
 						break;
 					case FileSystem::PathMatch::Exact:
-						if (!GetSubAssetFragment(key).empty())
+						if (use.IsShader)
+						{
+							if (const auto shader = AssetManager::GetShader(key))
+								for (std::string& mismatch : MaterialAsset::CheckParameters(material, *shader))
+									warnings.push_back(std::move(mismatch));
+							else
+								warn("does not compile: " + AssetManager::GetError(key));
+						}
+						else if (!GetSubAssetFragment(key).empty())
 						{
 							const auto contents = MeshImporter::Inspect(Project::ResolvePath(source), problem);
 							if (!contents)
@@ -2214,7 +2223,7 @@ namespace Suevite {
 				return result;
 			});
 
-			Add(registry, "asset.write", "Writes a text asset (script, prefab, scene, animation graph, mask or joint map, material...) to a project-relative path and reloads it. A .banimgraph, .banimmask, .bjointmap or .bmaterial is validated before replacing the file; a material's texture problems (missing, wrong letter case, unresolved, not a texture, outside Assets/, an embedded image the model lacks) are reported in 'warnings', as project.validate reports them. A script written while the game runs (Play, not Simulate) is hot reloaded (see 'scripts'). A .bprefab merges into the instances that read it in the edit scene and a waiting scene ('prefabInstances'); what reading it finds, instances that cannot merge and what those merges find are 'warnings'.", Schema::Object({ { "path", Schema::String("string", true) }, { "content", Schema::String("string") } }, { "path", "content" }), [](AutomationSession& session, const json& params) {
+			Add(registry, "asset.write", "Writes a text asset (script, prefab, scene, animation graph, mask or joint map, material...) to a project-relative path and reloads it. A .banimgraph, .banimmask, .bjointmap, .bmaterial or .bshader is validated before replacing the file (a shader must compile, so write the .glsl files it includes first); a material's texture and shader problems (parameters the shader does not take; missing, wrong letter case, unresolved, not a texture, outside Assets/, an embedded image the model lacks) are reported in 'warnings', as project.validate reports them. A script written while the game runs (Play, not Simulate) is hot reloaded (see 'scripts'). A .bprefab merges into the instances that read it in the edit scene and a waiting scene ('prefabInstances'); what reading it finds, instances that cannot merge and what those merges find are 'warnings'.", Schema::Object({ { "path", Schema::String("string", true) }, { "content", Schema::String("string") } }, { "path", "content" }), [](AutomationSession& session, const json& params) {
 				RequireProject();
 				const std::string path = ProjectRelative(RequireString(params, "path"));
 				const json& content = Require(params, "content");
@@ -2237,6 +2246,13 @@ namespace Suevite {
 					if (!material)
 						throw CommandError("invalid material: " + error);
 					AddMaterialTextureWarnings(*material, warnings);
+				}
+				if (SurfaceShaderCompiler::IsShaderFile(path))
+				{
+					RequireAssetsPath(*Project::GetActive(), path, "shader");
+					std::string error;
+					if (!SurfaceShaderCompiler::Compile(path, text, [](const std::string& file) { return FileSystem::ReadTextFile(Project::ResolvePath(file)); }, error))
+						throw CommandError("the shader does not compile: " + error);
 				}
 				// Prefabs are not rejected here, as instances report what stops them merging, but what no instance reports must
 				// not go unsaid.
@@ -2315,7 +2331,7 @@ namespace Suevite {
 				return result;
 			});
 
-			Add(registry, "asset.preload", "Requests mesh/texture CPU loads on the shared worker pool. A .bmaterial is read at once and its textures are requested too (each reported as its own path after the requested ones; one whose UUID does not resolve is failed). Returns a status (pending, ready or failed) and error for each path. Poll by repeating in a persistent serve/mcp/editor session; use wait=true for one-shot CLI calls. wait=true joins these requests, including embedded image dependencies. Reload/refresh retries failed loads. GPU upload happens in the renderer.", Schema::Object({ { "paths", Schema::Array("array of mesh/texture/.bmaterial paths, Model.glb#image/N keys or built-in mesh keys", Schema::String("string", true)) }, { "wait", Schema::Boolean("wait for these loads, default false") } }, { "paths" }), [](AutomationSession&, const json& params) {
+			Add(registry, "asset.preload", "Requests mesh/texture CPU loads and surface shader (.bshader) compilation on the shared worker pool. A .bmaterial is read at once and its textures and shader are requested too (each reported as its own path after the requested ones; one whose UUID does not resolve is failed). Returns a status (pending, ready or failed) and error for each path. Poll by repeating in a persistent serve/mcp/editor session; use wait=true for one-shot CLI calls. wait=true joins these requests, including embedded image dependencies. Reload/refresh retries failed loads. GPU upload happens in the renderer.", Schema::Object({ { "paths", Schema::Array("array of mesh/texture/.bmaterial/.bshader paths, Model.glb#image/N keys or built-in mesh keys", Schema::String("string", true)) }, { "wait", Schema::Boolean("wait for these loads, default false") } }, { "paths" }), [](AutomationSession&, const json& params) {
 				const auto& paths = params.at("paths");
 				if (paths.size() > 4096)
 					throw CommandError("at most 4096 preload paths are allowed");
@@ -2326,6 +2342,7 @@ namespace Suevite {
 					Texture,
 					// A material file, parsed before anything is scheduled; its textures follow as requests of their own.
 					Material,
+					Shader,
 					// A material's texture whose UUID does not resolve: nothing to load, reported as failed.
 					Unresolved
 				};
@@ -2346,6 +2363,8 @@ namespace Suevite {
 						kind = Kind::Mesh;
 					else if (MaterialAsset::IsMaterialFile(key))
 						kind = Kind::Material;
+					else if (SurfaceShaderCompiler::IsShaderFile(key))
+						kind = Kind::Shader;
 					// A malformed embedded image index fails at load, with the loader's message.
 					else if (!AssetManager::IsTextureFile(key) && !(GetSubAssetFragment(key).starts_with(EmbeddedImageMarker) && AssetManager::IsMeshFile(std::string(GetAssetSource(key)))))
 						throw CommandError("unsupported preload asset '" + key + "'");
@@ -2366,6 +2385,8 @@ namespace Suevite {
 						for (const std::string& texture : MaterialAsset::GetTextures(*material))
 							if (requested.insert(texture).second)
 								requests.push_back({ texture, AssetRegistry::IsUnresolvedKey(texture) ? Kind::Unresolved : Kind::Texture });
+					if (material && !material->Shader.empty() && requested.insert(material->Shader).second)
+						requests.push_back({ material->Shader, AssetRegistry::IsUnresolvedKey(material->Shader) ? Kind::Unresolved : Kind::Shader });
 				}
 				AssetManager::PublishCompleted();
 				const bool wait = OptionalBool(params, "wait", false);
@@ -2375,6 +2396,8 @@ namespace Suevite {
 						request.Ready = static_cast<bool>(AssetManager::RequestMesh(request.Key));
 					else if (request.Type == Kind::Texture)
 						request.Ready = static_cast<bool>(AssetManager::RequestTexture(request.Key));
+					else if (request.Type == Kind::Shader)
+						request.Ready = static_cast<bool>(AssetManager::RequestShader(request.Key));
 				if (wait)
 				{
 					// Activate deferred image batches as their parents finish, before joining textures.
@@ -2400,6 +2423,8 @@ namespace Suevite {
 						ready = static_cast<bool>(AssetManager::GetMesh(key));
 					else if (wait && request.Type == Kind::Texture)
 						ready = static_cast<bool>(AssetManager::GetTexture(key));
+					else if (wait && request.Type == Kind::Shader)
+						ready = static_cast<bool>(AssetManager::GetShader(key));
 					const char* status = "failed";
 					if (ready)
 						status = "ready";
@@ -2787,6 +2812,39 @@ namespace Suevite {
 				if (!warnings.empty())
 					result["warnings"] = warnings;
 				return result;
+			});
+
+			Add(registry, "shader.info", "Compiles a surface shader file (.bshader under Assets/) as it is on disk and describes it: {path, lighting: \"lit\", \"unlit\" or \"custom\", parameters: [{name, type, default}] (type float, vec2, vec3, vec4, color, int or bool), textures: [{name, type, default}] (type texture or color_texture; default white, black, gray or normal), includes: [paths]}. Fails with '<file>:<line>: <problem>' when it does not compile. A material (.bmaterial) names the file in Shader and gives the values in Parameters. See Docs/CustomShaders.md.", Schema::Object({ { "path", Schema::String("Assets/...bshader", true) } }, { "path" }), [](AutomationSession&, const json& params) {
+				auto project = RequireProject();
+				const std::string path = ProjectRelative(RequireString(params, "path"));
+				RequireAssetsPath(*project, path, "shader");
+				if (!SurfaceShaderCompiler::IsShaderFile(path))
+					throw CommandError("'" + path + "' is not a surface shader (.bshader)");
+				const auto read = [](const std::string& file) { return FileSystem::ReadTextFile(Project::ResolvePath(file)); };
+				const auto text = read(path);
+				if (!text)
+					throw CommandError("cannot read '" + path + "'");
+				std::string error;
+				const auto shader = SurfaceShaderCompiler::Compile(path, *text, read, error);
+				if (!shader)
+					throw CommandError(error);
+				json parameters = json::array();
+				for (const SurfaceShader::Parameter& parameter : shader->Parameters)
+				{
+					json value;
+					if (const uint32_t components = SurfaceShaderCompiler::GetComponentCount(parameter.Type); parameter.Type == ShaderParameterType::Bool)
+						value = parameter.Default.x != 0.0f;
+					else if (components == 1)
+						value = parameter.Default.x;
+					else
+						for (uint32_t i = 0; i < components; i++)
+							value.push_back(parameter.Default[static_cast<glm::length_t>(i)]);
+					parameters.push_back({ { "name", parameter.Name }, { "type", SurfaceShaderCompiler::GetTypeName(parameter.Type) }, { "default", std::move(value) } });
+				}
+				json textures = json::array();
+				for (const SurfaceShader::Texture& texture : shader->Textures)
+					textures.push_back({ { "name", texture.Name }, { "type", texture.Color ? "color_texture" : "texture" }, { "default", SurfaceShaderCompiler::GetTextureDefaultName(texture.Default) } });
+				return json{ { "path", path }, { "lighting", SurfaceShaderCompiler::GetLightingName(shader->Lighting) }, { "parameters", std::move(parameters) }, { "textures", std::move(textures) }, { "includes", shader->Includes } };
 			});
 
 			Add(registry, "material.extract", "Writes one material file per material a glTF model imports, keeping every imported value (alpha mode, sidedness, strengths, per-map UV transforms and sets): <folder>/<material name>.bmaterial (made a safe, unique file name; Material_N when unnamed), folder defaulting to a Materials folder next to the model. Returns {model, materials: [{index, name, path, key}], warnings?} (texture problems per file). Textures reference the model's image files and embedded images (Model.glb#image/N) by UUID. Checks every output before writing: an existing file fails unless overwrite=true. The model's own materials stay addressable as Model.glb#material/N.", Schema::Object({ { "model", Schema::String("Assets/....gltf or .glb", true) }, { "folder", Schema::String("output folder under Assets/, optional") }, { "overwrite", Schema::Boolean("replace existing files, default false") } }, { "model" }), [](AutomationSession& session, const json& params) {

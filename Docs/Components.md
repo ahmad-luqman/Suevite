@@ -52,7 +52,7 @@ Fields: `Enabled` (boolean), `RootJoint` (string), `KinematicRoot` (boolean), `M
 
 ## Material
 
-Fields: `Material` (string), `AlbedoColor` (number[4]), `Metallic` (number), `Roughness` (number), `EmissiveColor` (number[3]), `EmissiveIntensity` (number), `AlbedoMap` (string), `NormalMap` (string), `MetallicRoughnessMap` (string), `OcclusionMap` (string), `EmissiveMap` (string), `Clearcoat` (number), `ClearcoatRoughness` (number), `Transmission` (number), `ClearcoatMap` (string), `ClearcoatRoughnessMap` (string), `ClearcoatNormalMap` (string), `TransmissionMap` (string), `UVOffset` (number[2]), `UVScale` (number[2]), `UVRotation` (number)
+Fields: `Material` (string), `AlbedoColor` (number[4]), `Metallic` (number), `Roughness` (number), `EmissiveColor` (number[3]), `EmissiveIntensity` (number), `AlbedoMap` (string), `NormalMap` (string), `MetallicRoughnessMap` (string), `OcclusionMap` (string), `EmissiveMap` (string), `Clearcoat` (number), `ClearcoatRoughness` (number), `Transmission` (number), `ClearcoatMap` (string), `ClearcoatRoughnessMap` (string), `ClearcoatNormalMap` (string), `TransmissionMap` (string), `UVOffset` (number[2]), `UVScale` (number[2]), `UVRotation` (number), `Parameters` (list of [MaterialParameterValue](#materialparametervalue), at most 16, unique `Name`)
 
 ## DirectionalLight
 
@@ -243,6 +243,10 @@ Fields: `Name` (string), `Joint` (string), `Offset` (number[3]), `Radius` (numbe
 ### RagdollBone
 
 Fields: `Joint` (string), `Radius` (number), `Length` (number), `Mass` (number), `SwingAngle` (number), `TwistMin` (number), `TwistMax` (number), `MotorStrength` (number)
+
+### MaterialParameterValue
+
+Fields: `Name` (string), `Value` (number[4])
 
 ### ParticleSizeKey
 

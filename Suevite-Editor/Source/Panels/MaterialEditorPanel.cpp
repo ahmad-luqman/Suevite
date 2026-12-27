@@ -5,7 +5,9 @@
 #include "Panels/PreviewImage.h"
 #include "ThumbnailManager.h"
 
+#include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Project/Project.h"
 
@@ -206,6 +208,7 @@ namespace Suevite {
 		for (const char* field : MaterialAsset::ScalarFields)
 			if (data.contains(field))
 				DrawJsonField(field, data[field], std::string_view(field) == "AlphaMode" ? &AlphaModes : nullptr);
+		DrawShader();
 		ImGui::SeparatorText("Maps");
 		ImGui::TextDisabled("Drop textures from the Content Browser onto a map.");
 		auto& transforms = data["TextureTransforms"];
@@ -224,6 +227,88 @@ namespace Suevite {
 			}
 			ImGui::PopID();
 		}
+	}
+
+	void MaterialEditorPanel::DrawShader()
+	{
+		nlohmann::json& data = m_Draft.GetData();
+		if (!data.contains("Shader") || !data["Parameters"].is_object())
+			return;
+		ImGui::SeparatorText("Surface Shader");
+		DrawJsonField("Shader", data["Shader"]);
+		nlohmann::json& parameters = data["Parameters"];
+		const std::string key = data["Shader"].is_string() ? data["Shader"].get<std::string>() : std::string();
+		const Ref<const SurfaceShader> shader = key.empty() ? nullptr : AssetManager::RequestShader(key);
+		if (key.empty())
+			ImGui::TextDisabled("Drop a .bshader from the Content Browser to give the material its own surface code.");
+		else if (!shader && AssetManager::IsLoading(key))
+			ImGui::TextDisabled("Compiling...");
+		else if (!shader)
+			ImGui::TextColored(EditorColors::Error(), "%s", AssetManager::GetError(key).c_str());
+
+		// A parameter the material does not set shows its default; editing it sets it.
+		std::vector<std::string> unset;
+		const auto draw = [&](const std::string& name, nlohmann::json value, ShaderParameterType type = ShaderParameterType::Float) {
+			ImGui::PushID(name.c_str());
+			const bool isSet = parameters.contains(name);
+			if (isSet)
+				value = parameters[name];
+			ImGui::BeginDisabled(!isSet);
+			if (ImGui::SmallButton("x"))
+				unset.push_back(name);
+			ImGui::SetItemTooltip("Use the shader's default");
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			if (type == ShaderParameterType::Int && value.is_number())
+			{
+				// Whole numbers only, also below zero, and no larger than a float (what the shader gets) holds exactly.
+				constexpr double Limit = 1 << 24;
+				int number = static_cast<int>(std::clamp(value.get<double>(), -Limit, Limit));
+				if (ImGui::DragInt(name.c_str(), &number, 0.1f))
+					parameters[name] = static_cast<double>(number);
+			}
+			else if (DrawJsonField(name, value, nullptr, type == ShaderParameterType::Color).Changed)
+				parameters[name] = std::move(value);
+			ImGui::PopID();
+		};
+		if (shader)
+		{
+			for (const SurfaceShader::Parameter& parameter : shader->Parameters)
+			{
+				const uint32_t components = SurfaceShaderCompiler::GetComponentCount(parameter.Type);
+				if (parameter.Type == ShaderParameterType::Bool)
+					draw(parameter.Name, parameter.Default.x != 0.0f);
+				else if (components == 1)
+					draw(parameter.Name, static_cast<double>(parameter.Default.x), parameter.Type);
+				else
+				{
+					nlohmann::json value = nlohmann::json::array();
+					for (uint32_t i = 0; i < components; i++)
+						value.push_back(static_cast<double>(parameter.Default[static_cast<glm::length_t>(i)]));
+					draw(parameter.Name, std::move(value), parameter.Type);
+				}
+			}
+			for (const SurfaceShader::Texture& texture : shader->Textures)
+				draw(texture.Name, "");
+		}
+		// Values the shader has no use for (all of them without one) can only be removed.
+		for (const auto& [name, value] : parameters.items())
+			if (!shader || (!shader->FindParameter(name) && !shader->FindTexture(name)))
+			{
+				ImGui::PushID(name.c_str());
+				if (ImGui::SmallButton("x"))
+					unset.push_back(name);
+				ImGui::SameLine();
+				ImGui::TextDisabled("%s: %s", name.c_str(), value.dump().c_str());
+				if (shader)
+				{
+					ImGui::SameLine();
+					ImGui::TextColored(EditorColors::Warning(), "(not declared)");
+				}
+				ImGui::PopID();
+			}
+		for (const std::string& name : unset)
+			parameters.erase(name);
 	}
 
 	void MaterialEditorPanel::DrawDiscardPrompt()

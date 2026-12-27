@@ -12,7 +12,7 @@ namespace Suevite {
 
 	// The material editor's working copy of one material file (headless, so tests cover it). Edits change an
 	// editable JSON form of the file: every field present, texture references as paths (asset-uuid:// keys for UUIDs
-	// that do not resolve), numbers as floats and one TextureTransforms entry per slot. MakeFileText produces the canonical form a save writes (UUID references,
+	// that do not resolve), numbers as floats, Shader and Parameters (possibly empty) and one TextureTransforms entry per slot. MakeFileText produces the canonical form a save writes (UUID references,
 	// identity transforms omitted); the panel writes it through asset.write and then calls MarkSaved with it.
 	class MaterialAssetDraft
 	{

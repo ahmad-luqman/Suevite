@@ -6,6 +6,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
 #include "Suevite/Asset/MeshSource.h"
 #include "Suevite/Audio/AudioEngine.h"
@@ -37,7 +38,7 @@ namespace Suevite {
 	namespace {
 
 		// File types components reference by path. A string ending in one of these is treated as an asset path.
-		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial" };
+		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial", ".bshader" };
 
 		bool HasAssetExtension(const std::string& value)
 		{
@@ -94,6 +95,11 @@ namespace Suevite {
 				CheckStartScene();
 				CheckIcon();
 				const AssetLists files = ListAssets();
+				// Materials are checked against their shaders, and what scenes say about materials against both.
+				for (const auto& path : files.Shaders)
+					CheckShader(path);
+				for (const auto& path : files.Materials)
+					CheckMaterial(path);
 				for (const auto& path : files.Scenes)
 					CheckScene(path);
 				for (const auto& path : files.Prefabs)
@@ -106,8 +112,6 @@ namespace Suevite {
 					CheckJsonAsset<AnimationMask>(path, "mask");
 				for (const auto& path : files.JointMaps)
 					CheckJsonAsset<AnimationJointMap>(path, "joint map");
-				for (const auto& path : files.Materials)
-					CheckMaterial(path);
 				for (const auto& [script, file] : m_ReferencedScripts)
 					CheckScriptClass(script, file);
 				return std::move(m_Report);
@@ -213,10 +217,10 @@ namespace Suevite {
 			// The files the validator parses, by type, each list sorted.
 			struct AssetLists
 			{
-				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Materials;
+				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Shaders, Materials;
 
 				// Every list, so a new one cannot miss the sort.
-				std::array<std::vector<std::filesystem::path>*, 7> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Materials }; }
+				std::array<std::vector<std::filesystem::path>*, 8> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Shaders, &Materials }; }
 			};
 
 			AssetLists ListAssets()
@@ -255,6 +259,8 @@ namespace Suevite {
 						lists.Masks.push_back(it->path());
 					else if (extension == AnimationJointMap::Extension)
 						lists.JointMaps.push_back(it->path());
+					else if (extension == SurfaceShaderCompiler::Extension)
+						lists.Shaders.push_back(it->path());
 					else if (extension == MaterialAsset::Extension)
 						lists.Materials.push_back(it->path());
 					else if (extension == ".lua")
@@ -379,6 +385,7 @@ namespace Suevite {
 					if (!script.empty())
 						m_ReferencedScripts.emplace(Normalized(script), file);
 				}
+				CheckMaterialParameters(scene, file);
 				for (const UnknownPhysicsLayerUse& use : FindUnknownPhysicsLayers(scene, m_Project.GetConfig().Physics))
 					m_Report.Add(ValidationSeverity::Warning, file, fmt::format("'{}' uses the undefined physics layer '{}' (it plays on Default)", use.EntityName, use.Layer));
 			}
@@ -506,16 +513,61 @@ namespace Suevite {
 					m_Report.Add(ValidationSeverity::Error, Relative(path), "invalid material: " + (text ? error : "cannot read file"));
 					return;
 				}
-				for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
+				for (const MaterialAsset::AssetUse& use : MaterialAsset::GetAssetUses(*material))
 				{
-					const std::string& map = *material.*slot.Map;
-					if (map.empty())
-						continue;
-					const std::string role = std::string(slot.MapField) + " references";
-					if (!AssetRegistry::IsUnresolvedKey(map) && !MaterialAsset::IsTextureKey(map))
-						m_Report.Add(ValidationSeverity::Error, Relative(path), fmt::format("{} '{}', which is not a texture (an image file or <model>#image/<n>)", role, map));
+					const std::string role = use.Field + " references";
+					if (!use.IsShader && !AssetRegistry::IsUnresolvedKey(*use.Key) && !MaterialAsset::IsTextureKey(*use.Key))
+						m_Report.Add(ValidationSeverity::Error, Relative(path), fmt::format("{} '{}', which is not a texture (an image file or <model>#image/<n>)", role, *use.Key));
 					else
-						CheckReference(map, Relative(path), role.c_str());
+						CheckReference(*use.Key, Relative(path), role.c_str());
+				}
+				m_MaterialShaders[Relative(path)] = Normalized(material->Shader);
+				if (material->Shader.empty())
+				{
+					if (!material->Parameters.empty())
+						m_Report.Add(ValidationSeverity::Warning, Relative(path), "Parameters do nothing without a Shader");
+				}
+				// One that does not compile is reported by its own check.
+				else if (const auto shader = m_Shaders.find(Normalized(material->Shader)); shader != m_Shaders.end() && shader->second)
+					for (const std::string& problem : MaterialAsset::CheckParameters(*material, *shader->second))
+						m_Report.Add(ValidationSeverity::Error, Relative(path), problem);
+			}
+
+			// A surface shader must compile, for every pass.
+			void CheckShader(const std::filesystem::path& path)
+			{
+				std::string error;
+				const auto text = FileSystem::ReadTextFile(path, &error);
+				Ref<const SurfaceShader> shader;
+				if (text)
+					shader = SurfaceShaderCompiler::Compile(Relative(path), *text, [&](const std::string& include) { return FileSystem::ReadTextFile(m_Directory / FileSystem::PathFromUtf8(include)); }, error);
+				else
+					error = "cannot read file (" + error + ")";
+				if (!shader)
+					m_Report.Add(ValidationSeverity::Error, Relative(path), "does not compile: " + error);
+				m_Shaders[Normalized(Relative(path))] = std::move(shader);
+			}
+
+			// An entity's own shader parameters must be its material's shader's.
+			void CheckMaterialParameters(Scene& scene, const std::string& file)
+			{
+				for (auto [handle, component] : scene.GetAllEntitiesWith<MaterialComponent>().each())
+				{
+					if (component.Parameters.empty())
+						continue;
+					const std::string name = Entity(handle, &scene).GetName();
+					const auto material = m_MaterialShaders.find(Normalized(component.Material));
+					if (component.Material.empty() || (material != m_MaterialShaders.end() && material->second.empty()))
+					{
+						m_Report.Add(ValidationSeverity::Warning, file, fmt::format("the Material Parameters of '{}' do nothing: its material has no Shader", name));
+						continue;
+					}
+					const auto shader = material != m_MaterialShaders.end() ? m_Shaders.find(material->second) : m_Shaders.end();
+					if (shader == m_Shaders.end() || !shader->second)
+						continue;
+					for (const MaterialParameterValue& parameter : component.Parameters)
+						if (!shader->second->FindParameter(parameter.Name))
+							m_Report.Add(ValidationSeverity::Warning, file, fmt::format("the Material parameter '{}' of '{}' does nothing: '{}' declares no such number", parameter.Name, name, material->second));
 				}
 			}
 
@@ -544,6 +596,9 @@ namespace Suevite {
 			FileSystem::DirectoryListings m_Listings;
 			// Normalized clip -> why it will not play (empty: it plays), so a shared clip is read once.
 			std::map<std::string, std::string> m_ClipProblems;
+			// Compiled shaders by normalized path (null: does not compile), and each material file's shader (empty for none).
+			std::map<std::string, Ref<const SurfaceShader>> m_Shaders;
+			std::map<std::string, std::string> m_MaterialShaders;
 			// Decodes material files' UUIDs: this project's, whichever project is active.
 			AssetRegistry m_Assets;
 			// What each model referenced through a sub-asset key contains (or why it could not be read).

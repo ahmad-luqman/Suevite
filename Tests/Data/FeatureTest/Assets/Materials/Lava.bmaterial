@@ -1,0 +1,9 @@
+{
+	"Parameters": {
+		"Crust": "Assets/Textures/Checker.png",
+		"Drift": [0.1, 0],
+		"Octaves": 4
+	},
+	"Shader": "Assets/Shaders/Lava.bshader",
+	"Version": 1
+}

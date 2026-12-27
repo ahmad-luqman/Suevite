@@ -190,6 +190,11 @@ local function TestEntities(self)
 	coated:SetComponent("Material", { Material = "Assets/Models/TexturedCube.glb#material/0" })
 	Check("Imported material reference", coated:GetComponent("Material").Material == "Assets/Models/TexturedCube.glb#material/0")
 	ExpectError("Material asset type", function() coated:SetComponent("Material", { Material = "Assets/Textures/Checker.png" }) end, "must be a .bmaterial file or <.gltf/.glb model>#material/<n>")
+	-- An entity's own values of its material's surface shader parameters.
+	coated:SetComponent("Material", { Material = "Assets/Materials/Lava.bmaterial", Parameters = { { Name = "Scale", Value = { 3, 0, 0, 0 } } } })
+	local lava = coated:GetComponent("Material").Parameters
+	Check("Material shader parameters", #lava == 1 and lava[1].Name == "Scale" and lava[1].Value[1] == 3)
+	ExpectError("Material shader parameter names", function() coated:SetComponent("Material", { Parameters = { { Name = "Scale" }, { Name = "Scale" } } }) end, "already used")
 	local pillarMaterials = {}
 	for _, pillar in ipairs(Scene.FindEntitiesByName("Pillar")) do
 		pillarMaterials[pillar:GetComponent("Material").Material] = true

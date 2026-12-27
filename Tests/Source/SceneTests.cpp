@@ -984,8 +984,9 @@ TEST_SUITE("Serialization")
 			}
 		}
 		// Animator Events, BlendSpaces (Samples), Layers (Mask), ClipLibraries (Joints), HiddenNodes; InverseKinematics Chains;
-		// SpringBone Chains (Colliders), Colliders; Ragdoll Bones; PropertyAnimation Tracks (Keys); ParticleEmitter SizeCurve, ColorCurve.
-		CHECK(lists == 18);
+		// SpringBone Chains (Colliders), Colliders; Ragdoll Bones; PropertyAnimation Tracks (Keys); ParticleEmitter SizeCurve, ColorCurve;
+		// Material Parameters.
+		CHECK(lists == 19);
 	}
 
 	TEST_CASE("Entity reference fields are collected from the component definitions")

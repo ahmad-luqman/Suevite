@@ -1,6 +1,9 @@
 #version 450
 #include "Common.glsl"
 #include "Material.glsl"
+#ifdef SUEVITE_SURFACE_SHADER
+#include "Surface.glsl"
+#endif
 #include "PBR.glsl"
 #include "Shadows.glsl"
 #include "LightClusters.glsl"
@@ -21,22 +24,44 @@ layout(location = 0) out vec4 o_Color;
 
 layout(location = 5) in vec2 v_TexCoord1;
 
+#ifdef SUEVITE_LIGHTING_CUSTOM
+SurfaceInput SurfaceInputOfLight(vec3 V)
+{
+	vec3 normal = gl_FrontFacing ? normalize(v_Normal) : -normalize(v_Normal);
+	return SurfaceInput(v_WorldPosition, normal, v_Tangent, v_TexCoord, v_TexCoord1, V, gl_FragCoord.xy / u_View.ViewportSize.xy, gl_FrontFacing, u_View.Quality.y);
+}
+#endif
+
 // Transmission removes the transmitted share of the diffuse base; main() lets the destination through for it.
 vec3 EvaluateSurfaceLight(Surface surface, vec3 V, vec3 L, vec3 radiance, vec3 F0)
 {
+#ifdef SUEVITE_LIGHTING_CUSTOM
+	return LightMain(SurfaceInputOfLight(V), surface, LightInput(L, radiance));
+#else
 	vec3 base = EvaluateLight(surface.Normal, V, L, radiance, surface.Albedo * (1.0 - surface.Transmission), surface.Metallic, surface.Roughness, F0);
 	if (surface.Clearcoat <= 0.0) return base;
 	float coatF = FresnelSchlick(max(dot(surface.ClearcoatNormal, V), 0.0), vec3(0.04)).r;
 	vec3 coat = EvaluateLight(surface.ClearcoatNormal, V, L, radiance, vec3(0), 0.0, surface.ClearcoatRoughness, vec3(0.04));
 	return base * (1.0 - surface.Clearcoat * coatF) + surface.Clearcoat * coat;
+#endif
 }
 
 void main()
 {
 	MaterialData material = u_Materials.Materials[v_InstanceIndices.x];
+#ifdef SUEVITE_SURFACE_SHADER
+	Surface surface = EvaluateCustomSurface(material, v_InstanceIndices.x, v_Normal, v_Tangent, v_TexCoord, v_TexCoord1, v_WorldPosition, gl_FrontFacing);
+#else
 	Surface surface = EvaluateSurface(material, v_Normal, v_Tangent, v_TexCoord, v_TexCoord1, v_WorldPosition, gl_FrontFacing);
+#endif
 	if (material.Params.z > 0.0 && surface.Alpha < material.Params.z)
 		discard;
+
+#ifdef SUEVITE_LIGHTING_UNLIT
+	float unlitCoverage = material.Extensions.w > 0.5 ? surface.Alpha : 1.0;
+	o_Color = vec4((surface.Albedo + surface.Emissive) * unlitCoverage, unlitCoverage * (1.0 - surface.Transmission));
+	return;
+#endif
 
 	vec3 N = surface.Normal;
 	vec3 geometricNormal = normalize(v_Normal);

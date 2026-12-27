@@ -62,6 +62,25 @@ namespace Suevite {
 		uint32_t TexCoord = 0; // 0 or 1 (the importer rejects other sets): TEXCOORD_0 or TEXCOORD_1.
 	};
 
+	// A value a material gives its surface shader (MaterialData::Shader): numbers (1 to 4), a boolean or a texture.
+	struct MaterialParameter
+	{
+		enum class Kind : uint8_t
+		{
+			Number,
+			Bool,
+			Texture,
+		};
+		std::string Name;
+		Kind Type = Kind::Number;
+		// How many numbers were given; the rest of Value is 0. A boolean is 0 or 1 in Value.x.
+		uint32_t Components = 1;
+		glm::vec4 Value = glm::vec4(0.0f);
+		// A texture asset key.
+		std::string Texture;
+		bool operator==(const MaterialParameter&) const = default;
+	};
+
 	// The full material model, shared by imported glTF materials, material files (.bmaterial) and inline Material
 	// overrides (MaterialAsset::FromComponent): glTF metallic-roughness plus clearcoat, transmission, normal/occlusion
 	// strengths and per-map KHR_texture_transform/texCoord. Texture fields are texture asset keys understood by
@@ -95,6 +114,10 @@ namespace Suevite {
 		std::string TransmissionMap;
 		// Indexed by MaterialTextureSlot.
 		std::array<TextureTransform, MaterialTextureSlotCount> TextureTransforms;
+		// The project's own surface code (.bshader, SurfaceShader), run after the values above are evaluated; empty for none.
+		std::string Shader;
+		// Sorted by name, which is unique. Those the shader does not declare do nothing.
+		std::vector<MaterialParameter> Parameters;
 
 		// Drawn in the blended pass: alpha blending, or thin transmission revealing what lies behind. Such
 		// draws keep their triangle order and LOD 0 and cast no shadows.

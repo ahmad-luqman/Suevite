@@ -6,7 +6,8 @@
 //                     push constants (DrawPush)
 // Shadow pipelines use a reduced set 0: push constants, 0, 1, 2 and 14 only.
 //   set 1 (material): 0 albedo, 1 normal, 2 metallic-roughness, 3 occlusion, 4 emissive, 5 material sampler,
-//                     6 clearcoat, 7 coat roughness, 8 coat normal, 9 transmission
+//                     6 clearcoat, 7 coat roughness, 8 coat normal, 9 transmission,
+//                     10-17 a surface shader's own textures (its pipelines only)
 //   (the particle pipelines bind their own set 1; see Particle.vert)
 //   set 2 (morph, vertex stage): 0 morph target deltas, 1 point sampler (see Morphing.glsl); every mesh pipeline,
 //                     shadows included (their set 1 may be a hole)
@@ -41,7 +42,7 @@ layout(set = 0, binding = 0) uniform ViewConstants
 	DirectionalLight Sun;
 	uvec4 ClusterGrid;    // xyz dimensions, w: clustered lookup enabled (0 = diagnostic all-lights path)
 	vec4 ClusterDepths;   // near, far, orthographic, visualize visited-light count
-	vec4 Quality;         // x: low-cost shadow filtering
+	vec4 Quality;         // x: low-cost shadow filtering, y: seconds of play (surface shaders)
 	mat4 PreviousViewProjection; // Previous submitted jittered camera matrix.
 } u_View;
 

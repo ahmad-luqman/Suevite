@@ -521,6 +521,10 @@ namespace Suevite {
 		else
 			SV_CORE_WARN("GraphicsDevice: GPU timer queries are unavailable ({} valid timestamp bits, {} ns per tick; need at least 32 bits and a positive period); GPU timings and dynamic resolution are disabled", timestampBits, timestampPeriod);
 
+		// Set 0 holds 7 textures, a material 9 and its surface shader 8; every desktop driver allows far more.
+		if (constexpr uint32_t SurfaceTextures = 24; deviceProperties.limits.maxPerStageDescriptorSampledImages < SurfaceTextures)
+			SV_CORE_WARN("GraphicsDevice: '{}' allows {} textures per shader stage; materials with surface shaders need {} and will not draw correctly", m_AdapterName, deviceProperties.limits.maxPerStageDescriptorSampledImages, SurfaceTextures);
+
 		// --- Logical device ---------------------------------------------------------------------
 		const auto deviceExtensions = impl.PhysicalDevice.enumerateDeviceExtensionProperties();
 		if (window)

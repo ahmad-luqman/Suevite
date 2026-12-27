@@ -1036,11 +1036,11 @@ TEST_SUITE("DrawBatching")
 	TEST_CASE("Draw batching requires identical state and contiguous instance records")
 	{
 		int mesh = 0, material = 0, other = 0;
-		DrawBatchKey key{ &mesh, &material, 3, 7, 12, false, false };
+		DrawBatchKey key{ &mesh, &material, 3, 7, 12, false, false, nullptr };
 		CHECK(CanInstanceDraw(key, 10, 4, key, 14));
 		CHECK_FALSE(CanInstanceDraw(key, 10, 4, key, 15));
 		CHECK_FALSE(CanInstanceDraw(key, UINT32_MAX, 1, key, 0));
-		for (int field = 0; field < 7; ++field)
+		for (int field = 0; field < 8; ++field)
 		{
 			auto changed = key;
 			switch (field)
@@ -1065,6 +1065,9 @@ TEST_SUITE("DrawBatching")
 					break;
 				case 6:
 					changed.AlphaTested = true;
+					break;
+				case 7:
+					changed.Surface = &other;
 					break;
 				default:
 					FAIL("Unexpected batch key field");

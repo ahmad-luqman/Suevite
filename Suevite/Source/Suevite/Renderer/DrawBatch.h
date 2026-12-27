@@ -18,6 +18,8 @@ namespace Suevite {
 		uint32_t IndexCount = 0;
 		bool DoubleSided = false;
 		bool AlphaTested = false;
+		// The surface shader's pipelines; null for the engine's own surface.
+		const void* Surface = nullptr;
 
 		bool operator==(const DrawBatchKey&) const = default;
 		bool operator<(const DrawBatchKey& other) const
@@ -26,6 +28,8 @@ namespace Suevite {
 				return std::less<const void*>{}(Mesh, other.Mesh);
 			if (MaterialSet != other.MaterialSet)
 				return std::less<const void*>{}(MaterialSet, other.MaterialSet);
+			if (Surface != other.Surface)
+				return std::less<const void*>{}(Surface, other.Surface);
 			return std::tie(BaseIndex, BaseVertex, IndexCount, DoubleSided, AlphaTested) <
 				   std::tie(other.BaseIndex, other.BaseVertex, other.IndexCount, other.DoubleSided, other.AlphaTested);
 		}

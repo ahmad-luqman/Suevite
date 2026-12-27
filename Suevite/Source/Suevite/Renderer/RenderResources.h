@@ -43,6 +43,7 @@ namespace Suevite {
 
 		nvrhi::ITexture* GetWhiteTexture() const { return m_White; }
 		nvrhi::ITexture* GetBlackTexture() const { return m_Black; }
+		nvrhi::ITexture* GetGrayTexture() const { return m_Gray; }
 		nvrhi::ITexture* GetFlatNormalTexture() const { return m_FlatNormal; }
 		// A one-texel zero RGBA32F texture bound in place of morph deltas for meshes without them.
 		nvrhi::ITexture* GetEmptyMorphTexture() const { return m_EmptyMorph; }
@@ -102,6 +103,7 @@ namespace Suevite {
 
 		nvrhi::TextureHandle m_White;
 		nvrhi::TextureHandle m_Black;
+		nvrhi::TextureHandle m_Gray;
 		nvrhi::TextureHandle m_FlatNormal;
 		nvrhi::TextureHandle m_EmptyMorph;
 	};

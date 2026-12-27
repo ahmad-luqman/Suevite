@@ -15,6 +15,9 @@ In development.
 
 **New and fixed**
 
+- **Custom shaders:** materials can have their own GLSL surface code (a `.bshader` file), with parameters the Material Editor
+  shows, textures, unlit and custom lighting, and errors with file and line in `project.validate`
+  ([CustomShaders.md](Docs/CustomShaders.md)). Entities override parameters through `Material.Parameters`.
 - **Agents can do what the editor's buttons do:** `play.start {"simulate": true}`, `play.pause`, `play.resume`,
   `render.debug_view`, `asset.create_folder`, `asset.delete_folder` and `editor.clear_thumbnails`.
 - **The `suevite` CLI renders:** `render.screenshot`, `render.compare` and `render.stats` work without the editor or a

@@ -3,6 +3,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/ImageUtils.h"
 #include "Suevite/Asset/MaterialAsset.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
 #include "Suevite/Asset/TextureSource.h"
 #include "Suevite/Asset/Thumbnails.h"
@@ -26,11 +27,14 @@ namespace Suevite {
 
 	std::string MaterialPreviewKey(const MaterialComponent& m)
 	{
+		nlohmann::json parameters = nlohmann::json::array();
+		for (const MaterialParameterValue& p : m.Parameters)
+			parameters.push_back({ p.Name, p.Value.x, p.Value.y, p.Value.z, p.Value.w });
 		// Grouped like MaterialComponent; Tests check that every serialized field changes the key.
 		const nlohmann::json key = nlohmann::json::array({ m.Material, m.AlbedoColor.r, m.AlbedoColor.g, m.AlbedoColor.b, m.AlbedoColor.a, m.Metallic, m.Roughness, m.EmissiveColor.r, m.EmissiveColor.g, m.EmissiveColor.b, m.EmissiveIntensity,
 														   m.AlbedoMap, m.NormalMap, m.MetallicRoughnessMap, m.OcclusionMap, m.EmissiveMap,
 														   m.Clearcoat, m.ClearcoatRoughness, m.Transmission, m.ClearcoatMap, m.ClearcoatRoughnessMap, m.ClearcoatNormalMap, m.TransmissionMap,
-														   m.UVOffset.x, m.UVOffset.y, m.UVScale.x, m.UVScale.y, m.UVRotation });
+														   m.UVOffset.x, m.UVOffset.y, m.UVScale.x, m.UVScale.y, m.UVRotation, parameters });
 		return key.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 	}
 
@@ -189,6 +193,7 @@ namespace Suevite {
 		void AddMaterialDependencies(const std::filesystem::path& projectDirectory, const AssetRegistry* assets, const std::string& material, std::set<std::string>& outDependencies);
 
 		void AddSourceDependencies(const std::filesystem::path& projectDirectory, const AssetRegistry* assets, std::string_view key, std::set<std::string>& outDependencies);
+		void AddShaderDependencies(const std::filesystem::path& projectDirectory, const std::string& shader, std::set<std::string>& outDependencies);
 
 		// What an asset reference (a path, or a {UUID, Path} object) makes a preview read. A UUID reference also depends
 		// on its file's sidecar: a preview made while the UUID did not resolve must be made again when it does, even though
@@ -212,6 +217,8 @@ namespace Suevite {
 				AddModelDependencies(projectDirectory, source, outDependencies);
 			else if (kind == ThumbnailKind::Material)
 				AddMaterialDependencies(projectDirectory, assets, source, outDependencies);
+			else if (SurfaceShaderCompiler::IsShaderFile(source))
+				AddShaderDependencies(projectDirectory, source, outDependencies);
 		}
 
 		// The files a material file's textures load from (a model for its embedded images, with that model's files).
@@ -224,6 +231,27 @@ namespace Suevite {
 			for (const MaterialAsset::SlotInfo& slot : MaterialAsset::Slots)
 				if (const auto value = data.find(slot.MapField); value != data.end())
 					AddReferenceDependencies(projectDirectory, assets, *value, outDependencies);
+			if (const auto shader = data.find("Shader"); shader != data.end())
+				AddReferenceDependencies(projectDirectory, assets, *shader, outDependencies);
+			if (const auto parameters = data.find("Parameters"); parameters != data.end() && parameters->is_object())
+				for (const auto& value : *parameters)
+					if (value.is_string() || value.is_object())
+						AddReferenceDependencies(projectDirectory, assets, value, outDependencies);
+		}
+
+		// The files a surface shader includes, at any depth: every quoted #include, also one that conditions leave out.
+		void AddShaderDependencies(const std::filesystem::path& projectDirectory, const std::string& shader, std::set<std::string>& outDependencies)
+		{
+			std::vector<std::string> pending = { shader };
+			while (!pending.empty())
+			{
+				const std::string file = std::move(pending.back());
+				pending.pop_back();
+				if (const auto text = FileSystem::ReadTextFile(projectDirectory / FileSystem::PathFromUtf8(file)))
+					for (std::string& include : SurfaceShaderCompiler::FindIncludes(file, *text))
+						if (outDependencies.insert(include).second)
+							pending.push_back(std::move(include));
+			}
 		}
 
 		std::vector<std::string> MapDependencies(const std::array<const std::string*, MaterialTextureSlotCount>& maps, std::string_view material = {})
@@ -247,7 +275,13 @@ namespace Suevite {
 
 	std::vector<std::string> MaterialPreviewDependencies(const MaterialData& material)
 	{
-		return MapDependencies(MaterialAsset::GetMaps(material));
+		const auto& project = Project::GetActive();
+		if (!project)
+			return {};
+		std::set<std::string> dependencies;
+		for (const MaterialAsset::AssetUse& use : MaterialAsset::GetAssetUses(material))
+			AddSourceDependencies(project->GetDirectory(), &project->GetAssets(), *use.Key, dependencies);
+		return { dependencies.begin(), dependencies.end() };
 	}
 
 	std::string MaterialPreviewKey(const MaterialData& material)

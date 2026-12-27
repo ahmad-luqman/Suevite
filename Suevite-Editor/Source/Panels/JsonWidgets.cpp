@@ -113,7 +113,7 @@ namespace Suevite {
 
 	}
 
-	JsonFieldResult DrawJsonField(const std::string& name, nlohmann::json& value, const std::vector<std::string>* enumOptions)
+	JsonFieldResult DrawJsonField(const std::string& name, nlohmann::json& value, const std::vector<std::string>* enumOptions, std::optional<bool> isColor)
 	{
 		ImGui::PushID(name.c_str());
 		JsonFieldResult result;
@@ -188,10 +188,10 @@ namespace Suevite {
 			for (size_t i = 0; i < value.size(); i++)
 				components[i] = value[i].get<float>();
 			bool changed = false;
-			const bool isColor = name.find("Color") != std::string::npos;
-			if (isColor && value.size() == 3)
+			const bool color = value.size() >= 3 && isColor.value_or(name.find("Color") != std::string::npos);
+			if (color && value.size() == 3)
 				changed = ImGui::ColorEdit3(name.c_str(), components, ImGuiColorEditFlags_Float);
-			else if (isColor)
+			else if (color)
 				changed = ImGui::ColorEdit4(name.c_str(), components, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_AlphaBar);
 			else if (value.size() == 2)
 				changed = ImGui::DragFloat2(name.c_str(), components, DragSpeed(name));

@@ -7,6 +7,7 @@
 #include "Suevite/Asset/AssetRegistry.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/MeshImporter.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/JobSystem.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <set>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -33,7 +35,7 @@ namespace Suevite {
 		{
 			Ref<T> Asset;
 			std::string Error;
-			// The other files a model reads (MeshSource::ExternalFiles), kept for a failed load too.
+			// The other files a model reads (MeshSource::ExternalFiles) or a shader includes, kept for a failed load too.
 			std::vector<std::string> Dependencies;
 		};
 
@@ -61,6 +63,8 @@ namespace Suevite {
 		std::unordered_map<std::string, CacheEntry<const AnimationJointMap>> s_JointMaps;
 		// Material files and imported "<model>#material/<n>" materials (the latter alias their published model).
 		std::unordered_map<std::string, CacheEntry<const MaterialData>> s_Materials;
+
+		std::unordered_map<std::string, CacheEntry<const SurfaceShader>> s_Shaders;
 
 		std::string Extension(const std::string& path)
 		{
@@ -287,11 +291,12 @@ namespace Suevite {
 					try
 					{
 						load(*result);
-						if (result->Asset)
-						{
-							result->Asset->Key = key;
-							result->Asset->UpdateMemoryUsage();
-						}
+						if constexpr (!std::is_const_v<T>)
+							if (result->Asset)
+							{
+								result->Asset->Key = key;
+								result->Asset->UpdateMemoryUsage();
+							}
 					}
 					catch (const std::exception& error)
 					{
@@ -389,6 +394,7 @@ namespace Suevite {
 				s_Masks.clear();
 				s_JointMaps.clear();
 				s_Materials.clear();
+				s_Shaders.clear();
 				s_Project = project;
 				s_Root = root;
 			}
@@ -508,12 +514,62 @@ namespace Suevite {
 		return it->second.Asset;
 	}
 
+	Ref<const SurfaceShader> AssetManager::RequestShader(const std::string& key)
+	{
+		CheckProject();
+		if (key.empty())
+			return nullptr;
+		auto [it, inserted] = s_Shaders.try_emplace(key);
+		auto& entry = it->second;
+		entry.Requested = s_RequestMark;
+		if (!inserted)
+			return entry.Asset;
+		if (AssetRegistry::IsUnresolvedKey(key))
+			entry.Error = Project::GetActive()->GetAssets().DescribeUnresolved(key);
+		else if (!SurfaceShaderCompiler::IsShaderFile(key))
+			entry.Error = fmt::format("'{}' is not a surface shader ({})", key, SurfaceShaderCompiler::Extension);
+		if (!entry.Error.empty())
+		{
+			SV_CORE_ERROR("Shader '{}': {}", key, entry.Error);
+			return nullptr;
+		}
+		Prepare(key, entry, [key, root = Project::ResolvePath("")](LoadResult<const SurfaceShader>& result) {
+			SV_PROFILE_SCOPE("Compile shader");
+			const auto read = [&](const std::string& path) { return FileSystem::ReadTextFile(root / FileSystem::PathFromUtf8(path)); };
+			if (const auto text = read(key))
+				result.Asset = SurfaceShaderCompiler::Compile(key, *text, read, result.Error, &result.Dependencies);
+			else
+				result.Error = "cannot read '" + key + "'";
+		});
+		return entry.Asset;
+	}
+
+	Ref<const SurfaceShader> AssetManager::GetShader(const std::string& key)
+	{
+		RequestShader(key);
+		auto it = s_Shaders.find(key);
+		if (it == s_Shaders.end())
+			return nullptr;
+		if (it->second.Pending)
+		{
+			const auto job = it->second.Job;
+			JobSystem::Get().Wait(job);
+			it = s_Shaders.find(key);
+			if (it == s_Shaders.end())
+				return nullptr;
+			Publish(key, it->second);
+		}
+		return it->second.Asset;
+	}
+
 	bool AssetManager::IsLoading(const std::string& key)
 	{
 		CheckProject();
 		if (auto it = s_Meshes.find(key); it != s_Meshes.end() && it->second.Pending)
 			return true;
 		if (auto it = s_Textures.find(key); it != s_Textures.end() && it->second.Pending)
+			return true;
+		if (auto it = s_Shaders.find(key); it != s_Shaders.end() && it->second.Pending)
 			return true;
 		return false;
 	}
@@ -539,6 +595,8 @@ namespace Suevite {
 				continue;
 			Publish(key, entry);
 		}
+		for (auto& [key, entry] : s_Shaders)
+			Publish(key, entry);
 	}
 
 	void AssetManager::WaitForLoads()
@@ -551,6 +609,9 @@ namespace Suevite {
 		for (const auto& key : keys)
 			if (s_Textures.contains(key))
 				GetTexture(key);
+		for (const auto& key : keys)
+			if (s_Shaders.contains(key))
+				GetShader(key);
 		PublishCompleted();
 	}
 
@@ -569,6 +630,8 @@ namespace Suevite {
 			return it->second.Error;
 		if (auto it = s_Materials.find(key); it != s_Materials.end())
 			return it->second.Error;
+		if (auto it = s_Shaders.find(key); it != s_Shaders.end())
+			return it->second.Error;
 		return {};
 	}
 
@@ -581,6 +644,7 @@ namespace Suevite {
 		s_Meshes.erase(key);
 		s_Textures.erase(key);
 		s_Materials.erase(key);
+		s_Shaders.erase(key);
 		// Embedded images and imported materials belong to their mesh file.
 		const std::string images = key + std::string(EmbeddedImageMarker);
 		const std::string materials = key + std::string(ImportedMaterialMarker);
@@ -621,6 +685,11 @@ namespace Suevite {
 		byPath(s_Graphs);
 		byPath(s_Masks);
 		byPath(s_JointMaps);
+		// What a shader being compiled includes is not known yet.
+		const bool includeChanged = std::ranges::any_of(paths, [](const std::string& path) { return Extension(path) == SurfaceShaderCompiler::IncludeExtension; });
+		for (const auto& [key, entry] : s_Shaders)
+			if (changed.contains(key) || (entry.Pending && includeChanged) || std::ranges::any_of(entry.Dependencies, [&](const std::string& file) { return changed.contains(file); }))
+				keys.insert(key);
 		// A material file's entry holds decoded texture paths: it drops when the file or a texture it names (or that texture's
 		// sidecar: a reassigned UUID) changes. A reference that did not resolve can only resolve through metadata, so such an
 		// entry drops when any sidecar changes or a file returns next to its sidecar. Imported materials drop with their model.
@@ -630,16 +699,14 @@ namespace Suevite {
 		for (const auto& [key, entry] : s_Materials)
 		{
 			const std::string source = GetSourceFile(key);
-			const auto reads = [&](const std::string* texture) {
-				if (texture->empty())
-					return false;
-				if (AssetRegistry::IsUnresolvedKey(*texture))
+			const auto reads = [&](const MaterialAsset::AssetUse& use) {
+				if (AssetRegistry::IsUnresolvedKey(*use.Key))
 					return metadataChanged;
-				const std::string file = GetSourceFile(*texture);
+				const std::string file = GetSourceFile(*use.Key);
 				return changed.contains(file) || changed.contains(file + ".meta");
 			};
-			const bool texturesChanged = entry.Asset && key == source && std::ranges::any_of(MaterialAsset::GetMaps(*entry.Asset), reads);
-			if (changed.contains(source) || keys.contains(source) || texturesChanged)
+			const bool usesChanged = entry.Asset && key == source && std::ranges::any_of(MaterialAsset::GetAssetUses(*entry.Asset), reads);
+			if (changed.contains(source) || keys.contains(source) || usesChanged)
 				keys.insert(key);
 		}
 		for (const std::string& key : keys)
@@ -660,6 +727,7 @@ namespace Suevite {
 		s_Meshes.clear();
 		s_Textures.clear();
 		s_Materials.clear();
+		s_Shaders.clear();
 	}
 
 	uint64_t AssetManager::MarkRequests()
@@ -680,8 +748,8 @@ namespace Suevite {
 				continue;
 			needed.push_back(item.first);
 			if (item.second.Asset)
-				for (std::string& texture : MaterialAsset::GetTextures(*item.second.Asset))
-					needed.push_back(std::move(texture));
+				for (const MaterialAsset::AssetUse& use : MaterialAsset::GetAssetUses(*item.second.Asset))
+					needed.push_back(*use.Key);
 		}
 		used.insert(needed.begin(), needed.end());
 		for (const auto& item : s_Textures)
@@ -718,6 +786,7 @@ namespace Suevite {
 		release(s_Masks);
 		release(s_JointMaps);
 		release(s_Materials);
+		release(s_Shaders);
 		std::sort(released.begin(), released.end());
 		return released;
 	}
@@ -726,7 +795,7 @@ namespace Suevite {
 	{
 		CheckProject();
 		std::vector<std::string> keys;
-		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Materials.size());
+		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Materials.size() + s_Shaders.size());
 		for (const auto& [key, entry] : s_Meshes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Textures)
@@ -738,6 +807,8 @@ namespace Suevite {
 		for (const auto& [key, entry] : s_JointMaps)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Materials)
+			keys.push_back(key);
+		for (const auto& [key, entry] : s_Shaders)
 			keys.push_back(key);
 		std::sort(keys.begin(), keys.end());
 		keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
@@ -776,6 +847,7 @@ namespace Suevite {
 		m_Masks = SortedKeys(s_Masks);
 		m_JointMaps = SortedKeys(s_JointMaps);
 		m_Materials = SortedKeys(s_Materials);
+		m_Shaders = SortedKeys(s_Shaders);
 	}
 
 	AssetManager::TemporaryLoads::~TemporaryLoads()
@@ -786,6 +858,7 @@ namespace Suevite {
 		EraseAddedSince(s_Masks, m_Masks);
 		EraseAddedSince(s_JointMaps, m_JointMaps);
 		EraseAddedSince(s_Materials, m_Materials);
+		EraseAddedSince(s_Shaders, m_Shaders);
 	}
 
 	Entity AssetManager::ImportModel(Scene& scene, const std::string& key, Entity parent, std::string& outError)

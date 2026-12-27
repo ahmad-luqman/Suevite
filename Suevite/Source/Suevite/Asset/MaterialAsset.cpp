@@ -3,6 +3,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/AssetRegistry.h"
+#include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/EnumNames.h"
 #include "Suevite/Core/FileSystem.h"
@@ -38,7 +39,7 @@ namespace Suevite::MaterialAsset {
 
 		bool IsTopLevelKey(std::string_view key)
 		{
-			return key == "Version" || key == "TextureTransforms" || Contains(ScalarFields, key) || std::any_of(std::begin(Slots), std::end(Slots), [&](const SlotInfo& slot) { return key == slot.MapField; });
+			return key == "Version" || key == "TextureTransforms" || key == "Shader" || key == "Parameters" || Contains(ScalarFields, key) || std::any_of(std::begin(Slots), std::end(Slots), [&](const SlotInfo& slot) { return key == slot.MapField; });
 		}
 
 		// Reads fields while tracking the location a failure reports, like the animation graph parser.
@@ -94,6 +95,16 @@ namespace Suevite::MaterialAsset {
 				for (const SlotInfo& slot : Slots)
 					if (const auto* reference = Find(data, slot.MapField))
 						material.*slot.Map = Reference(*reference);
+				if (const auto* shader = Find(data, "Shader"))
+					material.Shader = Reference(*shader);
+				if (const auto* parameters = Find(data, "Parameters"))
+				{
+					if (!parameters->is_object())
+						throw std::runtime_error("expected an object");
+					// In name order, as the object keeps them.
+					for (const auto& [name, value] : parameters->items())
+						material.Parameters.push_back(Parameter(name, value));
+				}
 				if (const auto* transforms = Find(data, "TextureTransforms"))
 				{
 					if (!transforms->is_object())
@@ -165,6 +176,39 @@ namespace Suevite::MaterialAsset {
 						throw std::runtime_error(fmt::format("expected an array of {} finite floats", N));
 			}
 
+			MaterialParameter Parameter(const std::string& name, const json& value)
+			{
+				m_Location = "Parameters." + name;
+				MaterialParameter parameter{ name };
+				if (value.is_boolean())
+				{
+					parameter.Type = MaterialParameter::Kind::Bool;
+					parameter.Value.x = value.get<bool>() ? 1.0f : 0.0f;
+				}
+				else if (value.is_number())
+				{
+					if (!JsonToFloat(value, parameter.Value.x))
+						throw std::runtime_error("expected a finite float");
+				}
+				else if (value.is_array())
+				{
+					if (value.size() < 2 || value.size() > 4)
+						throw std::runtime_error("expected 2 to 4 numbers");
+					parameter.Components = static_cast<uint32_t>(value.size());
+					for (size_t i = 0; i < value.size(); i++)
+						if (!JsonToFloat(value[i], parameter.Value[static_cast<glm::length_t>(i)]))
+							throw std::runtime_error("expected finite floats");
+				}
+				else if (value.is_string() || value.is_object())
+				{
+					parameter.Type = MaterialParameter::Kind::Texture;
+					parameter.Texture = Reference(value);
+				}
+				else
+					throw std::runtime_error("expected a number, an array of numbers, a boolean or a texture reference");
+				return parameter;
+			}
+
 			std::string Reference(const json& value)
 			{
 				if (value.is_string())
@@ -210,6 +254,43 @@ namespace Suevite::MaterialAsset {
 		json ToJson(const glm::vec4& v)
 		{
 			return json::array({ Shortest(v.x), Shortest(v.y), Shortest(v.z), Shortest(v.w) });
+		}
+
+		json ToJson(const MaterialParameter& parameter)
+		{
+			switch (parameter.Type)
+			{
+				case MaterialParameter::Kind::Bool:
+					return parameter.Value.x != 0.0f;
+				case MaterialParameter::Kind::Texture:
+					return parameter.Texture;
+				case MaterialParameter::Kind::Number:
+					break;
+			}
+			if (parameter.Components == 1)
+				return Shortest(parameter.Value.x);
+			json values = json::array();
+			for (uint32_t i = 0; i < parameter.Components; i++)
+				values.push_back(Shortest(parameter.Value[static_cast<glm::length_t>(i)]));
+			return values;
+		}
+
+		// Turns a path string into a {UUID, Path} object; one that is not onlyPath's (when given) stays.
+		bool EncodeReference(AssetRegistry& assets, const std::string& field, json& value, const std::string& onlyPath, std::string& outError)
+		{
+			if (!value.is_string())
+				return true;
+			const std::string path = value.get<std::string>();
+			if (!onlyPath.empty() && !assets.ReferencesFolder(path, onlyPath))
+				return true;
+			json reference;
+			if (!assets.Encode(path, reference, outError))
+			{
+				outError.insert(0, field + ": ");
+				return false;
+			}
+			value = std::move(reference);
+			return true;
 		}
 
 		bool IsIdentity(const TextureTransform& transform)
@@ -268,6 +349,20 @@ namespace Suevite::MaterialAsset {
 			if (transform.TexCoord > 1)
 				return fmt::format("TextureTransforms.{}.TexCoord {} must be 0 or 1", Slots[slot].Name, transform.TexCoord);
 		}
+		if (!material.Shader.empty() && !SurfaceShaderCompiler::IsShaderFile(material.Shader) && !AssetRegistry::IsUnresolvedKey(material.Shader))
+			return fmt::format("Shader '{}' is not a {} file", material.Shader, SurfaceShaderCompiler::Extension);
+		if (material.Parameters.size() > MaxParameters)
+			return fmt::format("Parameters holds at most {} values", MaxParameters);
+		for (size_t i = 0; i < material.Parameters.size(); i++)
+		{
+			const MaterialParameter& parameter = material.Parameters[i];
+			if (!SurfaceShaderCompiler::IsParameterName(parameter.Name))
+				return fmt::format("Parameters: '{}' cannot name a parameter (a capital letter, then letters, digits and single '_')", parameter.Name);
+			if (i > 0 && material.Parameters[i - 1].Name >= parameter.Name)
+				return "Parameters must be sorted by name, each name once";
+			if (!Math::IsFinite(glm::vec3(parameter.Value)) || !std::isfinite(parameter.Value.w) || parameter.Components < 1 || parameter.Components > 4)
+				return fmt::format("Parameters.{} must be 1 to 4 finite numbers", parameter.Name);
+		}
 		return std::nullopt;
 	}
 
@@ -324,6 +419,13 @@ namespace Suevite::MaterialAsset {
 		};
 		for (const SlotInfo& slot : Slots)
 			data[slot.MapField] = material.*slot.Map;
+		if (!material.Shader.empty() || !material.Parameters.empty())
+		{
+			data["Shader"] = material.Shader;
+			json& parameters = data["Parameters"] = json::object();
+			for (const MaterialParameter& parameter : material.Parameters)
+				parameters[parameter.Name] = ToJson(parameter);
+		}
 		if (encodeReferences && !EncodeReferences(data, outError))
 			return std::nullopt;
 		json transforms = json::object();
@@ -343,23 +445,16 @@ namespace Suevite::MaterialAsset {
 		const auto& project = Project::GetActive();
 		if (!project || !data.is_object())
 			return true;
+		AssetRegistry& assets = project->GetAssets();
 		for (const SlotInfo& slot : Slots)
-		{
-			const char* field = slot.MapField;
-			auto value = data.find(field);
-			if (value == data.end() || !value->is_string())
-				continue;
-			const std::string path = value->get<std::string>();
-			if (!onlyPath.empty() && !project->GetAssets().ReferencesFolder(path, onlyPath))
-				continue;
-			json reference;
-			if (!project->GetAssets().Encode(path, reference, outError))
-			{
-				outError.insert(0, std::string(field) + ": ");
+			if (const auto value = data.find(slot.MapField); value != data.end() && !EncodeReference(assets, slot.MapField, *value, onlyPath, outError))
 				return false;
-			}
-			*value = std::move(reference);
-		}
+		if (const auto shader = data.find("Shader"); shader != data.end() && !EncodeReference(assets, "Shader", *shader, onlyPath, outError))
+			return false;
+		if (const auto parameters = data.find("Parameters"); parameters != data.end() && parameters->is_object())
+			for (auto& [name, value] : parameters->items())
+				if (!EncodeReference(assets, "Parameters." + name, value, onlyPath, outError))
+					return false;
 		return true;
 	}
 
@@ -410,7 +505,52 @@ namespace Suevite::MaterialAsset {
 		for (const SlotInfo& slot : Slots)
 			if (const std::string& map = material.*slot.Map; !map.empty())
 				textures.push_back(map);
+		for (const MaterialParameter& parameter : material.Parameters)
+			if (!parameter.Texture.empty())
+				textures.push_back(parameter.Texture);
 		return textures;
+	}
+
+	std::vector<AssetUse> GetAssetUses(const MaterialData& material)
+	{
+		std::vector<AssetUse> uses;
+		for (const SlotInfo& slot : Slots)
+			if (const std::string& map = material.*slot.Map; !map.empty())
+				uses.push_back({ slot.MapField, &map });
+		for (const MaterialParameter& parameter : material.Parameters)
+			if (!parameter.Texture.empty())
+				uses.push_back({ "Parameters." + parameter.Name, &parameter.Texture });
+		if (!material.Shader.empty())
+			uses.push_back({ "Shader", &material.Shader, true });
+		return uses;
+	}
+
+	std::vector<std::string> CheckParameters(const MaterialData& material, const SurfaceShader& shader)
+	{
+		std::vector<std::string> problems;
+		for (const MaterialParameter& parameter : material.Parameters)
+		{
+			const bool isTexture = parameter.Type == MaterialParameter::Kind::Texture;
+			if (shader.FindTexture(parameter.Name))
+			{
+				if (!isTexture)
+					problems.push_back(fmt::format("Parameters.{} must be a texture reference: '{}' declares it as a texture", parameter.Name, material.Shader));
+				continue;
+			}
+			const SurfaceShader::Parameter* declared = shader.FindParameter(parameter.Name);
+			if (!declared)
+			{
+				problems.push_back(fmt::format("Parameters.{} does nothing: '{}' declares no such parameter", parameter.Name, material.Shader));
+				continue;
+			}
+			const bool wantsBool = declared->Type == ShaderParameterType::Bool;
+			const uint32_t components = SurfaceShaderCompiler::GetComponentCount(declared->Type);
+			if (isTexture || wantsBool != (parameter.Type == MaterialParameter::Kind::Bool) || components != parameter.Components)
+				problems.push_back(fmt::format("Parameters.{} must be {}: '{}' declares it as {}", parameter.Name, wantsBool ? std::string("true or false") : (components == 1 ? std::string("a number") : fmt::format("an array of {} numbers", components)), material.Shader, SurfaceShaderCompiler::GetTypeName(declared->Type)));
+			else if (declared->Type == ShaderParameterType::Int && parameter.Value.x != std::round(parameter.Value.x))
+				problems.push_back(fmt::format("Parameters.{} must be a whole number: '{}' declares it as int", parameter.Name, material.Shader));
+		}
+		return problems;
 	}
 
 	std::string MakeFileName(std::string_view name)
