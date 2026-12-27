@@ -13,6 +13,7 @@ layout(set = 0, binding = 6) uniform textureCube u_PrefilteredMap;
 layout(set = 0, binding = 7) uniform texture2D u_BRDFLut;
 layout(set = 0, binding = 8) uniform texture2D u_SSAO;
 layout(set = 0, binding = 9) uniform sampler u_LinearSampler;
+#include "FogApply.glsl"
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -59,7 +60,7 @@ void main()
 
 #ifdef SUEVITE_LIGHTING_UNLIT
 	float unlitCoverage = material.Extensions.w > 0.5 ? surface.Alpha : 1.0;
-	o_Color = vec4((surface.Albedo + surface.Emissive) * unlitCoverage, unlitCoverage * (1.0 - surface.Transmission));
+	o_Color = ApplyFog(vec4((surface.Albedo + surface.Emissive) * unlitCoverage, unlitCoverage * (1.0 - surface.Transmission)), v_WorldPosition, gl_FragCoord.xy);
 	return;
 #endif
 
@@ -155,5 +156,5 @@ void main()
 	// the destination's occlusion, so reflected specular stays visible even at full transmission. Refraction,
 	// volume absorption and background blur are not modeled.
 	float coverage = material.Extensions.w > 0.5 ? surface.Alpha : 1.0;
-	o_Color = vec4(color * coverage, coverage * (1.0 - surface.Transmission));
+	o_Color = ApplyFog(vec4(color * coverage, coverage * (1.0 - surface.Transmission)), v_WorldPosition, gl_FragCoord.xy);
 }

@@ -93,6 +93,12 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   and re-reads the widgets every frame. Gameplay random streams (Lua's random numbers, particle
   emitters and runtime entity UUIDs) are seeded from the session's seed, `Scene::GetRandomSeed` (the project's `RandomSeed`).
 - **Post-processing.** The highest-priority enabled `PostProcessComponent` (lowest UUID on ties) overrides legacy scene exposure/tonemapper/SSAO settings. Opaque HDR TAA precedes transparency/particles, bloom and histogram exposure; exposure precedes tonemapping. TAA takes precedence over FXAA once history is valid (reset frames use FXAA); FXAA precedes FSR and overlays. TAA camera and entity/mesh-node histories belong to each renderer and reset with captures, cuts, scene/view changes and failures. Environment rebakes reject temporal color history. Exposure history belongs to each renderer; captures reset it. `Graphics` Lua preferences are a session copy of project defaults and survive `Scene.Load` without saving the project.
+- **Fog.** `ResolveFog` picks the scene's `FogComponent` as `ResolvePostProcess` does. Fog is applied where things are shaded
+  (`ApplyFog`/`EvaluateFog` in `Include/FogApply.glsl`: `PBR.frag`, surface shaders included, `Skybox.frag`, `Particle.frag`), so a new pass that
+  draws into the HDR scene must apply it too; premultiplied colors take its light times their alpha. `Include/HeightFog.glsl` and
+  `Renderer/Fog.cpp` are the same formulas (the CPU's are the tests' oracle). `VolumetricFog`'s volume holds only the average light along each ray;
+  opacity is always the formula's. It has no history, so captures repeat. While it is drawn, occlusion culling must not
+  drop lights or shadow casters: they show in open air. The frame layout's volume is slot 15.
 - **Animation graphs and root motion.** `Animator.StateMachine` names a shared `.banimgraph` asset
   (`AnimationGraph`, cached/reloaded by `AssetManager`, authored through `asset.write/read`). Runtime
   parameters and triggers belong to each playback. Transitions use array priority, at most one per update;

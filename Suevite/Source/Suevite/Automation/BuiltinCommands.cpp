@@ -956,6 +956,7 @@ namespace Suevite {
 												   { "RenderScale", Schema::Number("resolution scale", MinRenderScale, MaxRenderScale) },
 												   { "ShadowQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "Shadow quality cap" } } },
 												   { "SSAOQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "SSAO quality cap" } } },
+												   { "VolumetricFogQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "Volumetric fog quality cap; Off draws it as plain height fog" } } },
 												   { "OcclusionCulling", Schema::Boolean("Leave out meshes, lights and shadows that opaque meshes hide from the camera; the picture is the same") },
 												   { "GpuMemoryBudget", Schema::Integer("MiB of GPU memory for meshes and textures; past it, unused ones are evicted and uploaded again when needed. 0 follows the driver's budget", 0, MaxGpuMemoryBudget) },
 												   { "DynamicResolution", Schema::Boolean("Enable dynamic resolution") },

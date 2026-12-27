@@ -2,7 +2,7 @@
 //   set 0 (frame):    0 ViewConstants (UBO), 1 Draws (SSBO), 2 Materials (SSBO), 3 Lights + cluster lists (SSBO),
 //                     4 shadow map array, 5 irradiance cube, 6 prefiltered cube, 7 BRDF LUT, 8 SSAO,
 //                     9 linear clamp sampler, 10 shadow comparison sampler, 11 point clamp sampler,
-//                     12 environment cube, 13 local shadow atlas, 14 local shadow maps (SSBO),
+//                     12 environment cube, 13 local shadow atlas, 14 local shadow maps (SSBO), 15 fog volume,
 //                     push constants (DrawPush)
 // Shadow pipelines use a reduced set 0: push constants, 0, 1, 2 and 14 only.
 //   set 1 (material): 0 albedo, 1 normal, 2 metallic-roughness, 3 occlusion, 4 emissive, 5 material sampler,
@@ -44,6 +44,12 @@ layout(set = 0, binding = 0) uniform ViewConstants
 	vec4 ClusterDepths;   // near, far, orthographic, visualize visited-light count
 	vec4 Quality;         // x: low-cost shadow filtering, y: seconds of play (surface shaders)
 	mat4 PreviousViewProjection; // Previous submitted jittered camera matrix.
+	// GpuFogConstants (Renderer/Fog.h).
+	vec4 FogColor;        // rgb: light scattered from everywhere, w: FOG_NONE, FOG_HEIGHT or FOG_VOLUMETRIC
+	vec4 FogMedium;       // density, height, height falloff, start distance
+	vec4 FogSun;          // rgb: sun radiance * light scattering, w: anisotropy
+	vec4 FogLimits;       // x: maximum opacity, y: share on the background, z: light scattering, w: background shown
+	vec4 FogVolume;       // x: view depth where fog begins, y: how far from there the volume reaches
 } u_View;
 
 struct DrawData
@@ -93,7 +99,7 @@ layout(push_constant) uniform DrawPush
 	// First mesh-instance record: DrawIndex + gl_InstanceIndex (firstInstance is zero).
 	// Particle draws reuse this as the first particle instead.
 	uint DrawIndex;
-	uint ShadowViewIndex; // [0, MAX_CASCADES) selects a cascade; later indices select atlas maps.
+	uint ShadowViewIndex; // [0, MAX_CASCADES) selects a cascade; later indices select atlas maps. Particles: 1 = additive.
 } u_Push;
 
 mat4 ShadowViewProjection(uint index)

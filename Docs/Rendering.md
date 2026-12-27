@@ -53,7 +53,7 @@ Component defaults and inclusive ranges:
 | FXAAEnabled / TAAEnabled / BloomEnabled | false / false / false | boolean |
 | BloomThreshold / BloomIntensity / BloomScatter | 1 / 0.1 / 0.7 | 0–65504 / 0–10 / 0–1 |
 
-Project defaults include `VSync`, `RenderScale`, `ShadowQuality`, `SSAOQuality`, `GpuMemoryBudget`, `OcclusionCulling` and the existing
+Project defaults include `VSync`, `RenderScale`, `ShadowQuality`, `SSAOQuality`, `VolumetricFogQuality`, `GpuMemoryBudget`, `OcclusionCulling` and the existing
 dynamic resolution settings. Set them with `project.set {"graphics": {...}}`, using those PascalCase keys.
 `project.info.graphics` returns the complete defaults. Existing lower-case render-scale/dynamic-resolution
 parameters remain supported; setting the same property in both forms is rejected atomically.
@@ -73,6 +73,55 @@ Offscreen/headless sessions retain the same preference values even though VSync 
 `PostProcessGPU` tests bloom spread and thresholding, FXAA edges, exposure adaptation/reset, debug bypass,
 resize, tiny targets and dynamic allocations with/without FSR, with Vulkan synchronization validation.
 Headless tests cover selection, serialization, atomic validation and Lua session lifetime.
+
+## Fog
+
+A `Fog` component anywhere in the scene fogs all of it. The enabled one with the highest `Priority` applies (the lowest ID on
+ties); without one, nothing is drawn or computed. Fog is as dense as `Density` up to the world height `Height` and thins out
+exponentially above it by `HeightFalloff`; 0 is the same everywhere.
+
+```sh
+suevite --project MyGame entity.create '{"name":"Fog","components":{"Fog":{"Density":0.03,"Height":1,"Volumetric":true}}}'
+```
+
+| Field | Default | Range | Meaning |
+|---|---|---|---|
+| `Enabled` / `Priority` | true / 0 | boolean / 0–4294967295 | which fog applies |
+| `Color` | 0.5, 0.6, 0.7 | 0–65504 | linear radiance the fog scatters from all around: what far things fade to without a sun |
+| `Density` | 0.02 | 0–10 | share of light lost per meter, for thin fog |
+| `Height` / `HeightFalloff` | 0 / 0.1 | ±1000000 / 0–10 | where it begins to thin out, and how fast, per meter |
+| `StartDistance` | 0 | 0–1000000 | meters before the camera that stay clear |
+| `MaxOpacity` | 1 | 0–1 | the most it hides |
+| `SkyAmount` | 1 | 0–1 | its share on the background, which counts as being at the camera's far plane |
+| `LightScattering` | 1 | 0–100 | how much of the lights' light it scatters |
+| `Anisotropy` | 0.6 | −0.9–0.9 | positive glows towards a light, negative away from it, 0 evenly |
+| `Volumetric` | false | boolean | shadows and local lights show in it |
+| `VolumetricDistance` | 60 | 1–1000 | how far from the camera they do |
+
+`Color` does not follow the sky: set it to about the horizon's color, darker at night. Every field can be animated by a
+`PropertyAnimation` and set from Lua.
+
+**Height fog** is a closed formula per pixel. It is applied where surfaces, the background and particles are shaded, not to
+the finished picture, so glass and particles get the fog in front of them, and TAA, bloom and exposure see a fogged scene.
+Materials with surface shaders are fogged too, unlit ones included, without code of their own. Additive particles are dimmed
+by fog and add none. The sun brightens it by the angle to the view, without shadows.
+
+**Volumetric fog** computes the light in 160×90×64 cells over the view (`VolumetricFogQuality` `Low`: 80×45×32), reaching to
+`VolumetricDistance` or the far plane, with thinner cells near the camera. `FogLighting.comp` lights each cell at four fixed places with the sun's
+cascades, the clustered point and spot lights and their shadow maps; `FogIntegrate.comp` averages that light along the view
+rays. Only light comes from the cells: how much fog hides is still the exact formula, so it has no visible grid and joins the
+height fog beyond the volume. Each frame computes everything anew, so nothing trails behind moving lights and captures
+repeat exactly. The price is detail: shadows thinner than a cell blur or flicker as the camera moves. A shorter
+`VolumetricDistance` makes cells smaller. Directional lights other than the primary one do not light fog.
+
+What occlusion culling leaves out of the shadow maps or the light list can still show in volumetric fog, so while it is drawn only hidden
+meshes are culled, not lights or shadow casters. The project and session setting `VolumetricFogQuality` caps it; `Off` draws it as height fog. The
+**Fog** GPU timing is the volume's cost (0.13 ms on `High` and 0.04 ms on `Low` in a hall lit by the sun alone, on an M4 Max; more with many lights), `render.stats` reports `volumetricFog`, and applying fog is part of `Lighting`. The
+light count debug view is drawn without fog. Values out of range are refused; written by C++, they fail the frame with a
+message naming the entity, as does a volume that cannot be allocated.
+
+Headless tests compare the formulas with numeric integrals. `FogGPU` compares pixels with them, and covers blended surfaces,
+particles, orthographic cameras, light shadows, hidden shadow casters and allocation failures.
 
 ## Temporal anti-aliasing
 
@@ -170,6 +219,8 @@ It leaves out:
 - meshes whose bounds are hidden, from the depth prepass and lighting;
 - point and spot lights whose range is hidden, with their shadow maps, before the light budget is divided;
 - the sun's shadow casters whose shadow falls only where nothing visible can receive it.
+
+The last two are kept while there is [volumetric fog](#fog), where they can show in the open air.
 
 The picture does not change. Tests are conservative: the buffer has the render resolution and covers exactly the pixel centers
 the GPU covers, triangles of a mesh that share an edge leave no gap, and every doubt counts as visible: so does a pixel whose center lies

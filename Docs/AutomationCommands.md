@@ -3805,6 +3805,15 @@ Changes project settings and saves the project file.
             "VSync": {
               "description": "Presentation synchronization",
               "type": "boolean"
+            },
+            "VolumetricFogQuality": {
+              "description": "Volumetric fog quality cap; Off draws it as plain height fog",
+              "enum": [
+                "Off",
+                "Low",
+                "High"
+              ],
+              "type": "string"
             }
           },
           "required": [],

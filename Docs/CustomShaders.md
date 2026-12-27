@@ -2,7 +2,7 @@
 
 A surface shader is a project's own GLSL for how a material looks: a `.bshader` file under `Assets/` whose code runs for
 every pixel of the material and changes the surface the engine then lights. Shadows, clustered lights, ambient light,
-blending, TAA and picking keep working, because the engine compiles the code into each of its own mesh passes.
+blending, fog, TAA and picking keep working, because the engine compiles the code into each of its own mesh passes.
 
 A shader and a material that uses it:
 
@@ -104,7 +104,7 @@ material's alone. Entities that differ only in these values still draw as one ba
 `#pragma lighting <model>` picks what happens to the surface:
 
 - `lit` (the default): the engine's lighting.
-- `unlit`: `Albedo + Emissive` as they are, for holograms, screens and flat styles.
+- `unlit`: `Albedo + Emissive` as they are, behind the scene's fog, for holograms, screens and flat styles.
 - `custom`: the shader's own function runs for each light that reaches the pixel, and the results add up:
 
 ```glsl
@@ -161,7 +161,7 @@ are embedded as text next to their SPIR-V. `Include/Surface.glsl` is the wrapper
   parameters in the order of their declaration. That keeps the storage buffers of a stage at four and lets draws that differ
   only in parameters batch.
 - **Textures.** Set 1 gets a second layout with the shader's textures in slots 10 to 17 after the material's own; unused ones
-  hold a one-pixel default. The lighting pass then reads 24 textures, more than the 16 that Vulkan guarantees per stage; every
+  hold a one-pixel default. The lighting pass then reads 25 textures, more than the 16 that Vulkan guarantees per stage; every
   desktop driver allows far more, and the log warns where one does not.
 - **Pipelines** are made when a shader is first drawn and kept while it is in use.
 - **Occlusion culling** treats these materials like any other: only opaque ones hide things, and surface code cannot

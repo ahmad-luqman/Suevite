@@ -1,0 +1,39 @@
+#version 450
+// Volumetric fog, second pass: for every cell, the average of the light between the camera and the cell's far side, each
+// part weighted by how much of it arrives. An average, not a sum: where nothing shades the fog it is the same everywhere,
+// so neither the grid nor its filtering shows.
+#include "Common.glsl"
+#include "HeightFog.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 11) uniform sampler u_PointSampler;
+layout(set = 0, binding = 16) uniform texture3D u_Lighting;
+layout(set = 0, binding = 17, rgba16f) uniform writeonly image3D u_Average;
+
+void main()
+{
+	ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+	ivec3 size = imageSize(u_Average);
+	if (any(greaterThanEqual(column, size.xy)))
+		return;
+	vec2 uv = (vec2(column) + 0.5) / vec2(size.xy);
+	// Distances along the ray grow with view depth from where the fog begins.
+	float viewDepth = u_View.FogVolume.x + u_View.FogVolume.y;
+	FogRay ray = MakeFogRay((u_View.InverseView * vec4(FogViewPoint(uv, viewDepth), 1.0)).xyz, viewDepth);
+	float scale = ray.Length / u_View.FogVolume.y;
+
+	vec3 sum = vec3(0.0);
+	float weights = 0.0, transmittance = 1.0, from = 0.0;
+	for (int slice = 0; slice < size.z; slice++)
+	{
+		float to = FogSliceDistance(float(slice + 1) / float(size.z)) * scale;
+		vec3 light = texelFetch(sampler3D(u_Lighting, u_PointSampler), ivec3(column, slice), 0).rgb;
+		float opacity = FogOpacity(FogOpticalDepth(ray.Start, ray.Direction, from, to));
+		sum += light * (transmittance * opacity);
+		weights += transmittance * opacity;
+		transmittance *= 1.0 - opacity;
+		// Without fog so far there is nothing to average; the light here is what the fog that begins next will have.
+		imageStore(u_Average, ivec3(column, slice), vec4(weights > 1e-9 ? sum / weights : light, 1.0));
+		from = to;
+	}
+}

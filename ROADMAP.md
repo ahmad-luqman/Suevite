@@ -54,7 +54,7 @@ ready" is a claim for after P1.
 - The assessment's five verified defects were fixed in PR #74: physics reports overflows and sizes its temporary memory
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
-- The largest gaps, by the assessment: networking without scene switching, no navigation, global illumination, fog,
+- The largest gaps, by the assessment: networking without scene switching, no navigation, global illumination,
   decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
 
 ---
@@ -124,11 +124,10 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P4 — Rendering
 
-Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom) matches its peers; most of what goes above it is missing.
+Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog) matches its peers; most of what goes above it is missing.
 Projects can write their own surface shaders ([CustomShaders.md](Docs/CustomShaders.md)); the passes below are to work with
 those too.
 
-- **Fog and volumetrics — M.** Height fog first, then froxel volumetric fog lit by the clustered lights and shadows.
 - **Global illumination — L.** One technique, chosen for MoltenVK (no ray tracing): baked irradiance probes or DDGI-style
   probes updated by compute.
 - **Reflection probes and SSR — L.** Local box-projected cubemap probes captured in the editor, then screen-space

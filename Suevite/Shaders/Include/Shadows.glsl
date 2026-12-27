@@ -6,6 +6,13 @@ layout(set = 0, binding = 4) uniform texture2DArray u_ShadowMap;
 layout(set = 0, binding = 10) uniform samplerShadow u_ShadowCompareSampler;
 layout(set = 0, binding = 11) uniform sampler u_PointSampler;
 
+// Fog filters over its volume instead (FogLighting.comp).
+#ifdef SUEVITE_SHADOWS_SINGLE_TAP
+#define SHADOWS_USE_SINGLE_TAP true
+#else
+#define SHADOWS_USE_SINGLE_TAP (u_View.Quality.x > 0.5)
+#endif
+
 const vec2 c_PoissonDisk[16] = vec2[](
 	vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.09418410, -0.92938870), vec2(0.34495938, 0.29387760),
 	vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464), vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379),
@@ -49,7 +56,7 @@ float SampleCascade(int cascade, vec3 worldPosition, vec3 normal, vec2 fragCoord
 		return 1.0;
 
 	float receiverDepth = coords.z - u_View.Sun.ShadowParams.x;
-	if (u_View.Quality.x > 0.5)
+	if (SHADOWS_USE_SINGLE_TAP)
 		return texture(sampler2DArrayShadow(u_ShadowMap, u_ShadowCompareSampler), vec4(uv, float(cascade), receiverDepth));
 	vec2 texelSize = 1.0 / vec2(textureSize(sampler2DArray(u_ShadowMap, u_PointSampler), 0).xy);
 	float angle = InterleavedGradientNoise(fragCoord) * 2.0 * PI;
@@ -149,7 +156,7 @@ float ComputeLocalShadow(LightData light, vec3 worldPosition, vec3 normal)
 	vec2 texel = 1.0 / vec2(textureSize(sampler2D(u_LocalShadowAtlas, u_PointSampler), 0));
 	vec2 lo = map.AtlasRect.zw + 0.5 * texel;
 	vec2 hi = map.AtlasRect.zw + map.AtlasRect.xy - 0.5 * texel;
-	if (u_View.Quality.x > 0.5)
+	if (SHADOWS_USE_SINGLE_TAP)
 		return texture(sampler2DShadow(u_LocalShadowAtlas, u_ShadowCompareSampler), vec3(clamp(uv, lo, hi), coords.z));
 	float lit = 0.0;
 	// Cube faces overlap by six texels, enough for the maximum four-texel kernel plus bilinear PCF.

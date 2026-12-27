@@ -736,6 +736,7 @@ function Scene.GetPath() end
 ---@field RenderScale? number 0.25..2
 ---@field ShadowQuality? GraphicsQuality
 ---@field SSAOQuality? GraphicsQuality
+---@field VolumetricFogQuality? GraphicsQuality Off draws volumetric fog as height fog
 ---@field OcclusionCulling? boolean
 ---@field GpuMemoryBudget? integer MiB for meshes and textures; 0 follows the driver
 ---@field DynamicResolution? boolean
@@ -1657,6 +1658,7 @@ function SueviteScript:StopAllCoroutines() end
 ---| "UIFocusRing"
 ---| "Prefab"
 ---| "Networked"
+---| "Fog"
 
 ---Tag data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class TagComponent
@@ -2153,6 +2155,22 @@ function SueviteScript:StopAllCoroutines() end
 ---@field Priority number
 ---@field MaxInputSpeed number
 
+---Fog data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class FogComponent
+---@field Enabled boolean
+---@field Priority integer
+---@field Color number[]
+---@field Density number
+---@field Height number
+---@field HeightFalloff number
+---@field StartDistance number
+---@field MaxOpacity number
+---@field SkyAmount number
+---@field LightScattering number
+---@field Anisotropy number
+---@field Volumetric boolean
+---@field VolumetricDistance number
+
 ---An element of a component list field.
 ---@class AnimationEvent
 ---@field Clip string
@@ -2353,5 +2371,6 @@ function SueviteScript:StopAllCoroutines() end
 ---@overload fun(self: Entity, name: "UIFocusRing"): UIFocusRingComponent?
 ---@overload fun(self: Entity, name: "Prefab"): PrefabComponent?
 ---@overload fun(self: Entity, name: "Networked"): NetworkedComponent?
+---@overload fun(self: Entity, name: "Fog"): FogComponent?
 function Entity:GetComponent(name) end
 -- END GENERATED: components

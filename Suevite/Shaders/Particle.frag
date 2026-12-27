@@ -4,6 +4,7 @@
 #include "LightClusters.glsl"
 layout(set = 0, binding = 5) uniform textureCube u_IrradianceMap;
 layout(set = 0, binding = 9) uniform sampler u_LinearSampler;
+#include "FogApply.glsl"
 
 // Unlit color is linear HDR radiance; optional two-sided diffuse lighting scales it; exposure and tonemapping follow in the tonemap pass.
 
@@ -54,5 +55,12 @@ void main()
 			lighting += light.Color.rgb * attenuation / PI * abs(dot(normal, direction));
 		}
 		o_Color.rgb *= lighting;
+	}
+	if (HasFog())
+	{
+		// Not premultiplied: blending weights the color by opacity. An additive particle only adds light, which the fog dims.
+		vec4 fog = EvaluateFog(v_Position, gl_FragCoord.xy);
+		bool additive = u_Push.ShadowViewIndex != 0u;
+		o_Color.rgb = o_Color.rgb * (1.0 - fog.a) + (additive ? vec3(0.0) : fog.rgb);
 	}
 }

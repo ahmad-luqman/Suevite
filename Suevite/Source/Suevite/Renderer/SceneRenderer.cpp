@@ -11,6 +11,7 @@
 #include "Suevite/Project/Project.h"
 #include "Suevite/Renderer/DebugLineRenderer.h"
 #include "Suevite/Renderer/DrawBatch.h"
+#include "Suevite/Renderer/Fog.h"
 #include "Suevite/Renderer/Fsr1Upscaler.h"
 #include "Suevite/Renderer/GpuMemory.h"
 #include "Suevite/Renderer/LightClusters.h"
@@ -24,6 +25,7 @@
 #include "Suevite/Renderer/SsaoBlur.h"
 #include "Suevite/Renderer/TemporalAA.h"
 #include "Suevite/Renderer/TemporalHistory.h"
+#include "Suevite/Renderer/VolumetricFog.h"
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/Scene.h"
 
@@ -157,6 +159,7 @@ namespace Suevite {
 			PassPrepass,
 			PassSSAO,
 			PassClusters,
+			PassFog, // the volume of volumetric fog; applying fog is part of lighting
 			PassLighting,
 			PassPostProcess,
 			PassTonemap,
@@ -164,7 +167,7 @@ namespace Suevite {
 			PassDebugLines,
 			PassCount
 		};
-		constexpr const char* ScenePassNames[] = { "Environment", "Uploads", "Shadows", "Prepass", "SSAO", "Clusters", "Lighting", "PostProcess", "Tonemap", "OverlayDepth", "DebugLines" };
+		constexpr const char* ScenePassNames[] = { "Environment", "Uploads", "Shadows", "Prepass", "SSAO", "Clusters", "Fog", "Lighting", "PostProcess", "Tonemap", "OverlayDepth", "DebugLines" };
 		// A C array, not std::array<..., PassCount>, which would accept too few names (filling the rest with null).
 		static_assert(std::size(ScenePassNames) == PassCount, "one name per ScenePass");
 
@@ -226,9 +229,10 @@ namespace Suevite {
 			glm::vec4 ClusterDepths;
 			glm::vec4 Quality;
 			glm::mat4 PreviousViewProjection;
+			GpuFogConstants Fog;
 		};
-		static_assert(offsetof(GpuViewConstants, PreviousViewProjection) == 768);
-		static_assert(sizeof(GpuViewConstants) == 832, "GpuViewConstants must match the std140 ViewConstants block");
+		static_assert(offsetof(GpuViewConstants, PreviousViewProjection) == 768 && offsetof(GpuViewConstants, Fog) == 832);
+		static_assert(sizeof(GpuViewConstants) == 912, "GpuViewConstants must match the std140 ViewConstants block");
 
 		struct GpuDrawData
 		{
@@ -301,7 +305,7 @@ namespace Suevite {
 		struct DrawPush
 		{
 			uint32_t DrawIndex;
-			uint32_t ShadowViewIndex; // Cascades first, followed by local atlas maps.
+			uint32_t ShadowViewIndex; // Cascades first, followed by local atlas maps. Particles: 1 = additive (Particle.frag).
 		};
 
 		// Matches TonemapPush in Tonemap.frag.
@@ -535,6 +539,9 @@ namespace Suevite {
 		PostProcessStack PostProcess;
 		nvrhi::GraphicsPipelineHandle FxaaTonemapPipeline;
 		nvrhi::TextureHandle TonemapSource;
+		VolumetricFog FogVolume;
+		std::string InvalidFogError;
+		UUID InvalidFogEntity = 0;
 		std::string InvalidPostProcessError;
 		UUID InvalidPostProcessEntity = 0;
 		bool TonemapSetFailed = false;
@@ -845,6 +852,7 @@ namespace Suevite {
 			nvrhi::BindingLayoutItem::Texture_SRV(12),
 			nvrhi::BindingLayoutItem::Texture_SRV(13),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(14),
+			nvrhi::BindingLayoutItem::Texture_SRV(15),
 		};
 		impl.FrameLayout = device->createBindingLayout(frameDesc);
 		// Shadow passes must not bind the depth textures they write as SRVs. In particular, switching
@@ -980,6 +988,8 @@ namespace Suevite {
 		if (!impl.Clusters.Initialize(device))
 			return false;
 		impl.LightBuffer = impl.Clusters.GetBuffer();
+		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp))
+			return false;
 
 		nvrhi::TextureDesc shadowDesc;
 		shadowDesc.width = ShadowMapSize;
@@ -1512,6 +1522,38 @@ namespace Suevite {
 		if (!taa)
 			impl.TAA.Reset();
 
+		// --- Fog ----------------------------------------------------------------------------------
+		UUID fogId = 0;
+		const std::optional<FogComponent> fog = ResolveFog(scene, &fogId);
+		if (const std::string error = fog ? ValidateFog(*fog) : std::string(); !error.empty())
+		{
+			if (impl.InvalidFogError != error || impl.InvalidFogEntity != fogId)
+				SV_CORE_ERROR("SceneRenderer: invalid Fog on entity {}: {}", static_cast<uint64_t>(fogId), error);
+			impl.InvalidFogError = error;
+			impl.InvalidFogEntity = fogId;
+			abortFrame();
+			return;
+		}
+		impl.InvalidFogError.clear();
+		// The light count view shows light lists, not a picture of the scene.
+		const bool drawFog = fog && fog->Density > 0.0f && fog->MaxOpacity > 0.0f && !m_VisualizeLightCount;
+		const bool volumetricFog = drawFog && fog->Volumetric && graphics.VolumetricFogQuality != GraphicsQuality::Off;
+		if (volumetricFog)
+		{
+			const nvrhi::ITexture* previous = impl.FogVolume.GetVolume();
+			if (!impl.FogVolume.Prepare(graphics.VolumetricFogQuality))
+			{
+				// The failed volumes may be in the frame's bindings.
+				impl.FrameSetDirty = true;
+				abortFrame();
+				return;
+			}
+			impl.FrameSetDirty |= impl.FogVolume.GetVolume() != previous;
+		}
+		else
+			impl.FogVolume.Retry();
+		m_Statistics.VolumetricFog = volumetricFog;
+
 		// --- Meshes in view -----------------------------------------------------------------------
 		// Before the lights: one that reaches only hidden places is left out with its shadow maps.
 		auto resolveMaterial = [&](const std::string& key) -> Ref<const MaterialData> {
@@ -1589,6 +1631,8 @@ namespace Suevite {
 			return;
 		}
 		const bool occluding = occlusion.Occluders > 0;
+		// What is hidden still lights and shades the fog in front of what hides it.
+		const bool occludingLight = occluding && !volumetricFog;
 		m_Statistics.Occluders = occlusion.Occluders;
 		m_Statistics.OccluderTriangles = occlusion.Triangles;
 		m_Statistics.OccludedSubmeshes = occlusion.Occluded;
@@ -1616,7 +1660,7 @@ namespace Suevite {
 		std::vector<LocalShadowRequest> localShadowRequests; // One per local light; LightIndex is set once it is selected.
 		std::vector<bool> localCastsShadow;
 		auto addLocalLight = [&](const auto& light, const LocalShadowRequest& request, const GpuLightData& data) {
-			if (const LightBounds bounds = GetLightBounds(data); occluding && bounds.Radius > 0.0f && impl.Occlusion.IsHidden(AABB{ bounds.Center - bounds.Radius, bounds.Center + bounds.Radius }))
+			if (const LightBounds bounds = GetLightBounds(data); occludingLight && bounds.Radius > 0.0f && impl.Occlusion.IsHidden(AABB{ bounds.Center - bounds.Radius, bounds.Center + bounds.Radius }))
 			{
 				m_Statistics.LightsOccluded++;
 				return;
@@ -1876,6 +1920,20 @@ namespace Suevite {
 		view.ClusterDepths.w = m_VisualizeLightCount ? 1.0f : 0.0f;
 		view.Quality = glm::vec4(graphics.ShadowQuality == GraphicsQuality::Low ? 1.0f : 0.0f, scene.GetTime(), 0, 0);
 
+		const bool showBackground = !skyLight || skyLight->ShowBackground;
+		if (drawFog)
+		{
+			// An orthographic camera has no place of its own: fog begins at its near plane.
+			const float fogStart = orthographic ? camera.Near : 0.0f;
+			const FogMode mode = volumetricFog ? FogMode::Volumetric : FogMode::Height;
+			const glm::vec3 sunRadiance = sun.Direction.w > 0.5f ? glm::vec3(sun.Color) : glm::vec3(0.0f);
+			view.Fog.Color = glm::vec4(fog->Color, static_cast<float>(mode));
+			view.Fog.Medium = glm::vec4(fog->Density, fog->Height, fog->HeightFalloff, fog->StartDistance);
+			view.Fog.Sun = glm::vec4(sunRadiance * fog->LightScattering, fog->Anisotropy);
+			view.Fog.Limits = glm::vec4(fog->MaxOpacity, fog->SkyAmount, fog->LightScattering, showBackground ? 1.0f : 0.0f);
+			view.Fog.Volume = glm::vec4(fogStart, std::max(std::min(fog->VolumetricDistance, camera.Far - fogStart), 0.01f), 0.0f, 0.0f);
+		}
+
 		const bool shadowsActive = sun.Direction.w > 0.5f && sun.Color.w > 0.5f;
 		// How far from a caster's bounds, in world units, its shadow can still darken a surface: what Shadows.glsl adds to the
 		// surface's position (normal offsets) and around it (the widest filter, plus a texel of rounding and hardware filtering).
@@ -1978,7 +2036,7 @@ namespace Suevite {
 		// The shadow maps each submesh is drawn into.
 		std::vector<ShadowMapMask>& shadowMasks = impl.ShadowMasks;
 		shadowMasks.assign(meshes.GetSubmeshes().size(), {});
-		const AABB receivers = occluding && shadowsActive ? meshes.GetVisibleBounds() : AABB{};
+		const AABB receivers = occludingLight && shadowsActive ? meshes.GetVisibleBounds() : AABB{};
 		std::atomic<uint32_t> hiddenShadows = 0;
 		const auto findShadowMaps = [&](uint32_t begin, uint32_t end) {
 			for (uint32_t i = begin; i < end; i++)
@@ -2001,7 +2059,7 @@ namespace Suevite {
 								widest = cascade;
 						}
 					// What casts a shadow only on hidden surfaces changes nothing in the picture.
-					if (occluding && widest && !visibility.Visible)
+					if (occludingLight && widest && !visibility.Visible)
 					{
 						const glm::vec3 margin(shadowMargins[*widest]);
 						const AABB shadowed = GetShadowedBounds({ worldBounds.Min - margin, worldBounds.Max + margin }, glm::vec3(sun.Direction), receivers);
@@ -2669,7 +2727,8 @@ namespace Suevite {
 														   .addItem(nvrhi::BindingSetItem::Sampler(11, impl.PointClamp))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(12, impl.Env.Cube, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCube))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(13, impl.LocalShadowAtlas))
-														   .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer)),
+														   .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(15, impl.FogVolume.GetVolume(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)),
 													   impl.FrameLayout);
 			impl.ShadowFrameSet = m_Device->createBindingSet(commonFrameDesc
 																 .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer)),
@@ -2848,6 +2907,14 @@ namespace Suevite {
 			}
 		}
 
+		// --- Volumetric fog -----------------------------------------------------------------------
+		// Lit by the frame's shadow maps and light lists.
+		if (volumetricFog)
+		{
+			const GpuPassScope pass(profiler, commandList, PassFog);
+			impl.FogVolume.Render(commandList, impl.FrameSet);
+		}
+
 		// Lighting keeps the scene depth attached, so soft particles sample a separate copy.
 		if (std::any_of(impl.ParticleData.Particles.begin(), impl.ParticleData.Particles.end(), [](const GpuParticle& p) { return p.Effects.y > 0.0f; }))
 			commandList->copyTexture(impl.ParticleDepth, nvrhi::TextureSlice(), m_DepthTexture, nvrhi::TextureSlice());
@@ -2867,7 +2934,8 @@ namespace Suevite {
 			commandList->clearTextureFloat(impl.HdrTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
 			drawBatches(visibleOpaque, [&](const DrawItem& item) { return (item.Surface ? item.Surface->Opaque : impl.OpaquePipeline)[item.DoubleSided ? 1 : 0].Get(); }, impl.LightingFramebuffer, renderViewport, 0, BatchPass::Lighting);
 
-			if (!skyLight || skyLight->ShowBackground)
+			// Fog lies before a hidden background too.
+			if (showBackground || (drawFog && fog->SkyAmount > 0.0f))
 			{
 				const DrawPush push{ 0, 0 };
 				fullscreen(impl.SkyboxPipeline, impl.LightingFramebuffer, impl.FrameSet, renderViewport, &push, sizeof(push));
@@ -2904,7 +2972,7 @@ namespace Suevite {
 				state.viewport.addViewportAndScissorRect(renderViewport);
 				commandList->setGraphicsState(state);
 				// Particle.vert reads DrawPush.DrawIndex as the batch's first particle.
-				const DrawPush push{ batch.FirstParticle, 0 };
+				const DrawPush push{ batch.FirstParticle, batch.Blend == ParticleBlendMode::Additive ? 1u : 0u };
 				commandList->setPushConstants(&push, sizeof(push));
 				// Six vertices (two triangles) per billboard, pulled from the particle buffer.
 				commandList->draw(nvrhi::DrawArguments().setVertexCount(batch.Count * 6));

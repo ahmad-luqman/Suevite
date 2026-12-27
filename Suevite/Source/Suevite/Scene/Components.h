@@ -768,6 +768,39 @@ namespace Suevite {
 		bool ShowBackground = true;
 	};
 
+	// Fog over the whole scene: as dense as Density up to the world height Height, thinning out above it. One is in effect at
+	// a time (Renderer/Fog.h: ResolveFog). Ranges are checked by ValidateFog.
+	struct FogComponent
+	{
+		static constexpr float MaxRadiance = 65504.0f;
+		static constexpr float MaxDensity = 10.0f;
+		static constexpr float MaxDistance = 1000000.0f;
+		static constexpr float MaxLightScattering = 100.0f;
+		static constexpr float MaxAnisotropy = 0.9f;
+		static constexpr float MaxVolumetricDistance = 1000.0f;
+
+		bool Enabled = true;
+		uint32_t Priority = 0;
+		// Linear radiance of the light the fog scatters from all around: what a distant object fades to, before the sun.
+		glm::vec3 Color = { 0.5f, 0.6f, 0.7f };
+		// The share of light lost per meter, for thin fog: 0.02 leaves about a third after 50 meters.
+		float Density = 0.02f;
+		float Height = 0.0f;
+		// How fast it thins out above Height, per meter; 0 is the same everywhere.
+		float HeightFalloff = 0.1f;
+		float StartDistance = 0.0f;
+		float MaxOpacity = 1.0f;
+		// Share of the fog that covers the background, which counts as being at the camera's far plane.
+		float SkyAmount = 1.0f;
+		// How much of the lights' light it scatters: the sun's, and with Volumetric that of point and spot lights.
+		float LightScattering = 1.0f;
+		// Positive scatters forward (bright towards a light), negative back, 0 evenly.
+		float Anisotropy = 0.6f;
+		// Shadows and local lights show in the fog, up to VolumetricDistance; beyond it the plain fog continues.
+		bool Volumetric = false;
+		float VolumetricDistance = 60.0f;
+	};
+
 	enum class RigidBodyType
 	{
 		Static = 0,
@@ -1540,6 +1573,7 @@ namespace Suevite {
 		PointLightComponent,
 		SpotLightComponent,
 		SkyLightComponent,
+		FogComponent,
 		PostProcessComponent,
 		RigidBodyComponent,
 		BoxColliderComponent,

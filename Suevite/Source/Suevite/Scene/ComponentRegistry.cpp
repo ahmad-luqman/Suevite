@@ -14,6 +14,7 @@
 #include "Suevite/Physics/PhysicsLayers.h"
 #include "Suevite/Physics/RagdollRules.h"
 #include "Suevite/Project/Project.h"
+#include "Suevite/Renderer/Fog.h"
 #include "Suevite/Renderer/LocalShadows.h"
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/JointFields.h"
@@ -919,6 +920,23 @@ namespace Suevite {
 			r.Field("ShowBackground", c.ShowBackground);
 		}
 
+		void Fields(FieldReader& r, FogComponent& c)
+		{
+			r.Field("Enabled", c.Enabled);
+			r.Field("Priority", c.Priority);
+			r.Field("Color", c.Color);
+			r.Field("Density", c.Density);
+			r.Field("Height", c.Height);
+			r.Field("HeightFalloff", c.HeightFalloff);
+			r.Field("StartDistance", c.StartDistance);
+			r.Field("MaxOpacity", c.MaxOpacity);
+			r.Field("SkyAmount", c.SkyAmount);
+			r.Field("LightScattering", c.LightScattering);
+			r.Field("Anisotropy", c.Anisotropy);
+			r.Field("Volumetric", c.Volumetric);
+			r.Field("VolumetricDistance", c.VolumetricDistance);
+		}
+
 		void Fields(FieldReader& r, RigidBodyComponent& c)
 		{
 			r.EnumField("Type", c.Type, s_RigidBodyTypeNames);
@@ -1585,6 +1603,25 @@ namespace Suevite {
 			return { { "EnvironmentMap", c.EnvironmentMap }, { "Intensity", c.Intensity }, { "Rotation", c.Rotation }, { "ShowBackground", c.ShowBackground } };
 		}
 
+		json Write(const FogComponent& c)
+		{
+			return {
+				{ "Enabled", c.Enabled },
+				{ "Priority", c.Priority },
+				{ "Color", ToJson(c.Color) },
+				{ "Density", c.Density },
+				{ "Height", c.Height },
+				{ "HeightFalloff", c.HeightFalloff },
+				{ "StartDistance", c.StartDistance },
+				{ "MaxOpacity", c.MaxOpacity },
+				{ "SkyAmount", c.SkyAmount },
+				{ "LightScattering", c.LightScattering },
+				{ "Anisotropy", c.Anisotropy },
+				{ "Volumetric", c.Volumetric },
+				{ "VolumetricDistance", c.VolumetricDistance },
+			};
+		}
+
 		json Write(const RigidBodyComponent& c)
 		{
 			return {
@@ -1999,6 +2036,11 @@ namespace Suevite {
 		std::string Validate(const PostProcessComponent& c)
 		{
 			return ValidatePostProcess(c);
+		}
+
+		std::string Validate(const FogComponent& c)
+		{
+			return ValidateFog(c);
 		}
 
 		std::string Validate(const PointLightComponent& light)
@@ -2580,6 +2622,8 @@ namespace Suevite {
 				}
 			};
 			infos.push_back(MakeInfo<NetworkedComponent>("Networked"));
+			// Last, as network messages and their fuzz seeds name a component by its place here.
+			infos.push_back(MakeInfo<FogComponent>("Fog"));
 
 			// What a network session sends when it changes (ComponentInfo::ReplicatedFields). Everything else reaches a
 			// client only inside the entity's spawn. Asset fields are left out: a client would load whatever path a host
