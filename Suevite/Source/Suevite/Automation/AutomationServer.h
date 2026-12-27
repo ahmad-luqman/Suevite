@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Suevite/Automation/LoopbackSocket.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -74,7 +76,7 @@ namespace Suevite {
 
 	private:
 		void Run();
-		void ServeClient(intptr_t client, const ClientHandler& handler);
+		void ServeClient(const LoopbackSocket& client, const ClientHandler& handler);
 		bool IsAccessToken(const std::string& line) const;
 
 	private:
@@ -84,7 +86,7 @@ namespace Suevite {
 		std::thread m_Thread;
 		std::atomic<bool> m_Running = false;
 		std::atomic<bool> m_Stopping = false;
-		intptr_t m_ListenSocket = -1;
+		LoopbackSocket m_Listener;
 		uint16_t m_Port = 0;
 		std::atomic<int> m_SendTimeoutMilliseconds = DefaultSendTimeoutMilliseconds;
 		std::atomic<int> m_AuthTimeoutMilliseconds = DefaultAuthTimeoutMilliseconds;

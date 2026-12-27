@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace Suevite {
 
@@ -17,6 +18,9 @@ namespace Suevite {
 		static AutomationToken Create();
 		// Where the editor listening on `port` leaves its token: <user data>/SueviteEditor/Automation/<port>.token.
 		static std::optional<std::filesystem::path> GetFile(uint16_t port, std::string& outError);
+
+		// Whether a client sent the token. Takes as long whatever it sent, so the time tells nothing about a guess.
+		static bool Matches(std::string_view sent, std::string_view token);
 
 		AutomationToken() = default;
 		~AutomationToken() { Withdraw(); }

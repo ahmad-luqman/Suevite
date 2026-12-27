@@ -305,7 +305,7 @@ threads waiting for it, these limits cannot fire. Opening the report gets 5 seco
 runs `scripts/package_release.py`, which writes:
 
 - `Suevite-<version>-<platform>.zip` (`.tar.gz` on Linux): the editor, runtime and CLI in `bin/`, plus `Docs/`,
-  `scripts/mcp_editor.py`,
+  `scripts/mcp_editor.py`, `scripts/dap_editor.py`, the VS Code extension (`Tools/suevite-lua-debugger.vsix`),
   `Samples/`, `README.md`, `CHANGELOG.md`, `LICENSE` and `THIRD_PARTY_NOTICES.txt`. On macOS it also holds the Vulkan loader and
   MoltenVK next to the tools, so they run without the Vulkan SDK.
 - `Suevite-<version>-<Sample>-<platform>.*`: every sample exported as a package with its assets in `Assets.bpak`, and

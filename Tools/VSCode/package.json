@@ -1,0 +1,75 @@
+{
+	"name": "suevite-lua-debugger",
+	"displayName": "Suevite Lua Debugger",
+	"description": "Breakpoints, stepping and variables for Lua scripts running in the Suevite editor.",
+	"version": "0.2.0",
+	"publisher": "suevite",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/ahmad-luqman/Suevite"
+	},
+	"engines": {
+		"vscode": "^1.75.0"
+	},
+	"categories": [
+		"Debuggers"
+	],
+	"extensionKind": [
+		"ui"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": true
+		}
+	},
+	"main": "./extension.js",
+	"activationEvents": [
+		"onDebugResolve:suevite"
+	],
+	"contributes": {
+		"breakpoints": [
+			{
+				"language": "lua"
+			}
+		],
+		"debuggers": [
+			{
+				"type": "suevite",
+				"label": "Suevite",
+				"languages": [
+					"lua"
+				],
+				"configurationAttributes": {
+					"attach": {
+						"properties": {
+							"port": {
+								"type": "integer",
+								"description": "The editor's script debugger port (Help menu; the automation port + 1).",
+								"default": 7421
+							}
+						}
+					}
+				},
+				"initialConfigurations": [
+					{
+						"type": "suevite",
+						"request": "attach",
+						"name": "Attach to the Suevite editor"
+					}
+				],
+				"configurationSnippets": [
+					{
+						"label": "Suevite: attach to the editor",
+						"description": "Debugs the Lua scripts of the game playing in the Suevite editor.",
+						"body": {
+							"type": "suevite",
+							"request": "attach",
+							"name": "Attach to the Suevite editor"
+						}
+					}
+				]
+			}
+		]
+	}
+}

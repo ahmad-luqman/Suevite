@@ -127,6 +127,8 @@ stack traceback:
   `error(message, 0)` with a message it caught from `require` or `StartCoroutine` keeps the original call stack.
 - `scriptError` events carry `message` and `traceback` separately (`traceback` is null for a script that does not compile).
 
+To stop where an error is raised, with its variables still there, attach the [script debugger](Debugging.md).
+
 ### Finding slow scripts
 
 `script.profile` measures the time scripts take, per script and callback. Turn it on, play, then read it:

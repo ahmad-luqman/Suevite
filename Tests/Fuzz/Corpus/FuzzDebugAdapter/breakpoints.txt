@@ -1,0 +1,5 @@
+Content-Length: 183
+
+{"seq": 1, "type": "request", "command": "setBreakpoints", "arguments": {"source": {"path": "Assets/A.lua"}, "breakpoints": [{"line": 3, "hitCondition": "> 2", "logMessage": "{x}"}]}}Content-Length: 132
+
+{"seq": 1, "type": "request", "command": "breakpointLocations", "arguments": {"source": {"path": "A.lua"}, "line": 1, "endLine": 9}}

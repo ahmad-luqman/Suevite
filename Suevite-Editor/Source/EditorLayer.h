@@ -18,6 +18,7 @@
 
 #include "Suevite/Automation/AutomationServer.h"
 #include "Suevite/Automation/AutomationToken.h"
+#include "Suevite/Automation/DebugAdapterServer.h"
 #include "Suevite/Automation/EditorPreferences.h"
 #include "Suevite/Automation/GameView.h"
 #include "Suevite/Automation/ViewportSettings.h"
@@ -49,6 +50,8 @@ namespace Suevite {
 		std::string ProjectPath;
 		// Automation server port; 0 disables the server.
 		uint16_t AutomationPort = AutomationServer::DefaultPort;
+		// Script debugger port; 0 disables it.
+		uint16_t DebugPort = DebugAdapterServer::DefaultPort;
 	};
 
 	// The editor: dockable panels around a scene viewport, play mode, undo, and the automation server
@@ -71,6 +74,8 @@ namespace Suevite {
 		// Restore the editor presentation preference after discarding the Play session.
 		std::optional<bool> m_PrePlayVSync;
 		void RegisterEditorCommands();
+		// Over and over while a script is stopped in the debugger, inside a scene update.
+		void OnScriptStopped();
 		void OnSceneChanged();
 
 		// Reads the user's preferences (an invalid file is set aside, an unreadable one left alone for this session) and
@@ -185,6 +190,7 @@ namespace Suevite {
 		EditorContext m_Context;
 		AutomationToken m_AccessToken;
 		AutomationServer m_Server;
+		DebugAdapterServer m_DebugServer;
 
 		SceneHierarchyPanel m_HierarchyPanel;
 		InspectorPanel m_InspectorPanel;
@@ -312,6 +318,7 @@ namespace Suevite {
 		bool m_ExportArchive = false;
 		bool m_ExportKeepOriginals = false;
 		std::string m_WindowTitle;
+		bool m_ScriptStopShown = false;
 		// prefab.overrides of the inspected instance, recomputed when the scene changes rather than every frame.
 		struct PrefabOverridesCache
 		{

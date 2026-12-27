@@ -1,5 +1,7 @@
 #include "Suevite/Scripting/ScriptErrorText.h"
 
+#include "Suevite/Scripting/ScriptDebugger.h"
+
 #include <sol/sol.hpp>
 
 #include <algorithm>
@@ -63,7 +65,10 @@ namespace Suevite::ScriptErrorText {
 		ConvertToText(state);
 		const char* message = lua_tostring(state, 1);
 		if (!std::strstr(message, TracebackStart))
+		{
+			ScriptDebugger::OnError(state, 1, message);
 			luaL_traceback(state, state, message, 1);
+		}
 		return 1;
 	}
 

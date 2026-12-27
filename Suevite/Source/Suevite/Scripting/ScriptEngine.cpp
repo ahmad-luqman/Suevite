@@ -13,6 +13,7 @@
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneEventListener.h"
 #include "Suevite/Scripting/LuaJson.h"
+#include "Suevite/Scripting/ScriptDebugger.h"
 #include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptEvents.h"
 #include "Suevite/Scripting/ScriptGlue.h"
@@ -1103,6 +1104,7 @@ namespace Suevite {
 		// Every play session starts from its seed (the project's), so its random numbers repeat run after run.
 		m_Impl->Context.ResetRandom(scene->GetRandomSeed());
 		m_Impl->Context.Host = m_Impl.get();
+		ScriptDebugger::AddState(m_Impl->Lua.lua_state(), m_Impl->Context);
 		RegisterScriptBindings(m_Impl->Lua, m_Impl->Context);
 		SealBindings(m_Impl->Lua.lua_state());
 
@@ -1131,6 +1133,7 @@ namespace Suevite {
 		// Lua references must be released before the state is closed, and bindings run by __gc metamethods
 		// during lua_close must not reach the engine.
 		m_Impl->Context.Host = nullptr;
+		ScriptDebugger::RemoveState(m_Impl->Context);
 		m_Impl->Tasks.Clear();
 		m_Impl->Events.Clear();
 		m_Impl->NetworkEvents.Clear();

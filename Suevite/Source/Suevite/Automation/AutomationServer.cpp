@@ -1,43 +1,19 @@
 #include "Suevite/Automation/AutomationServer.h"
 
 #include "Suevite/Automation/AutomationLimits.h"
+#include "Suevite/Automation/AutomationToken.h"
 #include "Suevite/Core/Assert.h"
-#include "Suevite/Core/Base.h"
 #include "Suevite/Core/CrashReporter.h"
-#include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/JsonUtils.h"
 #include "Suevite/Core/Log.h"
 
-#if defined(SV_PLATFORM_WINDOWS)
-	#include <winsock2.h>
-	#include <ws2tcpip.h>
-using SocketHandle = SOCKET;
-static const SocketHandle s_InvalidSocket = INVALID_SOCKET;
-#else
-	#include <arpa/inet.h>
-	#include <netinet/in.h>
-	#include <sys/select.h>
-	#include <sys/socket.h>
-	#include <unistd.h>
-using SocketHandle = int;
-static const SocketHandle s_InvalidSocket = -1;
-#endif
-
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
-#include <cstring>
 #include <string_view>
-#include <system_error>
 
 namespace Suevite {
 
 	namespace {
-
-		SocketHandle ToSocket(intptr_t value)
-		{
-			return static_cast<SocketHandle>(value);
-		}
 
 		// A frame without what the JSON parser skips before a value: white space, and the byte order mark some Windows tools write.
 		std::string_view SkipToFrameStart(std::string_view frame)
@@ -56,66 +32,6 @@ namespace Suevite {
 			std::string text(frame.substr(0, MaxLength));
 			std::ranges::replace_if(text, [](char character) { return character < ' ' || character > '~'; }, '?');
 			return text;
-		}
-
-		void CloseSocket(SocketHandle socket)
-		{
-#if defined(SV_PLATFORM_WINDOWS)
-			closesocket(socket);
-#else
-			close(socket);
-#endif
-		}
-
-		// Waits until the socket is readable or the timeout passes. Returns >0 readable, 0 timeout, <0 error.
-		int WaitReadable(SocketHandle socket, int timeoutMilliseconds)
-		{
-			fd_set set;
-			FD_ZERO(&set);
-			FD_SET(socket, &set);
-			timeval timeout;
-			timeout.tv_sec = timeoutMilliseconds / 1000;
-			timeout.tv_usec = static_cast<decltype(timeout.tv_usec)>(timeoutMilliseconds % 1000) * 1000;
-			return select(static_cast<int>(socket) + 1, &set, nullptr, nullptr, &timeout);
-		}
-
-		// The reason the last socket call failed.
-		std::string LastSocketError()
-		{
-#if defined(SV_PLATFORM_WINDOWS)
-			const int code = WSAGetLastError();
-			if (code == WSAETIMEDOUT || code == WSAEWOULDBLOCK)
-				return "timed out (the client stopped reading)";
-			return FileSystem::DescribeError(std::error_code(code, std::system_category()));
-#else
-			const int code = errno;
-			if (code == EAGAIN || code == EWOULDBLOCK)
-				return "timed out (the client stopped reading)";
-			return std::generic_category().message(code);
-#endif
-		}
-
-		// False with outError when the client did not take all of the data.
-		bool SendAll(SocketHandle socket, const std::string& data, std::string& outError)
-		{
-			size_t sent = 0;
-			while (sent < data.size())
-			{
-#if defined(SV_PLATFORM_WINDOWS)
-				const int result = send(socket, data.data() + sent, static_cast<int>(data.size() - sent), 0);
-#elif defined(SV_PLATFORM_LINUX)
-				const ssize_t result = send(socket, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-#else
-				const ssize_t result = send(socket, data.data() + sent, data.size() - sent, 0);
-#endif
-				if (result <= 0)
-				{
-					outError = result == 0 ? std::string("connection closed") : LastSocketError();
-					return false;
-				}
-				sent += static_cast<size_t>(result);
-			}
-			return true;
 		}
 
 	}
@@ -138,62 +54,19 @@ namespace Suevite {
 			return false;
 		}
 
-#if defined(SV_PLATFORM_WINDOWS)
-		WSADATA wsaData;
-		if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
-		{
-			outError = "WSAStartup failed";
+		LoopbackSocket listener = LoopbackSocket::Listen(port, outError);
+		if (!listener.IsOpen())
 			return false;
-		}
-#endif
-
-		SocketHandle listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-		if (listenSocket == s_InvalidSocket)
-		{
-			outError = "cannot create socket";
-			return false;
-		}
-
-		int reuse = 1;
-#if defined(SV_PLATFORM_WINDOWS)
-		// On Windows SO_REUSEADDR would let another process bind (hijack) the same port; demand exclusivity.
-		setsockopt(listenSocket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
-#else
-		// Allows restarting the editor immediately while old connections linger in TIME_WAIT.
-		setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
-#endif
-#if defined(SV_PLATFORM_MACOS)
-		setsockopt(listenSocket, SOL_SOCKET, SO_NOSIGPIPE, &reuse, sizeof(reuse));
-#endif
-
-		sockaddr_in address;
-		std::memset(&address, 0, sizeof(address));
-		address.sin_family = AF_INET;
-		address.sin_port = htons(port);
-		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // never reachable from other machines
-
-		const auto fail = [&](std::string reason) {
-			CloseSocket(listenSocket);
-#if defined(SV_PLATFORM_WINDOWS)
-			WSACleanup();
-#endif
-			outError = std::move(reason);
-			return false;
-		};
-		const std::string unavailable = "cannot listen on 127.0.0.1:" + std::to_string(port) + " (port in use?)";
-		if (bind(listenSocket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
-			return fail(unavailable);
-		socklen_t length = sizeof(address);
-		getsockname(listenSocket, reinterpret_cast<sockaddr*>(&address), &length);
-		m_Port = ntohs(address.sin_port);
-		if (listen(listenSocket, 4) != 0)
-			return fail(unavailable);
-		// Not before listen: Linux lets two sockets with SO_REUSEADDR bind the same port, and only one of them listen, so
+		// Not before it listens: Linux lets two sockets with SO_REUSEADDR bind the same port, and only one of them listen, so
 		// until then this could replace the token of the editor that gets the port. Clients can connect already, but
 		// nobody serves them yet.
-		if (std::string error; m_PublishToken && !m_PublishToken(m_Port, error))
-			return fail("cannot publish its access token: " + error);
-		m_ListenSocket = static_cast<intptr_t>(listenSocket);
+		if (std::string error; m_PublishToken && !m_PublishToken(listener.GetPort(), error))
+		{
+			outError = "cannot publish its access token: " + error;
+			return false;
+		}
+		m_Port = listener.GetPort();
+		m_Listener = std::move(listener);
 		m_Factory = std::move(factory);
 		m_Stopping = false;
 		m_Running = true;
@@ -218,14 +91,7 @@ namespace Suevite {
 		const nlohmann::json frame = ParseJson(line);
 		if (!frame.is_object() || !frame.contains("auth") || !frame["auth"].is_string())
 			return false;
-		const std::string& sent = frame["auth"].get_ref<const std::string&>();
-		if (sent.size() != m_AccessToken.size())
-			return false;
-		// Looks at every character, so the time taken does not tell how much of a guess was right.
-		unsigned difference = 0;
-		for (size_t i = 0; i < sent.size(); i++)
-			difference |= static_cast<unsigned char>(sent[i]) ^ static_cast<unsigned char>(m_AccessToken[i]);
-		return difference == 0;
+		return AutomationToken::Matches(frame["auth"].get_ref<const std::string&>(), m_AccessToken);
 	}
 
 	void AutomationServer::Stop()
@@ -235,49 +101,25 @@ namespace Suevite {
 		m_Stopping = true;
 		if (m_Thread.joinable())
 			m_Thread.join();
-		CloseSocket(ToSocket(m_ListenSocket));
-		m_ListenSocket = -1;
+		m_Listener.Close();
 		m_Running = false;
-#if defined(SV_PLATFORM_WINDOWS)
-		WSACleanup();
-#endif
 	}
 
 	void AutomationServer::Run()
 	{
-		const SocketHandle listenSocket = ToSocket(m_ListenSocket);
 		while (!m_Stopping)
 		{
-			if (WaitReadable(listenSocket, IdlePollMilliseconds) <= 0)
+			if (m_Listener.WaitReadable(IdlePollMilliseconds) <= 0)
 				continue;
-			SocketHandle client = accept(listenSocket, nullptr, nullptr);
-			if (client == s_InvalidSocket)
-				continue;
-#if defined(SV_PLATFORM_MACOS)
-			int noSigPipe = 1;
-			setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
-#endif
 			// Event streams send data the client did not ask for; one that stops reading must not block us forever.
-			const int timeoutMilliseconds = m_SendTimeoutMilliseconds;
-#if defined(SV_PLATFORM_WINDOWS)
-			const DWORD sendTimeout = static_cast<DWORD>(timeoutMilliseconds);
-			const int timeoutSet = setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeout), sizeof(sendTimeout));
-#else
-			timeval sendTimeout;
-			sendTimeout.tv_sec = timeoutMilliseconds / 1000;
-			sendTimeout.tv_usec = static_cast<decltype(sendTimeout.tv_usec)>(timeoutMilliseconds % 1000) * 1000;
-			const int timeoutSet = setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
-#endif
-			if (timeoutSet != 0)
-				SV_CORE_WARN("Automation: cannot set a send timeout ({}); a client that stops reading can stall the server", LastSocketError());
-			ServeClient(static_cast<intptr_t>(client), m_Factory());
-			CloseSocket(client);
+			const LoopbackSocket client = m_Listener.Accept(m_SendTimeoutMilliseconds);
+			if (client.IsOpen())
+				ServeClient(client, m_Factory());
 		}
 	}
 
-	void AutomationServer::ServeClient(intptr_t clientHandle, const ClientHandler& handler)
+	void AutomationServer::ServeClient(const LoopbackSocket& client, const ClientHandler& handler)
 	{
-		const SocketHandle client = ToSocket(clientHandle);
 		std::string buffer;
 		char chunk[4096];
 		// Until a frame that is not blank arrives.
@@ -287,7 +129,7 @@ namespace Suevite {
 		SV_CORE_ASSERT(handler.OnRequest, "a client handler needs OnRequest");
 		const auto send = [&](const std::string& data, const char* what) {
 			std::string error;
-			if (SendAll(client, data, error))
+			if (client.Send(data, error))
 				return true;
 			SV_CORE_WARN("Automation: closing connection; cannot send {} bytes of {}: {}", data.size(), what, error);
 			return false;
@@ -301,7 +143,7 @@ namespace Suevite {
 
 		while (!m_Stopping)
 		{
-			const int ready = WaitReadable(client, IdlePollMilliseconds);
+			const int ready = client.WaitReadable(IdlePollMilliseconds);
 			if (ready < 0)
 				return;
 			if (!authenticated && std::chrono::steady_clock::now() >= authDeadline)
@@ -318,7 +160,7 @@ namespace Suevite {
 				continue;
 			}
 
-			const auto received = recv(client, chunk, sizeof(chunk), 0);
+			const int64_t received = client.Receive(chunk, sizeof(chunk));
 			if (received <= 0)
 				return; // closed or error
 			buffer.append(chunk, static_cast<size_t>(received));
@@ -384,4 +226,5 @@ namespace Suevite {
 			}
 		}
 	}
+
 }

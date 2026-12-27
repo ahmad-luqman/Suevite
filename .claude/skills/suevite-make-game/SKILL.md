@@ -149,7 +149,7 @@ check every response.
 ]
 ```
 `play.step` reports `scriptErrors` (with file:line and the call stack). When a game runs slowly, `script.profile {"enabled": true}`
-before `play.start` and `script.profile` after the steps name the callbacks that take the time. Expose game state as script fields so `lua.exec`
+before `play.start` and `script.profile` after the steps name the callbacks that take the time. With the editor running, `scripts/dap_editor.py --lines` stops at breakpoints and errors and reads locals (`Docs/Debugging.md`). Expose game state as script fields so `lua.exec`
 can assert on it. Play mode runs on a copy; the saved scene is never modified by playing.
 
 Write gameplay checks as assertions, so a batch reads as the game's specification and fails with the reason:

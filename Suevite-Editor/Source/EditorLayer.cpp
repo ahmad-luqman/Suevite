@@ -53,6 +53,7 @@
 #include <ImGuizmo.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <future>
 #include <limits>
@@ -414,6 +415,13 @@ namespace Suevite {
 				}; }, error))
 				SV_CORE_ERROR("Editor: automation server not started: {}", error);
 		}
+		if (m_Options.DebugPort != 0)
+		{
+			m_DebugServer.SetIdle([this]() { OnScriptStopped(); });
+			// Another program may well use a port nobody asked for by name.
+			if (std::string error; !m_DebugServer.Start(m_Options.DebugPort, error))
+				SV_CORE_WARN("Editor: script debugger not started: {}", error);
+		}
 
 		ImGuiIO& io = ImGui::GetIO();
 		io.ConfigWindowsMoveFromTitleBarOnly = true;
@@ -424,6 +432,7 @@ namespace Suevite {
 		// While the port is still ours: afterwards the file could be another editor's.
 		m_AccessToken.Withdraw();
 		m_Server.Stop();
+		m_DebugServer.Stop();
 		m_Session.StopPlay();
 		m_Session.StopFileWatchPolling();
 		m_Session.OnAssetsReloaded = nullptr;
@@ -448,7 +457,11 @@ namespace Suevite {
 		// Runs on the server thread: hand the request to the main thread and wait for the answer.
 		auto promise = std::make_shared<std::promise<std::string>>();
 		std::future<std::string> future = promise->get_future();
-		Application::Get().SubmitToMainThread([this, connection, request, promise]() {
+		// Taken by the main thread to run the request, or by this one to give it up.
+		auto taken = std::make_shared<std::atomic<bool>>(false);
+		Application::Get().SubmitToMainThread([this, connection, request, promise, taken]() {
+			if (taken->exchange(true))
+				return;
 			if (m_GizmoWasUsing)
 				FinishGizmo(false);
 			const std::string response = connection->HandleRequest(m_Commands, m_Session, request);
@@ -457,7 +470,10 @@ namespace Suevite {
 		while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
 		{
 			if (m_Server.IsStopping())
-				return connection->ShutdownResponse(request);
+				return connection->RefusalResponse(request, "editor is shutting down");
+			// The main thread is inside a script until someone lets it go on. The request during which it stopped waits for that.
+			if (m_DebugServer.IsStopped() && !taken->exchange(true))
+				return connection->RefusalResponse(request, "a script is stopped in the script debugger, and the editor waits with it: continue it there (or detach), then send this again");
 		}
 		return future.get();
 	}
@@ -1304,8 +1320,24 @@ namespace Suevite {
 		}
 	}
 
+	void EditorLayer::OnScriptStopped()
+	{
+		if (!m_ScriptStopShown)
+		{
+			m_ScriptStopShown = true;
+			if (Window* window = Application::Get().GetWindow())
+				window->SetTitle("Suevite Editor - stopped in the script debugger");
+		}
+		// Closing the window must work, whatever the debugger's client does.
+		if (!Application::Get().PollEventsWhileBlocked())
+			m_DebugServer.Disconnect();
+	}
+
 	void EditorLayer::OnUpdate(Timestep ts)
 	{
+		if (std::exchange(m_ScriptStopShown, false))
+			m_WindowTitle.clear();
+		m_DebugServer.Update();
 		m_RenderDeltaTime = ts;
 		// Changed files are reloaded before anything uses them this frame (scripts before the scene updates).
 		UpdateFileWatching();
@@ -1955,6 +1987,10 @@ namespace Suevite {
 				ImGui::Text("Automation server: 127.0.0.1:%u", static_cast<unsigned>(m_Server.GetPort()));
 			else
 				ImGui::TextDisabled("Automation server: off");
+			if (m_DebugServer.IsRunning())
+				ImGui::Text("Script debugger: 127.0.0.1:%u%s", static_cast<unsigned>(m_DebugServer.GetPort()), m_DebugServer.IsAttached() ? " (attached)" : "");
+			else
+				ImGui::TextDisabled("Script debugger: off");
 			ImGui::TextDisabled("Viewport: RMB+WASD fly (RMB+wheel: speed), Alt+LMB orbit, MMB pan, wheel zoom, F focus");
 			ImGui::TextDisabled("Gizmo: Q none, W move, E rotate, R scale, Ctrl snaps; V+drag vertex to vertex");
 			ImGui::TextDisabled("UI Bounds: W drag rect to move, edge/corner handles to resize; E rotate, R scale; Esc cancels");

@@ -19,6 +19,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "package_release.py"
+# For the modules it imports, when it is loaded rather than run.
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 def require(condition, message):
@@ -399,7 +401,7 @@ def main():
             folder = f"Suevite-{version}-{platform}"
             contents = members(output / engine)
             wanted = {f"{folder}/bin/{tool}{exe}" for tool in package_release.TOOLS}
-            wanted |= {f"{folder}/Samples/Tetris/Project.bproject", f"{folder}/Docs/Shipping.md", f"{folder}/scripts/mcp_editor.py", f"{folder}/README.md", f"{folder}/CHANGELOG.md", f"{folder}/LICENSE", f"{folder}/THIRD_PARTY_NOTICES.txt"}
+            wanted |= {f"{folder}/Samples/Tetris/Project.bproject", f"{folder}/Docs/Shipping.md", f"{folder}/scripts/mcp_editor.py", f"{folder}/scripts/dap_editor.py", f"{folder}/Tools/suevite-lua-debugger.vsix", f"{folder}/README.md", f"{folder}/CHANGELOG.md", f"{folder}/LICENSE", f"{folder}/THIRD_PARTY_NOTICES.txt"}
             if sys.platform == "darwin":
                 wanted |= {f"{folder}/bin/libvulkan.1.dylib", f"{folder}/bin/libMoltenVK.dylib", f"{folder}/bin/vulkan/icd.d/MoltenVK_icd.json"}
             require(wanted <= contents.keys(), f"tools archive lacks {sorted(wanted - contents.keys())}")

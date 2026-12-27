@@ -13,7 +13,7 @@ namespace Suevite {
 	class AutomationEventHub;
 
 	// Routes one TCP client's frames to legacy automation or MCP. Execute on the scene-owning thread;
-	// only ShutdownResponse and TakePendingEvents may run concurrently (on the server thread): the first reads
+	// only RefusalResponse and TakePendingEvents may run concurrently (on the server thread): the first reads
 	// an atomic protocol snapshot, the second the thread-safe event hub. Event subscriptions the client creates
 	// end with the connection; a legacy client's stream to it, an MCP client's are polled.
 	class AutomationConnection
@@ -25,7 +25,7 @@ namespace Suevite {
 		AutomationConnection& operator=(const AutomationConnection&) = delete;
 
 		std::string HandleRequest(const CommandRegistry& registry, AutomationSession& session, const std::string& line);
-		std::string ShutdownResponse(const std::string& line) const;
+		std::string RefusalResponse(const std::string& line, const std::string& reason) const;
 		// Event frames queued for this connection's subscriptions (newline-terminated), or "".
 		std::string TakePendingEvents();
 

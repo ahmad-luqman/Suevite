@@ -26,6 +26,7 @@ to work in this repository. Read it fully before changing code. Task-specific pr
 | `Samples/` | Example games built through the automation API (e.g. `Samples/Tetris`), tested by ctest. |
 | `Benchmarks/Agents/` | The agent benchmark: the same games built by an agent in Suevite and other engines, and the evaluator that plays them (its README). |
 | `cmake/` | Dependency pins (`Dependencies.cmake`), warnings, shader and license embedding, format check. |
+| `Tools/VSCode/` | The VS Code extension of the script debugger, packed by `scripts/package_vscode.py`. |
 | `scripts/` | `build.sh`, `test.sh`, `format.sh`; release tooling `package_release.py`, `sign-macos.sh`, `sign-windows.py`, `ci-universal-vulkan.sh` (macOS universal Vulkan libraries). |
 
 Engine modules (`Suevite/Source/Suevite/<Module>/`): `Core` (application, window, input incl. gamepads, log, file
@@ -36,7 +37,7 @@ component layout, widgets and their mouse/keyboard/gamepad interaction, immediat
 drawn through ImGui after the scene), `Scripting` (Lua 5.4 + sol2; timers, coroutines, events), `Project`
 (project files, exporter and platform packages, save data), `Network` (ENet UDP transport and an in-process simulated
 link, the wire protocol, snapshot replication and host/client sessions), `Automation` (command API, session, TCP server,
-editor history and selection).
+editor history and selection, the script debugger's protocol and server).
 
 Other directories: `Docs/` (scripting API, rendering guide, generated command/component references), `Tests/Data/FeatureTest`
 (the project that exercises every feature).
@@ -348,6 +349,16 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   handler and `ScriptOwnerScope::Index`'s; add context with `AddContext`, never by appending, which would land after the traceback.
   A new way to call Lua puts a `ScriptCallTimer` around the call itself, inside its `ScriptOwnerScope` and not around the lookup,
   or `script.profile`, the overlay and Tracy miss it. `ScriptProfiler` measures only while a `Reader` is on.
+- **Script debugger.** A stop is a nested loop inside Lua's line hook, on the main thread in the middle of a scene update:
+  `ScriptDebugger` (Scripting: hooks, stepping, inspection) calls its `Listener`, `DebugAdapter` (Automation: DAP messages, no
+  sockets), whose host `DebugAdapterServer` hands it what its socket thread received and runs the editor's idle function
+  (`Application::PollEventsWhileBlocked`). Nothing in that loop may touch the scene, and automation requests are refused.
+  A Lua thread has one hook, so `ScriptCallBudget::OnInstructions` serves both the limit and the debugger, with the line mask set
+  only while one is attached; a new way to create Lua threads must inherit it. Hooks and errors leave by `longjmp`: functions
+  Lua raises through hold no C++ objects, and what a hook calls is `SV_NOINLINE`. Inspection and expressions run on a
+  Lua thread of their own under `ScriptCallBudget::Exemption`. Uncaught errors reach `ScriptDebugger::OnError` from
+  `ScriptErrorText::HandleMessage` and `ScriptTasks`, before anything unwinds. The port has its own `AutomationToken`, checked
+  on the socket thread before a message reaches the main one. `LoopbackSocket` is both servers' socket. See `Docs/Debugging.md`.
 - **Input: host reads vs game reads.** `Input` holds every event (editor shortcuts and camera read it); the game
   (Lua's `Input`, input actions) reads `GameInput`, which sees only what the host routes to it: `Input::SetGameFocus`
   (keyboard, gamepads) and `SetGamePointer` (mouse), the same flags as `GameUI`'s navigation and pointer (the editor
@@ -425,7 +436,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
 
 | Binary | Purpose |
 |--------|---------|
-| `SueviteEditor [--project P] [--port N\|--no-server] [--gpu G]` | Editor GUI + automation server |
+| `SueviteEditor [--project P] [--port N\|--no-server] [--debug-port N] [--gpu G]` | Editor GUI + automation server and script debugger (automation port + 1; 0: off) |
 | `SueviteRuntime [--project P] [--scene S] [--width W --height H] [--frames N [--screenshot out.png] [--require-validation] [--fail-on-script-errors]] [--headless \| --offscreen] [--debug-view V] [--render-scale S] [--dynamic-resolution FPS] [--min-render-scale S] [--gpu G] [--no-vsync] [--stats] [--host PORT \| --connect ADDRESS[:PORT]]` | Plays the project's start scene; exported games are this binary renamed. `--headless` runs without a GPU or window (with `--host`, a dedicated server paced to the frame rate). `--frames` runs exit 1 (start/render failure), 3 (validation errors), 4 (screenshot), 5 (validation layer missing), 6 (dynamic resolution did not run), 7 (script errors, with `--fail-on-script-errors`) or 8 (a `--connect` client not connected at the end) |
 | `suevite [--project P] [--scene S] [--no-save] [--gpu G] [--verbose] <command> [json] \| batch <file> \| serve \| mcp` | Automation CLI without a window; only `render.*` touches the GPU |
 | `SueviteTests` | Unit tests |
@@ -579,6 +590,7 @@ Other rules:
 - Tutorial: `Docs/GettingStarted.md`, for people who never used Suevite. The `GettingStarted` ctest runs its `bash` blocks
   and puts its `lua` blocks into the starter game; the editor steps are checked by hand when that UI changes.
 - CI: `Docs/CI.md` (the workflows and their shared setup action, caches, what CI does not check).
+- Debugging: `Docs/Debugging.md` (the script debugger, its clients: the VS Code extension in `Tools/VSCode`, `scripts/dap_editor.py`).
 - Networking: `Docs/Networking.md` (sessions, the handshake and disconnect reasons, replication, authority, the transport).
 - Shipping: `Docs/Shipping.md` (project identity, export and platform packages, signing, the release pipeline).
 - Rendering: `Docs/Rendering.md` (clustered lighting, FSR 1 settings, diagnostics and GPU tests).

@@ -1,6 +1,7 @@
 #include "Suevite/Scripting/ScriptTasks.h"
 
 #include "Suevite/Core/Assert.h"
+#include "Suevite/Scripting/ScriptDebugger.h"
 #include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptGlue.h"
 
@@ -116,6 +117,15 @@ namespace Suevite {
 	{
 		SV_CORE_ASSERT(IsRunningCoroutine(thread), "WaitFrames checks that it runs in the scheduler's coroutine");
 		m_Active.Wait = { .FrameCount = frames, .Seconds = 0.0 };
+	}
+
+	void ScriptTasks::ForEachThread(const std::function<void(lua_State*)>& visit) const
+	{
+		for (const auto& [id, task] : m_Tasks)
+		{
+			if (task.Type == Kind::Coroutine)
+				visit(task.Thread.thread_state());
+		}
 	}
 
 	void ScriptTasks::BeginFrame(double deltaTime)
@@ -270,8 +280,10 @@ namespace Suevite {
 			outError = ScriptErrorText::PopAsText(from);
 			if (stop)
 				outError = *stop;
+			// Nothing handled the message on the way: lua_resume takes no handler, but leaves the stack to look at.
+			if (!ScriptErrorText::HasTraceback(outError) || stop)
+				ScriptDebugger::OnError(coroutine, 0, outError.c_str());
 		}
-		// Nothing handled the message on the way: lua_resume takes no handler, but leaves the stack to look at.
 		if (!ScriptErrorText::HasTraceback(outError))
 			outError = ScriptErrorText::ContinueTraceback(std::move(outError), {}, ScriptErrorText::GetTraceback(from, coroutine));
 		// Closes the dead coroutine's pending to-be-closed variables (their __close gets the error), as its owner.

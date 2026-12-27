@@ -55,7 +55,7 @@ ready" is a claim for after P1.
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
 - The largest gaps, by the assessment: networking without scene switching, no navigation, global illumination, fog,
-  decals, terrain or custom shaders, no Lua debugger, a CPU cost that grows linearly with entity count.
+  decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
 
 ---
 
@@ -118,8 +118,6 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P3 — Debugging and editor workflow
 
-- **Lua debugger — L.** A Debug Adapter Protocol server in the editor (breakpoints, stepping, locals), usable from VS Code
-  and by agents through the same protocol.
 - **Editor search, copy/paste, file drop, rename and move — M.** Hierarchy and content-browser search; entity copy and
   paste through the clipboard as registry JSON; OS file drop into the content browser (the event is unread today); GUI
   rename and move through `asset.rename`/`asset.move`.

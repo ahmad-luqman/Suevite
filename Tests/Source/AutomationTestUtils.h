@@ -84,9 +84,10 @@ namespace SueviteTest {
 
 		bool IsConnected() const { return m_Connected; }
 
-		bool Send(const std::string& line)
+		bool Send(const std::string& line) { return SendBytes(line + "\n"); }
+
+		bool SendBytes(const std::string& payload)
 		{
-			const std::string payload = line + "\n";
 #if defined(__linux__)
 			// A send after the server closed the connection must fail, not raise SIGPIPE and end the test run.
 			constexpr int flags = MSG_NOSIGNAL;
@@ -116,6 +117,27 @@ namespace SueviteTest {
 			std::string line = m_Buffer.substr(0, newline);
 			m_Buffer.erase(0, newline + 1);
 			return line;
+		}
+
+		// The next message with a Content-Length header (the Debug Adapter Protocol's), or null when none arrives in time.
+		nlohmann::json ReadMessage()
+		{
+			const std::string header = ReadLine();
+			const std::string prefix = "Content-Length: ";
+			if (!header.starts_with(prefix) || ReadLine() != "\r")
+				return nullptr;
+			const size_t length = std::stoul(header.substr(prefix.size()));
+			char buffer[4096];
+			while (m_Buffer.size() < length)
+			{
+				const auto received = recv(m_Socket, buffer, sizeof(buffer), 0);
+				if (received <= 0)
+					return nullptr;
+				m_Buffer.append(buffer, static_cast<size_t>(received));
+			}
+			const nlohmann::json message = Suevite::ParseJson(m_Buffer.substr(0, length));
+			m_Buffer.erase(0, length);
+			return message;
 		}
 
 		// The next frame that satisfies the predicate (skipping others, e.g. log lines), or null after 50 frames or a
