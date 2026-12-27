@@ -58,6 +58,9 @@ In development.
   and a stop where a script error is raised. It comes with a VS Code extension, and with `scripts/dap_editor.py` for agents and
   other editors ([Debugging.md](Docs/Debugging.md)). The editor listens on one more local port for it, 7421 by default, behind
   an access token; `--debug-port 0` turns it off.
+- **Physics runs on Jolt 5.7.0.** Fast bodies (`Continuous`) with an off-center mass no longer pass through others, and contacts with
+  very thin triangles are found. Simulations differ slightly from before, so input replays recorded with an older version may
+  end differently.
 - **An agent benchmark** in [Benchmarks/Agents](Benchmarks/Agents/README.md): an agent builds the same six games in Suevite and
   Godot, and a program plays and scores them. It has no results yet.
 - The repository moved to [github.com/ahmad-luqman/Suevite](https://github.com/ahmad-luqman/Suevite). Links to the old

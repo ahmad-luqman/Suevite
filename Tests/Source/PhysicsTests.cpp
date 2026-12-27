@@ -371,7 +371,7 @@ TEST_SUITE("Physics")
 	TEST_CASE("Physics job barriers keep waiting when a signal interrupts the wait")
 	{
 		// A signal handler installed without SA_RESTART (as libFuzzer's timer is) makes a blocked sem_wait return early
-		// with EINTR, which Jolt's own barrier counted as a finished job. That failed on Linux only (macOS semaphores
+		// with EINTR, which Jolt's own barrier (before 5.7.0) counted as a finished job. That failed on Linux only (macOS semaphores
 		// do not return early); this barrier passes everywhere. Signals start once the waiter is about to block, which
 		// a heavily loaded machine can delay past them: then the test passes without exercising the wait.
 		BarrierWatchdog watchdog("Physics job barriers keep waiting when a signal interrupts the wait");
