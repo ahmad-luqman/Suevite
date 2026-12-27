@@ -58,6 +58,8 @@ In development.
   and a stop where a script error is raised. It comes with a VS Code extension, and with `scripts/dap_editor.py` for agents and
   other editors ([Debugging.md](Docs/Debugging.md)). The editor listens on one more local port for it, 7421 by default, behind
   an access token; `--debug-port 0` turns it off.
+- **Sleeping bodies fall when their support goes.** Removing a joint, or destroying a body that something was jointed to or resting
+  on, left a sleeping body hanging in the air.
 - **Physics runs on Jolt 5.7.0.** Fast bodies (`Continuous`) with an off-center mass no longer pass through others, and contacts with
   very thin triangles are found. Simulations differ slightly from before, so input replays recorded with an older version may
   end differently.

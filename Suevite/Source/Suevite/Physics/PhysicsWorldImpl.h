@@ -539,6 +539,8 @@ namespace Suevite {
 		// rebuilt before the next step if both bodies still exist then (e.g. a body that was recreated).
 		void RemoveJointsOfBody(UUID uuid);
 
+		// Wakes a dynamic body that lost what may have held it: Jolt lets a sleeping body hang where its joint or floor was.
+		void WakeDynamicBody(JPH::BodyID body);
 		// Removes a body. Contacts it had are ended now (Jolt's removal callbacks for a destroyed body can
 		// no longer be mapped to an entity), and surviving entities are notified.
 		void RemoveBody(UUID uuid);

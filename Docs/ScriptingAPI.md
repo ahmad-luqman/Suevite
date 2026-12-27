@@ -601,7 +601,7 @@ geometry between steps. It costs more per step and has no effect on static, kine
 
 A body that has barely moved for about half a second falls asleep (`e:IsSleeping()`): it stops being simulated
 until something touches, pushes or moves it (a force, an impulse, a non-zero velocity, setting its transform or a
-changed joint target wakes it). That saves work in piles of resting objects, but it can also freeze a ball that
+changed joint target wakes it), or until a joint or a body that held it is removed. That saves work in piles of resting objects, but it can also freeze a ball that
 slowly turns around on a slope. Set `RigidBody.AllowSleeping = false` on bodies that must never stall (marbles,
 rolling balls); dynamic bodies resting on or jointed to such a dynamic body stay awake with it. It has no effect
 on static or trigger bodies (triggers never sleep), and setting it there logs a warning.
