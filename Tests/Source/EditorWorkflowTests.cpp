@@ -437,6 +437,33 @@ TEST_CASE("asset.import copies files and folders, and nothing at all when it is 
 		CHECK_FALSE(RunError(registry, session, "asset.import", { { "files", { source("single.lua") } }, { "folder", "Assets/../Out" } }).empty());
 		CHECK_FALSE(FileSystem::Exists(Project::ResolvePath("Assets/single.lua")));
 	}
+	SUBCASE("a file where another needs a folder")
+	{
+		write("Files/Pack", "a file");
+		write("Files/PACK", "a file");
+		const auto refused = [&](const json& files, const std::string& folder = "Assets") {
+			// Dry runs must refuse what the import would.
+			const std::string error = RunError(registry, session, "asset.import", { { "files", files }, { "folder", folder }, { "dryRun", true } });
+			CHECK(RunError(registry, session, "asset.import", { { "files", files }, { "folder", folder }, { "replace", true } }) == error);
+			return error;
+		};
+		CHECK(Contains(refused({ source("Files/Pack"), source("Pack") }), "has to be a folder"));
+		CHECK(Contains(refused({ source("Pack"), source("Files/Pack") }), "has to be a folder"));
+		CHECK(Contains(refused({ source("Files/PACK"), source("Pack") }), "has to be a folder"));
+		CHECK_FALSE(FileSystem::Exists(Project::ResolvePath("Assets/Pack")));
+		CHECK_FALSE(FileSystem::Exists(Project::ResolvePath("Assets/PACK")));
+
+		// On disk already: the file before it must not be imported either.
+		project.WriteFile("Assets/Pack", "mine");
+		CHECK(Contains(refused({ source("single.lua"), source("Pack") }), "'Assets/Pack' exists and is not a folder"));
+		CHECK(Contains(refused({ source("single.lua") }, "Assets/Pack"), "'Assets/Pack' exists and is not a folder"));
+		CHECK(read("Assets/Pack") == "mine");
+		CHECK_FALSE(FileSystem::Exists(Project::ResolvePath("Assets/single.lua")));
+
+		// A name that only begins like the folder's is no conflict.
+		write("Pack.lua", "x");
+		CHECK(Run(registry, session, "asset.import", { { "files", { source("Pack.lua"), source("Pack") } }, { "folder", "Assets/In" } })["files"].size() == 3);
+	}
 	SUBCASE("a glTF without its buffer")
 	{
 		write("model.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"my%20data.bin","byteLength":4},{"uri":"data:,","byteLength":0}]})");

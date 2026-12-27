@@ -46,6 +46,9 @@ namespace Suevite {
 			{
 				if (FileSystem::GetLowercaseExtension(source) == ".meta")
 					return true;
+				// Before the path is checked, which would only skip each file in such a folder.
+				if (!CheckFoldersOnDisk(target, outError))
+					return false;
 				std::string problem;
 				if (!m_Assets.IsAssetPath(target, problem))
 				{
@@ -63,6 +66,8 @@ namespace Suevite {
 					outError = fmt::format("more than {} files to import; import a smaller folder", AssetImport::MaxFiles);
 					return false;
 				}
+				if (!CheckPlannedFolders(source, target, outError))
+					return false;
 				const std::filesystem::path path = Project::ResolvePath(target);
 				AssetImport::File file{ source, target, FileSystem::IsTaken(path) };
 				std::error_code error;
@@ -79,6 +84,42 @@ namespace Suevite {
 			AssetImport::Plan& GetPlan() { return m_Plan; }
 
 		private:
+			// Whether each folder the target needs is one, or is still to be made.
+			bool CheckFoldersOnDisk(const std::string& target, std::string& outError)
+			{
+				for (size_t end = target.rfind('/'); end != std::string::npos; end = target.rfind('/', end - 1))
+				{
+					const std::string folder = target.substr(0, end);
+					// Many files share their folders: each is looked up once, and those above it were with it.
+					if (!m_Folders.insert(folder).second)
+						return true;
+					const std::filesystem::path path = Project::ResolvePath(folder);
+					std::error_code error;
+					if (FileSystem::IsTaken(path) && !std::filesystem::is_directory(path, error))
+					{
+						outError = fmt::format("'{}' exists and is not a folder", folder);
+						return false;
+					}
+				}
+				return true;
+			}
+
+			// Whether no planned file has the place of a folder that another needs.
+			bool CheckPlannedFolders(const std::filesystem::path& source, const std::string& target, std::string& outError) const
+			{
+				const std::string key = FileSystem::ToLowerAscii(target);
+				const auto refuse = [&](const std::filesystem::path& file, const std::string& path, const std::filesystem::path& inside) {
+					outError = fmt::format("'{}' would become '{}', which has to be a folder for '{}'", FileSystem::DescribePath(file), path, FileSystem::DescribePath(inside));
+					return false;
+				};
+				if (const auto inside = m_Targets.lower_bound(key + "/"); inside != m_Targets.end() && inside->first.starts_with(key + "/"))
+					return refuse(source, target, inside->second);
+				for (size_t end = key.rfind('/'); end != std::string::npos; end = key.rfind('/', end - 1))
+					if (const auto file = m_Targets.find(key.substr(0, end)); file != m_Targets.end())
+						return refuse(file->second, target.substr(0, end), source);
+				return true;
+			}
+
 			// Whether the source has an identity that nothing in this project or import has: two assets must never share one.
 			bool ClaimIdentity(const std::filesystem::path& source)
 			{
@@ -95,6 +136,8 @@ namespace Suevite {
 			const AssetRegistry& m_Assets;
 			AssetImport::Plan m_Plan;
 			std::map<std::string, std::filesystem::path> m_Targets;
+			// Folders of targets that CheckFoldersOnDisk has seen.
+			std::set<std::string> m_Folders;
 			std::set<uint64_t> m_Identities;
 		};
 
