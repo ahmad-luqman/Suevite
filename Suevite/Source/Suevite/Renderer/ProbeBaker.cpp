@@ -1,5 +1,6 @@
 #include "Suevite/Renderer/ProbeBaker.h"
 
+#include "Suevite/Animation/PropertyAnimation.h"
 #include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/JobSystem.h"
@@ -96,11 +97,11 @@ namespace Suevite {
 			return s_Weights;
 		}
 
-		// Moves on its own while the game runs, so its light would stay behind.
+		// Moves on its own while the game runs, so its light would stay behind. What timelines animate, PrepareBakeScene finds.
 		bool IsMoving(Entity entity)
 		{
 			const auto* body = entity.TryGetComponent<RigidBodyComponent>();
-			return (body && body->Type != RigidBodyType::Static) || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<AnimatorComponent>() || entity.HasComponent<PropertyAnimationComponent>();
+			return (body && body->Type != RigidBodyType::Static) || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<AnimatorComponent>() || entity.HasComponent<BoneAttachmentComponent>();
 		}
 
 		// The pictures of a batch of probes, one below the other: nvrhi places copies into staging textures wrongly unless they
@@ -392,9 +393,16 @@ namespace Suevite {
 			if (entity.HasComponent<IrradianceVolumeComponent>())
 				for (Entity carrier = entity; carrier && carriers.insert(carrier.GetUUID()).second;)
 					carrier = carrier.GetParent();
+		// A timeline may animate other entities, and not the one that holds it.
+		std::unordered_set<UUID> animated;
+		for (Entity entity : entities)
+			if (const auto* animation = entity.TryGetComponent<PropertyAnimationComponent>())
+				for (const PropertyAnimationTrack& track : animation->Tracks)
+					if (Entity target = PropertyAnimation::ResolveTarget(entity, track.Target))
+						animated.insert(target.GetUUID());
 		std::vector<UUID> moving;
 		for (Entity entity : entities)
-			if (IsMoving(entity) && !carriers.contains(entity.GetUUID()))
+			if ((IsMoving(entity) || animated.contains(entity.GetUUID())) && !carriers.contains(entity.GetUUID()))
 				moving.push_back(entity.GetUUID());
 		for (const UUID id : moving)
 			// Gone already with a parent that moves too.

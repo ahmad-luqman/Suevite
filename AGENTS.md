@@ -106,7 +106,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   middle of each cell). `IrradianceVolumeAtlas` uploads every enabled volume's probes (slots 16 and 17); the view constants hold the
   four that are drawn. `Include/IrradianceVolumes.glsl` and `Renderer/IrradianceVolumes.cpp` are the same formulas (the CPU's are the
   tests' oracle). A new pass that adds ambient light must take `SampleIrradiance` first and give the sky and `AmbientColor` only what it
-  leaves. A component that makes entities move belongs in `ProbeBaker`'s `IsMoving`. nvrhi misplaces copies into staging
+  leaves. A component that makes entities move belongs in `ProbeBaker`'s `IsMoving` (or, moving others, in `PrepareBakeScene`). nvrhi misplaces copies into staging
   textures that do not start at x 0.
 - **Animation graphs and root motion.** `Animator.StateMachine` names a shared `.banimgraph` asset
   (`AnimationGraph`, cached/reloaded by `AssetManager`, authored through `asset.write/read`). Runtime
