@@ -4,6 +4,7 @@
 #include "Suevite/Core/UUID.h"
 #include "Suevite/Renderer/DynamicResolution.h"
 #include "Suevite/Renderer/GpuProfiler.h"
+#include "Suevite/Renderer/IrradianceVolumes.h"
 #include "Suevite/Renderer/RenderResources.h"
 #include "Suevite/UI/UIDrawCommand.h"
 
@@ -58,7 +59,9 @@ namespace Suevite {
 		bool TAAHistoryValid = false;      // History was eligible for blending; reset/rebake frames use FXAA.
 		bool FSR1Active = false;           // EASU and RCAS actually ran in this frame.
 		bool VolumetricFog = false;        // The fog's volume was filled (a Fog component's Volumetric, quality not Off).
-		bool Failed = false;               // This frame could not be rendered; hosts must not report success.
+		uint32_t IrradianceVolumes = 0;    // Volumes of baked light in view and drawn; past MaxDrawnIrradianceVolumes they are skipped.
+		uint32_t IrradianceVolumesSkipped = 0;
+		bool Failed = false; // This frame could not be rendered; hosts must not report success.
 		uint32_t Materials = 0;
 		uint32_t SkinMatrices = 0;        // Uploaded once per visible instance/skin, shared by its mesh nodes.
 		uint32_t MorphWeights = 0;        // Active morph weights uploaded, once per visible morphed mesh node.
@@ -98,6 +101,9 @@ namespace Suevite {
 		// GraphicsDevice::GetMemory: meshes and textures share heaps, and idle ones are evicted past the memory budget. Without
 		// it each gets its own driver allocation and stays until its asset goes.
 		GpuMemory* Memory = nullptr;
+		// Pictures of the light that arrives at a point, for baking (GetSceneColorTexture): the background always shows, as it
+		// lights the scene hidden or not, and the back of an opaque single-sided surface is black with alpha 0.
+		bool LightCapture = false;
 	};
 
 	// Renders a Scene from a camera into an internal LDR image:
@@ -185,11 +191,17 @@ namespace Suevite {
 		using MaterialResolver = std::function<Ref<const MaterialData>(const std::string& key)>;
 		void SetMaterialResolver(MaterialResolver resolver) { m_MaterialResolver = std::move(resolver); }
 
+		// Where irradiance volumes get their light, instead of AssetManager by their component's path. Baking lights each
+		// bounce with the one before it this way.
+		void SetProbesResolver(ProbesResolver resolver) { m_ProbesResolver = std::move(resolver); }
+
 		// Records and submits all passes for one frame.
 		void Render(Scene& scene, const RenderCamera& camera, float deltaTime);
 
 		// RGBA8 display-referred image of the last Render (shader resource state), at the viewport size.
 		nvrhi::ITexture* GetOutputTexture() const { return m_OutputTexture; }
+		// Linear radiance of the last frame before exposure and tonemapping (RGBA16F), laid out as the depth.
+		nvrhi::ITexture* GetSceneColorTexture() const;
 		// Scene depth of the last frame (D32). The scene covers its top-left GetRenderWidth() x GetRenderHeight()
 		// texels; the texture is larger while dynamic resolution renders below the render scale.
 		nvrhi::ITexture* GetDepthTexture() const { return m_DepthTexture; }
@@ -242,6 +254,8 @@ namespace Suevite {
 		bool m_OcclusionCulling = true;
 		bool m_AsyncLoading = false;
 		MaterialResolver m_MaterialResolver;
+		ProbesResolver m_ProbesResolver;
+		bool m_LightCapture = false;
 		Ref<MeshSource> m_PlaceholderMesh;
 		std::vector<UUID> m_Selection;
 		bool m_ClusteredLighting = true;

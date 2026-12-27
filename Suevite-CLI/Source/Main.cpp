@@ -112,6 +112,7 @@ int main(int argc, char** argv)
 	};
 	session.RenderStats = [&](nlohmann::json& outStats, std::string& outError) { return capture->GetStats(outStats, outError); };
 	session.GpuMemoryStats = [&] { return capture->GetMemoryStats(); };
+	session.BakeLighting = [&](const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError) { return capture->BakeLighting(scene, settings, outError); };
 	int exitCode = 0;
 
 	auto run = [&](const nlohmann::json& request) {

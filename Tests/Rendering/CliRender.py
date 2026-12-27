@@ -55,7 +55,7 @@ def main():
                 "UIText": {"Text": "Label in Karla", "Font": "Assets/Hud.ttf", "FontSize": 64}}}},
         ])
 
-        shots = {name: str(output / f"{name}.png") for name in ("edit", "play", "again", "normals", "runtime")}
+        shots = {name: str(output / f"{name}.png") for name in ("edit", "play", "again", "normals", "runtime", "unbaked", "baked", "baked_runtime")}
         size = {"width": 640, "height": 360}
         shot = lambda name: {"command": "render.screenshot", "params": {"path": shots[name], **size}}
         steps = {"command": "play.step", "params": {"frames": 10}}
@@ -90,6 +90,22 @@ def main():
         same = differ("play", "runtime")
         # Tight enough to notice another font: that alone changes 0.17 percent of the pixels.
         require(same["differingPercent"] < 0.02, f"the CLI's picture differs from the runtime's: {same}")
+
+        # Baked light: from the command to the file, the saved scene and another process, the runtime.
+        baked, _ = cli(args.cli, *opened, "batch", "-", requests=[
+            {"command": "entity.create", "params": {"name": "Hall", "components": {"IrradianceVolume": {"Size": [6, 4, 6], "Spacing": 2}}}},
+            {"command": "entity.create", "params": {"name": "Roof", "components": {"Mesh": {"Mesh": "builtin://Cube"}, "Transform": {"Translation": [0, 4, 0], "Scale": [12, 0.5, 12]}}}},
+            shot("unbaked"), {"command": "lighting.bake", "params": {"bounces": 1}}, {"command": "lighting.info"},
+            {"command": "render.compare", "params": {"reference": shots["unbaked"], "output": shots["again"], **size}}, {"command": "play.start"}, steps, shot("baked"), {"command": "render.stats"}])
+        volume, stats = baked[3]["result"]["volumes"][0], baked[9]["result"]
+        require(volume["probes"] == 18 and volume["path"].endswith(f"_Lighting/{volume['entity']}.bprobes"), f"unexpected bake: {volume}")
+        require(baked[4]["result"]["volumes"][0]["problem"] is None, f"the baked volume has a problem: {baked[4]}")
+        require(stats["irradianceVolumes"] == 1 and stats["validationErrors"] == 0, f"the baked volume was not drawn cleanly: {stats}")
+        require(baked[5]["result"]["differingPercent"] > 10, f"the baked light changed little: {baked[5]}")
+        subprocess.run([args.runtime, "--project", str(project), "--offscreen", "--frames", "10", "--width", "640", "--height", "360",
+                        "--screenshot", shots["baked_runtime"], "--require-validation", "--fail-on-script-errors"], check=True, timeout=120)
+        same = differ("baked", "baked_runtime")
+        require(same["differingPercent"] < 0.02, f"the runtime does not show the baked light: {same}")
 
         # Clear failures, which leave everything else working.
         empty, _ = cli(args.cli, "--project", project, "batch", "-", fails=True, requests=[{"command": "scene.new", "params": {"empty": True}}, shot("edit")])

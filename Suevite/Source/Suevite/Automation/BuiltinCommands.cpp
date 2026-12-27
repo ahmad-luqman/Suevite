@@ -3,6 +3,7 @@
 #include "Suevite/Asset/AssetImport.h"
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
+#include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
@@ -34,6 +35,8 @@
 #include "Suevite/Project/ProjectTemplates.h"
 #include "Suevite/Project/ProjectValidator.h"
 #include "Suevite/Project/SmokeTest.h"
+#include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ProbeBaker.h"
 #include "Suevite/Renderer/RenderMath.h"
 #include "Suevite/Scene/ComponentRegistry.h"
 #include "Suevite/Scene/Entity.h"
@@ -3285,6 +3288,87 @@ namespace Suevite {
 				CommandPolicy::Normal, { "actual", "diff" });
 		}
 
+		// --- Baked light ---------------------------------------------------------------------------
+
+		// A folder per scene and a file per volume, named by its ID: names repeat, and a copy of a scene bakes its own files.
+		std::string GetProbesPath(const std::string& scenePath, UUID entity)
+		{
+			const std::string base = scenePath.substr(0, scenePath.rfind('.'));
+			return fmt::format("{}_Lighting/{}{}", base, static_cast<uint64_t>(entity), IrradianceProbes::Extension);
+		}
+
+		json DescribeProbes(const IrradianceProbes& probes)
+		{
+			return { { "counts", { probes.Counts.x, probes.Counts.y, probes.Counts.z } }, { "probes", probes.GetProbeCount() }, { "invalidProbes", probes.GetInvalidCount() } };
+		}
+
+		void RegisterLighting(CommandRegistry& registry)
+		{
+			Add(registry, "lighting.bake", "Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pictures what lights and sky make of the scene's lasting surfaces from each probe, writes a .bprobes file per volume into '<scene>_Lighting/' beside the scene and sets the volumes' Probes (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities. Run it again after changing lights, sky, surfaces or volumes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts; invalidProbes lie inside geometry and light nothing.", Schema::Object({ { "bounces", Schema::Nullable(Schema::Integer("integer, how many surfaces light may come off on its way (default 3)", 1, ProbeBakeSettings::MaxBounces)) } }), [](AutomationSession& session, const json& params) {
+				const auto project = RequireProject();
+				if (!session.BakeLighting)
+					throw CommandError("lighting.bake needs a host that renders (the editor or the CLI); this host is '" + session.HostName + "'");
+				if (session.IsPlaying())
+					throw CommandError("stop Play or Simulate before baking light: it is baked for the edit scene");
+				if (session.IsEditingPrefab())
+					throw CommandError("close the open prefab before baking light: it is baked for the scene around a volume");
+				if (session.GetScenePath().empty())
+					throw CommandError("save the scene first (scene.save): the baked files go beside it");
+				RequireAssetsPath(*project, session.GetScenePath(), "baked light");
+				ProbeBakeSettings settings;
+				settings.Bounces = static_cast<uint32_t>(OptionalInteger(params, "bounces", settings.Bounces, 1, ProbeBakeSettings::MaxBounces));
+				const Ref<Scene>& scene = session.GetEditScene();
+				std::string error;
+				const std::vector<BakedIrradianceVolume> baked = session.BakeLighting(scene, settings, error);
+				if (baked.empty())
+					throw CommandError("cannot bake light: " + error);
+				// Every file before any component, so that a failure leaves the scene as it was.
+				for (const BakedIrradianceVolume& volume : baked)
+				{
+					const std::vector<uint8_t> data = volume.Probes->Serialize();
+					const std::string path = GetProbesPath(session.GetScenePath(), volume.Entity);
+					if (!FileSystem::WriteBinaryFile(Project::ResolvePath(path), data.data(), data.size(), error))
+						throw CommandError(fmt::format("cannot write '{}': {}", path, error));
+				}
+				json volumes = json::array();
+				for (const BakedIrradianceVolume& volume : baked)
+				{
+					const std::string path = GetProbesPath(session.GetScenePath(), volume.Entity);
+					session.OnFileWritten(path);
+					Entity entity = scene->GetEntityByUUID(volume.Entity);
+					auto& component = entity.GetComponent<IrradianceVolumeComponent>();
+					if (component.Probes != path)
+					{
+						component.Probes = path;
+						MarkEdited(session);
+					}
+					json described = DescribeProbes(*volume.Probes);
+					described.update({ { "entity", static_cast<uint64_t>(volume.Entity) }, { "name", entity.GetName() }, { "path", path } });
+					volumes.push_back(std::move(described));
+				}
+				return json{ { "bounces", settings.Bounces }, { "volumes", std::move(volumes) } };
+			});
+
+			Add(registry, "lighting.info", "Lists the scene's IrradianceVolumes with the light baked for them: path, probe counts, and problem (null, or why a volume does not light its box as it should: not baked, or changed since). Does not see changed lights or surfaces. Needs no GPU.", Schema::Object(), [](AutomationSession& session, const json&) {
+				Scene& scene = RequireScene(session);
+				json volumes = json::array();
+				for (Entity entity : scene.GetAllEntitiesOrdered())
+				{
+					const auto* volume = entity.TryGetComponent<IrradianceVolumeComponent>();
+					if (!volume)
+						continue;
+					const auto probes = AssetManager::GetIrradianceProbes(volume->Probes);
+					std::string problem = DescribeBakeProblem(*volume, scene.GetWorldTransform(entity), probes.get());
+					if (!probes && !volume->Probes.empty())
+						problem = "has light that cannot be loaded: " + AssetManager::GetError(volume->Probes);
+					json described = probes ? DescribeProbes(*probes) : json::object();
+					described.update({ { "entity", static_cast<uint64_t>(entity.GetUUID()) }, { "name", entity.GetName() }, { "enabled", volume->Enabled }, { "path", volume->Probes }, { "problem", problem.empty() ? json() : json(problem) } });
+					volumes.push_back(std::move(described));
+				}
+				return json{ { "volumes", std::move(volumes) } };
+			});
+		}
+
 		// --- Assertions ----------------------------------------------------------------------------
 		// Checks that read like a game test's specification. They fail with "assertion failed: ..." so a batch
 		// can expect the failure (expectError) and a log shows what was wrong.
@@ -3859,6 +3943,7 @@ namespace Suevite {
 		RegisterMaterials(registry);
 		RegisterAnimationAuthoring(registry);
 		RegisterPlay(registry);
+		RegisterLighting(registry);
 		RegisterNetwork(registry);
 		RegisterAssertions(registry);
 		RegisterEvents(registry);

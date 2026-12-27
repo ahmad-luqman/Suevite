@@ -61,6 +61,8 @@ broken version leaves the old one running). Typical patterns:
   Docs/AssetPipeline.md) and point every entity's `Material.Material` at it instead of repeating inline values; for looks a material cannot give (glow
   patterns, dissolves, toon light), write a `.bshader` (Docs/CustomShaders.md) with `asset.write`, which says what does not compile;
   `material.extract` turns a model's materials into files, and `Model.glb#material/N` reuses one directly.
+- Interiors: put an `IrradianceVolume` over each room and run `lighting.bake` once the level and its lights are done (again after
+  changes; Docs/Rendering.md), or the sky lights rooms evenly through their walls.
 - Physics games: `RigidBody` (`Dynamic`/`Static`/`Kinematic`, `IsTrigger`) + a collider; react in
   `OnCollisionBegin`/`OnTriggerEnter`. Give walking characters (platformers, first-person) a
   `CapsuleCollider` + `CharacterController` (no RigidBody) and call `self.Entity:Move(velocity)` every

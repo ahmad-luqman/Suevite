@@ -230,9 +230,11 @@ namespace Suevite {
 			glm::vec4 Quality;
 			glm::mat4 PreviousViewProjection;
 			GpuFogConstants Fog;
+			glm::uvec4 IrradianceInfo;
+			std::array<GpuIrradianceVolume, MaxDrawnIrradianceVolumes> IrradianceVolumes;
 		};
-		static_assert(offsetof(GpuViewConstants, PreviousViewProjection) == 768 && offsetof(GpuViewConstants, Fog) == 832);
-		static_assert(sizeof(GpuViewConstants) == 912, "GpuViewConstants must match the std140 ViewConstants block");
+		static_assert(offsetof(GpuViewConstants, PreviousViewProjection) == 768 && offsetof(GpuViewConstants, Fog) == 832 && offsetof(GpuViewConstants, IrradianceInfo) == 912);
+		static_assert(sizeof(GpuViewConstants) == 1312, "GpuViewConstants must match the std140 ViewConstants block");
 
 		struct GpuDrawData
 		{
@@ -540,6 +542,7 @@ namespace Suevite {
 		nvrhi::GraphicsPipelineHandle FxaaTonemapPipeline;
 		nvrhi::TextureHandle TonemapSource;
 		VolumetricFog FogVolume;
+		IrradianceVolumeAtlas ProbeAtlas;
 		std::string InvalidFogError;
 		UUID InvalidFogEntity = 0;
 		std::string InvalidPostProcessError;
@@ -745,6 +748,7 @@ namespace Suevite {
 		, m_Profiler(device, std::vector<std::string>(std::begin(ScenePassNames), std::end(ScenePassNames)), specification.GpuTimers)
 		, m_Picking(specification.Picking)
 		, m_AsyncLoading(specification.AsyncLoading)
+		, m_LightCapture(specification.LightCapture)
 	{
 		if (m_AsyncLoading)
 		{
@@ -853,6 +857,8 @@ namespace Suevite {
 			nvrhi::BindingLayoutItem::Texture_SRV(13),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(14),
 			nvrhi::BindingLayoutItem::Texture_SRV(15),
+			nvrhi::BindingLayoutItem::Texture_SRV(16),
+			nvrhi::BindingLayoutItem::Texture_SRV(17),
 		};
 		impl.FrameLayout = device->createBindingLayout(frameDesc);
 		// Shadow passes must not bind the depth textures they write as SRVs. In particular, switching
@@ -988,7 +994,7 @@ namespace Suevite {
 		if (!impl.Clusters.Initialize(device))
 			return false;
 		impl.LightBuffer = impl.Clusters.GetBuffer();
-		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp))
+		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp) || !impl.ProbeAtlas.Initialize(device))
 			return false;
 
 		nvrhi::TextureDesc shadowDesc;
@@ -1453,6 +1459,11 @@ namespace Suevite {
 		return m_Impl->MotionTexture;
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetSceneColorTexture() const
+	{
+		return m_Impl->HdrTexture;
+	}
+
 	void SceneRenderer::ResetExposure()
 	{
 		ResetTemporalHistory();
@@ -1553,6 +1564,20 @@ namespace Suevite {
 		else
 			impl.FogVolume.Retry();
 		m_Statistics.VolumetricFog = volumetricFog;
+
+		// --- Baked light --------------------------------------------------------------------------
+		const std::vector<PlacedIrradianceVolume> irradianceVolumes = CollectIrradianceVolumes(scene, m_ProbesResolver ? m_ProbesResolver : [](UUID, const IrradianceVolumeComponent& volume) { return AssetManager::GetIrradianceProbes(volume.Probes); });
+		{
+			const nvrhi::ITexture* previous = impl.ProbeAtlas.GetIrradiance();
+			const bool prepared = impl.ProbeAtlas.Prepare(commandList, irradianceVolumes);
+			// Also when it failed: the old atlas may be in the frame's bindings.
+			impl.FrameSetDirty |= !prepared || impl.ProbeAtlas.GetIrradiance() != previous;
+			if (!prepared)
+			{
+				abortFrame();
+				return;
+			}
+		}
 
 		// --- Meshes in view -----------------------------------------------------------------------
 		// Before the lights: one that reaches only hidden places is left out with its shadow maps.
@@ -1920,7 +1945,18 @@ namespace Suevite {
 		view.ClusterDepths.w = m_VisualizeLightCount ? 1.0f : 0.0f;
 		view.Quality = glm::vec4(graphics.ShadowQuality == GraphicsQuality::Low ? 1.0f : 0.0f, scene.GetTime(), 0, 0);
 
-		const bool showBackground = !skyLight || skyLight->ShowBackground;
+		for (const Frustum frustum(viewProjection); const PlacedIrradianceVolume& volume : irradianceVolumes)
+		{
+			if (!frustum.Intersects(volume.GetBounds()))
+				continue;
+			if (m_Statistics.IrradianceVolumes < MaxDrawnIrradianceVolumes)
+				view.IrradianceVolumes[m_Statistics.IrradianceVolumes++] = impl.ProbeAtlas.Describe(volume);
+			else
+				m_Statistics.IrradianceVolumesSkipped++;
+		}
+		view.IrradianceInfo.x = m_Statistics.IrradianceVolumes;
+
+		const bool showBackground = m_LightCapture || !skyLight || skyLight->ShowBackground;
 		if (drawFog)
 		{
 			// An orthographic camera has no place of its own: fog begins at its near plane.
@@ -2383,7 +2419,7 @@ namespace Suevite {
 				{
 					const Ref<const SurfaceShader> shader = resolveShader(m.Shader);
 					if (shader)
-						surface = impl.PrepareSurface(m_Device, shader, m.Shader, m_Picking, m.DoubleSided, m.IsBlended(), m.Alpha == AlphaMode::Mask && m.AlphaCutoff > 0.0f && shadows.any());
+						surface = impl.PrepareSurface(m_Device, shader, m.Shader, m_Picking, m.DoubleSided || (m_LightCapture && !m.IsBlended()), m.IsBlended(), m.Alpha == AlphaMode::Mask && m.AlphaCutoff > 0.0f && shadows.any());
 					surfaceFailed = !surface && !(m_AsyncLoading && AssetManager::IsLoading(m.Shader));
 				}
 				std::array<nvrhi::ITexture*, MaterialSetTextureCount> textures = { texture(map(MaterialTextureSlot::Albedo), true, white, MaterialHasAlbedoMap, flags),
@@ -2436,9 +2472,11 @@ namespace Suevite {
 				material.Params = glm::vec4(m.Metallic, m.Roughness, m.Alpha == AlphaMode::Mask ? m.AlphaCutoff : 0.0f, static_cast<float>(flags));
 				// Albedo alpha is coverage only in Blend mode; transmission alone draws in the blended pass with full coverage.
 				const bool blend = m.IsBlended();
-				const bool doubleSided = m.DoubleSided;
+				// What a light capture must not look through from behind: without a back of its own, it still blocks light.
+				const bool blockingBack = m_LightCapture && !blend && !m.DoubleSided;
+				const bool doubleSided = m.DoubleSided || blockingBack;
 				material.Extensions = glm::vec4(m.Clearcoat, m.ClearcoatRoughness, m.Transmission, m.Alpha == AlphaMode::Blend ? 1.0f : 0.0f);
-				material.NormalParams = glm::vec4(m.NormalScale, m.OcclusionStrength, m.ClearcoatNormalScale, 0.0f);
+				material.NormalParams = glm::vec4(m.NormalScale, m.OcclusionStrength, m.ClearcoatNormalScale, blockingBack ? 1.0f : 0.0f);
 				for (size_t slot = 0; slot < MaterialTextureSlotCount; slot++)
 					WriteUVRows(material.UVRows, slot, m.TextureTransforms[slot]);
 
@@ -2728,7 +2766,9 @@ namespace Suevite {
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(12, impl.Env.Cube, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCube))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(13, impl.LocalShadowAtlas))
 														   .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer))
-														   .addItem(nvrhi::BindingSetItem::Texture_SRV(15, impl.FogVolume.GetVolume(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)),
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(15, impl.FogVolume.GetVolume(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(16, impl.ProbeAtlas.GetIrradiance()))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(17, impl.ProbeAtlas.GetDistance())),
 													   impl.FrameLayout);
 			impl.ShadowFrameSet = m_Device->createBindingSet(commonFrameDesc
 																 .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer)),

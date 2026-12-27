@@ -123,6 +123,57 @@ message naming the entity, as does a volume that cannot be allocated.
 Headless tests compare the formulas with numeric integrals. `FogGPU` compares pixels with them, and covers blended surfaces,
 particles, orthographic cameras, light shadows, hidden shadow casters and allocation failures.
 
+## Baked indirect light
+
+Without it, everything takes the sky's light evenly, indoors too: rooms look flat and never dark. An `IrradianceVolume` is a
+box in which indirect light is baked instead: what the lights and the sky send through windows, off walls and around corners.
+
+```sh
+suevite --project MyGame --scene Assets/Scenes/Main.bscene batch - <<'JSON'
+[{"command":"entity.create","params":{"name":"Hall","components":{"Transform":{"Translation":[0,2,0]},"IrradianceVolume":{"Size":[12,4,20],"Spacing":2}}}},
+ {"command":"lighting.bake"}]
+JSON
+```
+
+In the editor: **Create > Irradiance Volume**, fit the box to the room, then **Bake Scene Lighting** in the inspector and save the
+scene. Selecting the volume shows its probes, red where one is inside geometry.
+
+| Field | Default | Range | Meaning |
+|---|---|---|---|
+| `Enabled` / `Priority` | true / 0 | boolean / 0–4294967295 | where volumes overlap, the highest applies (the lowest ID on ties) |
+| `Size` | 10, 4, 10 | 0.01–10000 | the box in meters, centered on the entity, turned with it and stretched by its scale |
+| `Spacing` | 2 | 0.1–1000 | the largest distance between probes; 1 to 2 suits rooms, more suits open ground |
+| `Intensity` | 1 | 0–100 | brightness of the baked light |
+| `BlendDistance` | 1 | 0–1000 | how far outside the box it fades into the sky's light |
+| `Probes` | | asset | the baked light, set by `lighting.bake` |
+
+`lighting.bake` lights every enabled volume of the open scene and writes a `.bprobes` file for each into `<scene>_Lighting/`
+beside it. It needs a GPU, a saved scene and no Play. `bounces` (3) is how many surfaces light may come off. `lighting.info`
+and `project.validate` tell which volumes are not baked or have changed size since.
+
+**The light is baked, so it stays as it was.** Bake again after changing lights, the sky, materials or the level; nothing
+notices those changes by itself. A lamp that is switched off in the game keeps its indirect light. Direct light and shadows are
+not baked and still follow every light. Things that move (dynamic and kinematic bodies, character controllers, and entities with
+an `Animator` or `PropertyAnimation`, with their children) are lit by the probes but leave no light or shadow in them. A volume
+under a moving entity, such as a ship, is baked with it and moves along. What a script moves without any of these is baked where it stands.
+
+**Place volumes** so that the box ends at the room's walls, or a little inside them. Each probe lies in the middle of a cell, so none
+touches the walls. Walls thinner than about a tenth of the spacing can let some light through; so can a spacing larger than the
+rooms. A volume holds at most 8192 probes (about 8 MB on disk and 13 MB on the GPU), and a scene's enabled ones 65536 together. The first
+four volumes in view are drawn, by priority; `render.stats` reports `irradianceVolumes` and `irradianceVolumesSkipped`.
+
+**How it works.** The renderer pictures the scene from each probe in six directions, with its materials, surface shaders, lights
+and shadows. From that the probe keeps the light a surface would get facing each way, and the mean distance (and its square) to
+what it sees, both as small octahedral maps. Each bounce pictures the scene again under the light of the one before. A pixel then
+blends the eight probes around it, leaving out those that by their distances cannot see it, so light stays on its side of a wall.
+Inside a volume this replaces the sky's diffuse light and `Renderer.AmbientColor`. Reflections still come from the sky: there they are dimmed
+to the probes' brightness, and rough surfaces reflect the probes' light. Lit particles use the probes too.
+
+Drawing with a volume over the whole picture costs about 0.3 ms of `Lighting` at 1080p, and a bake about 20 ms per probe with three
+bounces in a small scene (both on an M4 Max). Failures leave the scene as it was. An
+allocation failure while drawing fails the frame with a message. `IrradianceGPU` compares the shader with the same formulas on the CPU and
+checks the energy of each bounce in a closed room, walls, hidden skies, moving things, probes inside geometry and failures.
+
 ## Temporal anti-aliasing
 
 Enable `PostProcess.TAAEnabled` through the component API or inspector. TAA takes precedence over FXAA

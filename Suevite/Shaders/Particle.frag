@@ -5,6 +5,7 @@
 layout(set = 0, binding = 5) uniform textureCube u_IrradianceMap;
 layout(set = 0, binding = 9) uniform sampler u_LinearSampler;
 #include "FogApply.glsl"
+#include "IrradianceVolumes.glsl"
 
 // Unlit color is linear HDR radiance; optional two-sided diffuse lighting scales it; exposure and tonemapping follow in the tonemap pass.
 
@@ -34,7 +35,9 @@ void main()
 	{
 		// Two-sided diffuse billboards: smoke receives light from either side, without a specular lobe.
 		vec3 normal = normalize(u_View.InverseView[2].xyz);
-		vec3 lighting = u_View.AmbientColor.rgb + texture(samplerCube(u_IrradianceMap, u_LinearSampler), RotateY(normal, -u_View.EnvironmentParams.x)).rgb * u_View.AmbientColor.w;
+		vec3 sky = u_View.AmbientColor.rgb + texture(samplerCube(u_IrradianceMap, u_LinearSampler), RotateY(normal, -u_View.EnvironmentParams.x)).rgb * u_View.AmbientColor.w;
+		vec4 baked = SampleIrradiance(v_Position, normal, normal);
+		vec3 lighting = sky * (1.0 - baked.a) + baked.rgb;
 		if (u_View.Sun.Direction.w > 0.5) lighting += u_View.Sun.Color.rgb / PI * abs(dot(normal, -normalize(u_View.Sun.Direction.xyz)));
 		bool clustered = u_View.ClusterGrid.w != 0u;
 		uint count = uint(u_View.EnvironmentParams.w), offset = 0u;

@@ -3,7 +3,7 @@
 //                     4 shadow map array, 5 irradiance cube, 6 prefiltered cube, 7 BRDF LUT, 8 SSAO,
 //                     9 linear clamp sampler, 10 shadow comparison sampler, 11 point clamp sampler,
 //                     12 environment cube, 13 local shadow atlas, 14 local shadow maps (SSBO), 15 fog volume,
-//                     push constants (DrawPush)
+//                     16 probe irradiance, 17 probe distances (IrradianceVolumes.glsl), push constants (DrawPush)
 // Shadow pipelines use a reduced set 0: push constants, 0, 1, 2 and 14 only.
 //   set 1 (material): 0 albedo, 1 normal, 2 metallic-roughness, 3 occlusion, 4 emissive, 5 material sampler,
 //                     6 clearcoat, 7 coat roughness, 8 coat normal, 9 transmission,
@@ -23,6 +23,16 @@ struct DirectionalLight
 	vec4 Direction;       // xyz: direction the light travels (world), w: enabled
 	vec4 Color;           // rgb * intensity, w: shadows enabled
 	vec4 ShadowParams;    // x: bias, y: normal bias, z: softness (light size), w: cascade count
+};
+
+// GpuIrradianceVolume (Renderer/IrradianceVolumes.h).
+#define MAX_IRRADIANCE_VOLUMES 4
+struct IrradianceVolumeData
+{
+	vec4 Rows[3];         // world to meters from the box's lowest corner
+	vec4 Spacing;         // xyz: between probes, w: intensity
+	uvec4 Counts;         // xyz: probes along each axis, w: the first one's tile
+	vec4 Params;          // blend distance, distance limit, normal offset
 };
 
 layout(set = 0, binding = 0) uniform ViewConstants
@@ -50,6 +60,8 @@ layout(set = 0, binding = 0) uniform ViewConstants
 	vec4 FogSun;          // rgb: sun radiance * light scattering, w: anisotropy
 	vec4 FogLimits;       // x: maximum opacity, y: share on the background, z: light scattering, w: background shown
 	vec4 FogVolume;       // x: view depth where fog begins, y: how far from there the volume reaches
+	uvec4 IrradianceInfo; // x: volumes in IrradianceVolumes, the first being the one that counts most
+	IrradianceVolumeData IrradianceVolumes[MAX_IRRADIANCE_VOLUMES];
 } u_View;
 
 struct DrawData
@@ -72,7 +84,7 @@ struct MaterialData
 	vec4 Emissive;        // rgb * intensity
 	vec4 Params;          // x: metallic, y: roughness, z: alpha cutoff (0 = opaque), w: flags
 	vec4 Extensions;      // clearcoat, coat roughness, transmission, use albedo alpha as coverage
-	vec4 NormalParams;    // normal scale, occlusion strength, coat normal scale
+	vec4 NormalParams;    // normal scale, occlusion strength, coat normal scale, w: 1 in light captures for a surface without a back
 	vec4 UVRows[18];      // two affine rows per MATERIAL_SLOT_*, first row.w selects UV0/UV1
 };
 
