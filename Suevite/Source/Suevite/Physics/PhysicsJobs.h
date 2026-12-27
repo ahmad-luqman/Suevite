@@ -19,9 +19,8 @@ namespace Suevite {
 
 	// Jolt dependencies and barriers backed by the engine pool, without a second set of workers.
 	// Process lifetime keeps queued job references valid after a world finishes with its barriers.
-	// Barriers are Suevite's own rather than JPH::JobSystemWithBarrier's: on Linux those wait in sem_wait and ignore
-	// its result, so a signal handler installed without SA_RESTART (libFuzzer's timer) ended a wait early and a physics
-	// step continued past running jobs.
+	// Barriers are Suevite's own rather than JPH::JobSystemWithBarrier's: until Jolt 5.7.0 those could end a wait early, with
+	// physics jobs still running, when a signal arrived on Linux or a job finished before it was counted.
 	class PhysicsJobs final : public JPH::JobSystem
 	{
 	public:
@@ -38,6 +37,12 @@ namespace Suevite {
 		// Barrier waits (PhysicsBarrier::Wait) let the calling thread execute ready jobs too.
 		int GetMaxConcurrency() const override { return static_cast<int>(Suevite::JobSystem::Get().GetWorkerCount()) + 1; }
 		JobHandle CreateJob(const char* name, JPH::ColorArg color, const JobFunction& function, JPH::uint32 dependencies = 0) override
+		{
+			JobHandle handle;
+			CreateJobs(name, color, function, &handle, 1, dependencies);
+			return handle;
+		}
+		void CreateJobs(const char* name, JPH::ColorArg color, const JobFunction& function, JobHandle* outJobs, JPH::uint32 count, JPH::uint32 dependencies = 0) override
 		{
 			// Guard the Jolt function itself: either a worker or a barrier-waiting thread can execute it.
 			// Jolt cannot unwind a running job: it would never report to its barrier, and the wait would block forever.
@@ -57,11 +62,11 @@ namespace Suevite {
 					std::terminate();
 				}
 			};
-			auto* job = new Job(name, color, this, guarded, dependencies);
-			JobHandle handle(job);
-			if (dependencies == 0)
-				QueueJob(job);
-			return handle;
+			for (JPH::uint32 i = 0; i < count; ++i)
+				outJobs[i] = JobHandle(new Job(name, color, this, guarded, dependencies));
+			// Only once every handle is there: a job that runs may use its siblings'.
+			for (JPH::uint32 i = 0; dependencies == 0 && i < count; ++i)
+				QueueJob(outJobs[i].GetPtr());
 		}
 		Barrier* CreateBarrier() override
 		{

@@ -72,7 +72,7 @@ FetchContent_Declare(json
 FetchContent_Declare(jolt
 	SYSTEM
 	GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
-	GIT_TAG v5.6.0
+	GIT_TAG v5.7.0
 	GIT_SHALLOW TRUE
 	SOURCE_SUBDIR Build)
 

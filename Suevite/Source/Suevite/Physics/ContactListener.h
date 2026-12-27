@@ -73,7 +73,7 @@ namespace Suevite::PhysicsInternal {
 				if (!body1.IsSensor() && !body2.IsSensor())
 				{
 					JPH::CollisionEstimationResult estimate;
-					JPH::EstimateCollisionResponse(body1, body2, manifold, estimate, settings.mCombinedFriction, settings.mCombinedRestitution, MinVelocityForRestitution);
+					JPH::EstimateCollisionResponse(body1, body2, manifold, estimate, settings, MinVelocityForRestitution);
 					for (const float impulse : estimate.mContactImpulse)
 						event.Contact.Impulse += impulse;
 				}
