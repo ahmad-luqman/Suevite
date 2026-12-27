@@ -464,6 +464,112 @@ return Case
 		CHECK(game.Play.GetScriptEngine()->GetErrors().empty());
 	}
 
+	TEST_CASE("Expressions are ended in whatever thread they loop: an existing coroutine, or the stopped one")
+	{
+		SueviteTest::TempProject project("DebuggerEvaluationThreads");
+		REQUIRE(project.IsValid());
+		const std::string source = R"(local Case = {}
+function Case:OnCreate()
+	Spin = false
+	Endless = coroutine.create(function() while true do end end)
+	Guarded = coroutine.create(function() while true do pcall(function() while true do end end) end end)
+	Handled = 0
+	self.OnSpin = Events.On("Spin", function() while Spin do end Handled = Handled + 1 end)
+end
+function Case:OnUpdate()
+	local x = 1
+end
+return Case
+)";
+		for (const uint32_t limit : { 0u, 200000u })
+		{
+			CAPTURE(limit);
+			Project::GetActive()->GetConfig().ScriptInstructionLimit = limit;
+			project.WriteFile("Assets/Starts.lua", "Started = true\nwhile true do end\n");
+			Game game(project, source);
+			Client client;
+			client.Debugger.SetBreakpoints("Assets/Case.lua", { { .Line = 10, .HitCondition = "1" } });
+			client.Actions = { [&](const ScriptStop&) {
+				CHECK(client.Evaluate("select(2, coroutine.resume(Endless))").find("endless loop") != std::string::npos);
+				CHECK(client.Evaluate("select(2, coroutine.resume(Guarded))").find("endless loop") != std::string::npos);
+				CHECK(client.Evaluate("Events.Emit('Spin')") == "1");
+				CHECK(client.Evaluate("Handled") == "1");
+				client.Evaluate("Spin = true");
+				client.Evaluate("Events.Emit('Spin')");
+				CHECK(client.Evaluate("Handled") == "1");
+				client.Evaluate("Spin = false");
+				// The engine starts scripts on the main thread, which is the stopped one.
+				client.Evaluate("Scene.CreateEntity('Starts'):AddComponent('Script', { Script = 'Assets/Starts.lua' })");
+			} };
+			game.Run(3);
+			CHECK(client.Stops.size() == 1);
+			// The handler and the new script failed, as any of theirs; the coroutines only in the expressions.
+			const auto& errors = game.Play.GetScriptEngine()->GetErrors();
+			CHECK(errors.size() == 2);
+			for (const std::string& error : errors)
+				CHECK(error.find("endless loop") != std::string::npos);
+			CHECK(errors.back().find("Assets/Starts.lua:2:") != std::string::npos);
+			CHECK(game.Read("Started") == "true");
+		}
+	}
+
+	TEST_CASE("Breakpoints reach coroutines the script made itself before attaching, and those an expression made")
+	{
+		SueviteTest::TempProject project("DebuggerOwnCoroutines");
+		REQUIRE(project.IsValid());
+		const std::string source = R"(local Case = {}
+function Case:OnCreate()
+	Body = function()
+		local inside = 1
+		coroutine.yield()
+		inside = 2
+	end
+	Made = coroutine.create(Body)
+	Wrapped = coroutine.wrap(Body)
+	Wrapped()
+end
+function Case:OnUpdate()
+	local x = 1
+	if Go then
+		Go = false
+		coroutine.resume(Made)
+		Wrapped()
+	end
+end
+return Case
+)";
+		for (const uint32_t limit : { 0u, 200000u })
+		{
+			CAPTURE(limit);
+			Project::GetActive()->GetConfig().ScriptInstructionLimit = limit;
+			Game game(project, source);
+			game.Run(1);
+			Client client;
+			client.Debugger.SetBreakpoints("Assets/Case.lua", { { .Line = 4 }, { .Line = 6 } });
+			game.Read("(function() Go = true end)()");
+			game.Run(1);
+			CHECK(client.Lines == Lines{ 4, 6 });
+
+			client.Lines.clear();
+			client.Debugger.SetBreakpoints("Assets/Case.lua", { { .Line = 13, .HitCondition = "1" }, { .Line = 4 } });
+			client.Actions = { [&](const ScriptStop&) {
+				client.Evaluate("Made = coroutine.create(Body)");
+				client.Evaluate("Wrapped = function() end");
+				client.Evaluate("Go = true");
+			} };
+			game.Run(1);
+			CHECK(client.Lines == Lines{ 13, 4 });
+
+			// And lets go of them.
+			client.Debugger.Detach();
+			client.Lines.clear();
+			game.Read("(function() Made = coroutine.create(Body) Go = true end)()");
+			game.Run(1);
+			CHECK(client.Lines.empty());
+			CHECK(game.Play.GetScriptEngine()->GetErrors().empty());
+		}
+	}
+
 	TEST_CASE("A stop costs the script nothing of its limit, and the profiler does not count it")
 	{
 		SueviteTest::TempProject project("DebuggerLimits");

@@ -48,8 +48,16 @@ def check_debugger(call, require, port, env):
         call("scene.info", error="stopped in the script debugger")
         require(answer("evaluate", {"frameId": 1, "expression": "self.Count"})["result"] == count, "the game went on during a stop")
         answer("setBreakpoints", {"source": {"path": PATH}, "breakpoints": []})
+        # A wait ends on time although messages keep coming.
+        answer("setBreakpoints", {"source": {"path": PATH}, "breakpoints": [{"line": 4, "logMessage": "{self.Count}"}]})
+        answer("continue", {"threadId": 1})
+        started = time.monotonic()
+        send(wait="stopped", timeout=1)
+        while "error" not in json.loads(process.stdout.readline()):
+            require(time.monotonic() - started < 15, "events kept a wait from timing out")
         out, errors = process.communicate(timeout=30)
-        require(process.returncode == 0, f"dap_editor.py failed: {out}{errors}")
+        # 1 for the wait that ran out.
+        require(process.returncode == 1 and not errors, f"dap_editor.py failed: {out}{errors}")
     finally:
         process.kill()
         process.wait()

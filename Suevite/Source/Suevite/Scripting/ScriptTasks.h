@@ -75,9 +75,6 @@ namespace Suevite {
 		void RequestWaitSeconds(lua_State* thread, double seconds);
 		void RequestWaitFrames(lua_State* thread, uint64_t frames);
 
-		// Every coroutine that has not ended, for ScriptDebugger.
-		void ForEachThread(const std::function<void(lua_State*)>& visit) const;
-
 		void BeginFrame(double deltaTime);
 		void RunDue();
 

@@ -144,9 +144,11 @@ namespace Suevite {
 	void ScriptCallBudget::OnInstructions(lua_State* state, lua_Debug* debug)
 	{
 		ScriptCallBudget& budget = Get(state);
+		if (ScriptDebugger::ChargeEvaluation(state, debug->event == LUA_HOOKLINE ? 1 : lua_gethookcount(state)))
+			return;
 		if (debug->event == LUA_HOOKLINE)
 		{
-			// Detaching reached the threads it knew.
+			// The state may end while a debugger is attached, and still run finalizers.
 			if (budget.m_Debugged)
 				ScriptDebugger::OnLine(state, debug->currentline);
 			else
@@ -159,6 +161,9 @@ namespace Suevite {
 			budget.ApplyHook(state);
 		// Lua code outside a scope has no handler, so an error there would end the process.
 		if (budget.m_Depth == 0)
+			return;
+		// Without a limit only an expression that ran out leaves a count behind, which is gone now.
+		if (!budget.m_State)
 			return;
 		if (!budget.m_Stop)
 		{
