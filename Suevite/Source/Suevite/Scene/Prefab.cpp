@@ -2015,6 +2015,19 @@ namespace Suevite {
 		});
 	}
 
+	bool Prefab::ForEachAssetValue(const ComponentInfo& info, json& data, const std::function<void(json& value, const std::string& label)>& visit)
+	{
+		bool complete = true;
+		for (const std::string& field : info.AssetFields)
+			complete = ForEachFieldValue(data, field, visit) && complete;
+		if (info.Name == "Prefab" && data.contains("Baseline"))
+			ForEachBaselineAssetValue(data["Baseline"], [&](json& value, const json&, const std::string& label) {
+				visit(value, "Baseline " + label);
+				return true;
+			});
+		return complete;
+	}
+
 	bool Prefab::ForEachBaselineAssetValue(json& baseline, const std::function<bool(json& value, const json& record, const std::string& label)>& visit)
 	{
 		if (!baseline.is_object())

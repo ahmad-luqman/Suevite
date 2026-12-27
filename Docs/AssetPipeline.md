@@ -37,7 +37,16 @@ Use `asset.resolve {"uuid":"123456789"}` to look up the current path. `asset.mov
 both take full project-relative `from` and `to` paths, move one file with its sidecar, upgrade legacy
 scene, prefab and material-file references to that file, and update the open edit scene and project start scene. A
 scene or prefab that cannot be read stops the move (it might reference the file); a material file that is not valid
-JSON is skipped and named in `warnings`. Stop Play or Simulate first. Destinations must be unoccupied files under Assets/; folders are not supported.
+JSON is skipped and named in `warnings`. Stop Play or Simulate first. Destinations must be unoccupied files under Assets/.
+`asset.move_folder` does the same for a folder and everything in it. In the editor, rename with F2 or drag a file or folder
+onto another folder or a part of the path above the list. A move is no undo step, and undoing earlier edits keeps the new paths.
+
+`asset.import {"files":["/path/to/Pack"],"folder":"Assets/Art"}` copies files and folders into the project; dropping them on the
+editor's window does the same, into the folder under the mouse or the one shown. Nothing is copied when a file exists already,
+unless `replace` is true (the existing file keeps its UUID); `dryRun` only says what would happen. Hidden files, linked folders and
+names no asset key can hold are left out. A `.meta` beside a source comes along unless this project has its UUID already. Import
+a `.gltf` together with its buffers and images: `warnings` names those that are missing.
+
 Asset registry operations reject symlink files and symlink directory ancestors, so moving or deleting
 an alias cannot mutate its target. Case-only renames on case-insensitive filesystems require an intermediate filename. Metadata is hidden in asset listings and the content browser but included in exports. For external
 moves, move both files and reopen the scene/project. Existing saved UUID references then resolve to

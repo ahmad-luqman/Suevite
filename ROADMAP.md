@@ -118,9 +118,6 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P3 — Debugging and editor workflow
 
-- **Editor search, copy/paste, file drop, rename and move — M.** Hierarchy and content-browser search; entity copy and
-  paste through the clipboard as registry JSON; OS file drop into the content browser (the event is unread today); GUI
-  rename and move through `asset.rename`/`asset.move`.
 - **Curve and dope-sheet editor — M.** For property animation and clip events; nodes in the graph editor off the fixed
   grid.
 

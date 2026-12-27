@@ -63,6 +63,15 @@ In development.
 - **Physics runs on Jolt 5.7.0.** Fast bodies (`Continuous`) with an off-center mass no longer pass through others, and contacts with
   very thin triangles are found. Simulations differ slightly from before, so input replays recorded with an older version may
   end differently.
+- **Search in the editor:** the Hierarchy finds entities by name or component (`c:Light`), the Content Browser finds files in and
+  below the current folder.
+- **Copy and paste entities** with Ctrl/Cmd+C and V, also between scenes, projects and editors: the clipboard holds them as
+  JSON text. For tools, `entity.copy` and `entity.paste`.
+- **Drop files and folders onto the editor** to import them into the project. It asks before it replaces anything. For tools,
+  `asset.import`.
+- **Rename and move assets in the Content Browser** (F2, or drag onto a folder), folders included; what refers to them follows.
+  For tools, `asset.move_folder`.
+- Undoing an edit made before an asset was moved no longer brings back the asset's old path.
 - **An agent benchmark** in [Benchmarks/Agents](Benchmarks/Agents/README.md): an agent builds the same six games in Suevite and
   Godot, and a program plays and scores them. It has no results yet.
 - The repository moved to [github.com/ahmad-luqman/Suevite](https://github.com/ahmad-luqman/Suevite). Links to the old

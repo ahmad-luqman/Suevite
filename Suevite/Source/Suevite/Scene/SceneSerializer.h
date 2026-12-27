@@ -45,7 +45,8 @@ namespace Suevite {
 		static constexpr const char* SceneFormatName = "SueviteScene";
 		static constexpr const char* PrefabFormatName = "SuevitePrefab";
 		// Encodes declared asset fields for disk persistence, creating sidecars when needed. Missing and
-		// non-project references stay strings. onlyPath limits migration to that asset and its embedded images.
+		// non-project references stay strings. onlyPath limits migration to that asset with its sub-assets, or to what that
+		// folder holds.
 		// Uses the project's current index; batch writers refresh before calling. No-op without a project.
 		static bool EncodeAssetReferences(nlohmann::json& data, std::string& outError, const std::string& onlyPath = {});
 
@@ -68,6 +69,9 @@ namespace Suevite {
 		static nlohmann::json SerializeEntityTree(Entity root);
 		// Instantiates an entity tree with fresh UUIDs under parent (or as a root). Returns the new root.
 		static Entity DeserializeEntityTree(Scene& scene, const nlohmann::json& entities, Entity parent, std::string& outError);
+		// Creates any number of entity trees with fresh UUIDs, as roots of the scene, and returns every entity in the records'
+		// order. On failure nothing is left in the scene.
+		static std::optional<std::vector<Entity>> DeserializeEntities(Scene& scene, const nlohmann::json& entities, std::string& outError);
 		// Instantiates an entity tree keeping its IDs (a network spawn), under parent (or as a root): records as
 		// SerializeEntityTree writes them, the root first with Parent 0, every ID nonzero and free in the scene. Returns the
 		// root; on failure (an ID in use, invalid records) nothing is left in the scene.
@@ -100,7 +104,9 @@ namespace Suevite {
 
 	private:
 		static bool CreateEntities(Scene& scene, const nlohmann::json& entities, bool remapIDs, Entity rootParent, std::vector<Entity>& outCreated, std::string& outError);
-		// CreateEntities, leaving nothing behind on failure; returns the root.
+		// CreateEntities, leaving nothing behind on failure.
+		static std::optional<std::vector<Entity>> CreateAll(Scene& scene, const nlohmann::json& entities, bool remapIDs, Entity rootParent, std::string& outError);
+		// CreateAll for records of one tree; returns the root.
 		static Entity CreateTree(Scene& scene, const nlohmann::json& entities, bool remapIDs, Entity rootParent, std::string& outError);
 	};
 

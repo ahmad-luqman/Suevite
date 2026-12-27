@@ -313,6 +313,9 @@ costs one view.
 - `editor.panel {"name":"Project Settings","open":true,"focus":true}` opens, closes or focuses an editor
   window (`Viewport`, `Game`, `Hierarchy`, `Inspector`, `Scene`, `Content Browser`, `Console`,
   `Project Settings`, `Animation Graph`, `Property Animation`; only Project Settings can be closed) and returns `{name, open}`.
+  `"search":"c:light"` fills in the search box of the Hierarchy or the Content Browser.
+- `entity.copy {"entities":["Lamp"]}` returns entities as a JSON document, and `entity.paste {"data":<document>}` adds them to this
+  or another scene. The editor's Copy and Paste use the same text on the clipboard.
 
 - `editor.thumbnail {"path":"Assets/Models/Ship.glb","output":"ship.png","refresh":false}` makes (or reads from
   the cache) the content-browser preview of an image, `.hdr` environment, `.gltf`/`.glb` model, `.bprefab` or

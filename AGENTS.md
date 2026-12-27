@@ -286,6 +286,12 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   scripts): macOS universal (arm64 + x86_64, Jolt's x86-64 half at SSE4.2, with the loader and MoltenVK from
   `scripts/ci-universal-vulkan.sh`, every shipped Mach-O checked for both and the x86-64 half started under Rosetta),
   macOS signed ad hoc or with a Developer ID, Windows signed when its secrets are set. See `Docs/Shipping.md`.
+- **Moved assets and undo.** Undo entries hold asset paths as text, and undo cannot move a file back. `EditorContext` therefore takes
+  a move into the history's current state without an entry (`EditorHistory::Rebase`) and remembers it, and every state that undo
+  restores goes through `FollowMovedAssets` first. Code that rewrites asset values in component JSON uses
+  `Prefab::ForEachAssetValue`, which also reaches a prefab instance's `Baseline`.
+- **Entity clipboard and imports.** `EntityClipboard` (Scene) is the text that `entity.copy` returns and the editor puts on the
+  clipboard. `AssetImport` (Asset) plans every file before it copies one, so a refused `asset.import` changes nothing.
 - **Editor file dialogs.** Path prompts add native pickers (`Suevite-Editor/Source/FileDialogs`, nativefiledialog-extended,
   editor only). Linux uses the XDG portal and needs D-Bus development files at build time; without them the editor
   builds with typed paths only, and a picker that fails at runtime leaves the typed path usable.

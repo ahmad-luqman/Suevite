@@ -1,5 +1,6 @@
 #include "Suevite/Core/Window.h"
 
+#include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/Input.h"
 #include "Suevite/Core/Platform.h"
@@ -228,7 +229,7 @@ namespace Suevite {
 			std::vector<std::filesystem::path> droppedPaths;
 			droppedPaths.reserve(static_cast<size_t>(count));
 			for (int i = 0; i < count; i++)
-				droppedPaths.emplace_back(paths[i]);
+				droppedPaths.push_back(FileSystem::PathFromUtf8(paths[i]));
 			WindowDropEvent event(std::move(droppedPaths));
 			if (data.EventCallback)
 				data.EventCallback(event); });

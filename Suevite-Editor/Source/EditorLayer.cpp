@@ -16,6 +16,7 @@
 #include "Suevite/Core/Application.h"
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/Input.h"
+#include "Suevite/Events/ApplicationEvent.h"
 #include "Suevite/Core/JsonUtils.h"
 #include "Suevite/Core/Log.h"
 #include "Suevite/Core/MemoryTracker.h"
@@ -359,6 +360,8 @@ namespace Suevite {
 				m_Context.SetStatus(fmt::format("Reloading {} changed asset(s)", report.Assets.size()), false);
 		};
 		m_Session.OnAssetMoved = [this](const std::string& from, const std::string& to) {
+			m_Context.OnAssetMoved(from, to);
+			m_ContentBrowserPanel.OnAssetMoved(from, to);
 			m_MaterialEditorPanel.OnAssetMoved(from, to);
 			m_AnimationGraphPanel.OnAssetMoved(from, to);
 			m_AnimationMaskPanel.OnAssetMoved(from, to);
@@ -760,7 +763,7 @@ namespace Suevite {
 								 return nlohmann::json{ { "open", m_MaterialEditorPanel.IsOpen() }, { "path", draft.GetPath() }, { "dirty", draft.IsDirty() }, { "valid", valid }, { "problem", valid ? std::string() : problem }, { "externalChange", draft.HasExternalChange() }, { "error", m_MaterialEditorPanel.GetError() }, { "warnings", warnings } };
 							 } });
 
-		m_Commands.Register({ "editor.panel", "Opens, closes or focuses an editor window (e.g. focus the Game view, open Project Settings) and returns {name, open}.", EditorCommandSchemas::Panel(), [this](AutomationSession&, const nlohmann::json& params) {
+		m_Commands.Register({ "editor.panel", "Opens, closes or focuses an editor window (e.g. focus the Game view, open Project Settings), or searches in the Hierarchy or Content Browser, and returns {name, open}.", EditorCommandSchemas::Panel(), [this](AutomationSession&, const nlohmann::json& params) {
 								 const std::string name = params["name"].get<std::string>();
 								 static_assert(EditorCommandSchemas::ProjectSettingsIsTheOnlyClosablePanel(), "a new closable panel needs its own open flag here");
 								 const bool closable = EditorCommandSchemas::IsClosablePanel(name);
@@ -772,6 +775,15 @@ namespace Suevite {
 										 throw CommandError("the " + name + " window cannot be closed");
 								 }
 								 const bool isOpen = !closable || m_ProjectSettingsOpen;
+								 if (const auto search = params.find("search"); search != params.end())
+								 {
+									 if (name == EditorCommandSchemas::HierarchyTitle)
+										 m_HierarchyPanel.SetSearch(search->get<std::string>());
+									 else if (name == EditorCommandSchemas::ContentBrowserTitle)
+										 m_ContentBrowserPanel.SetSearch(search->get<std::string>());
+									 else
+										 throw CommandError("the " + name + " window has no search");
+								 }
 								 if (params.value("focus", false))
 								 {
 									 if (!isOpen)
@@ -1165,6 +1177,7 @@ namespace Suevite {
 		CancelVertexSnap();
 		if (m_Renderer)
 			m_Renderer->InvalidatePicking();
+		m_Context.FollowMovedAssets(state);
 		Ref<Scene> scene = CreateRef<Scene>();
 		if (!SceneSerializer::DeserializeScene(*scene, state, error))
 			return false;
@@ -1613,6 +1626,18 @@ namespace Suevite {
 		m_GameViewStatus = m_GameRenderer->GetStatistics().Failed ? GameViewStatus::RenderFailed : GameViewStatus::Rendered;
 	}
 
+	void EditorLayer::OnEvent(Event& event)
+	{
+		EventDispatcher dispatcher(event);
+		dispatcher.Dispatch<WindowDropEvent>([this](WindowDropEvent& drop) {
+			if (Project::GetActive())
+				m_ContentBrowserPanel.OnFilesDropped(drop.GetPaths());
+			else
+				m_Context.SetStatus("Open a project before dropping files to import", true);
+			return true;
+		});
+	}
+
 	void EditorLayer::HandleShortcuts()
 	{
 		const ImGuiIO& io = ImGui::GetIO();
@@ -1635,9 +1660,19 @@ namespace Suevite {
 			m_Context.Execute("editor.duplicate");
 			m_Context.CommitHistory();
 		}
-		if (!m_VertexSnapDrag && !control && !flying && !ImGuizmo::IsUsing() && !ImGui::IsAnyItemActive() && (m_ViewportFocused || m_ViewportHovered))
+		const bool overViewport = m_ViewportFocused || m_ViewportHovered;
+		// The mouse may rest over the viewport while the content browser has the keyboard: Delete is about its file then.
+		const bool editsEntities = m_HierarchyPanel.IsFocused() || (overViewport && !m_ContentBrowserPanel.IsFocused());
+		if (control && editsEntities && !m_GameViewFocused)
 		{
-			if (!m_Session.IsPlaying())
+			if (Input::IsKeyPressed(KeyCode::C))
+				m_Context.CopySelection();
+			if (Input::IsKeyPressed(KeyCode::V))
+				m_Context.PasteEntities(m_Context.GetPasteParent());
+		}
+		if (!m_VertexSnapDrag && !control && !flying && !ImGuizmo::IsUsing() && !ImGui::IsAnyItemActive())
+		{
+			if (!m_Session.IsPlaying() && overViewport)
 			{
 				for (const auto& operation : GizmoOperations)
 					if (Input::IsKeyPressed(static_cast<KeyCode>(operation.Shortcut)))
@@ -1645,7 +1680,7 @@ namespace Suevite {
 				if (Input::IsKeyPressed(KeyCode::F))
 					FocusSelection();
 			}
-			if (Input::IsKeyPressed(KeyCode::Delete) && m_Session.GetSelection().IsValid())
+			if (editsEntities && Input::IsKeyPressed(KeyCode::Delete) && m_Session.GetSelection().IsValid())
 			{
 				m_Context.Execute("editor.delete");
 				m_Context.CommitHistory();
@@ -1906,6 +1941,11 @@ namespace Suevite {
 				Undo();
 			if (ImGui::MenuItem(("Redo " + m_History.RedoName()).c_str(), "Ctrl+Y", false, m_History.CanRedo() && !m_Session.IsPlaying()))
 				Redo();
+			ImGui::Separator();
+			if (ImGui::MenuItem("Copy", "Ctrl+C", false, m_Session.GetSelection().IsValid()))
+				m_Context.CopySelection();
+			if (ImGui::MenuItem("Paste", "Ctrl+V", false, static_cast<bool>(m_Session.GetScene())))
+				m_Context.PasteEntities(m_Context.GetPasteParent());
 			ImGui::Separator();
 			ImGui::MenuItem("Project Settings...", nullptr, &m_ProjectSettingsOpen, static_cast<bool>(Project::GetActive()));
 			ImGui::EndMenu();

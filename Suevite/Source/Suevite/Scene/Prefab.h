@@ -18,6 +18,7 @@
 
 namespace Suevite {
 
+	struct ComponentInfo;
 	// Links prefab instances to their source file, merges later source edits into them and writes an instance's
 	// overrides back (Apply). Merges are three-way: PrefabComponent::Baseline (the source as last merged), the
 	// instance's current state and the new source, compared field by field through the component registry, so local
@@ -183,6 +184,9 @@ namespace Suevite {
 		// baselines hold UUID asset references. False when an asset reference is malformed or no project is active; a
 		// UUID of a missing asset becomes the same opaque asset-uuid:// key component readers keep.
 		static bool NormalizeTracking(PrefabComponent& link, std::string& outError);
+		// Visits every asset value of a live component's JSON, with those of a Prefab's baseline. Returns whether the component
+		// has every field it declares.
+		static bool ForEachAssetValue(const ComponentInfo& info, nlohmann::json& data, const std::function<void(nlohmann::json& value, const std::string& label)>& visit);
 		// Visits every asset value that a baseline's records declare (label: "<component>.<field>"), until visit
 		// returns false; returns whether it ran to the end.
 		static bool ForEachBaselineAssetValue(nlohmann::json& baseline, const std::function<bool(nlohmann::json& value, const nlohmann::json& record, const std::string& label)>& visit);
