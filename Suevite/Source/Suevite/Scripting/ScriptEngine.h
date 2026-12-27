@@ -20,6 +20,7 @@ namespace Suevite {
 
 	class Entity;
 	class Scene;
+	class ScriptProfiler;
 	struct NetworkEvent;
 
 	// Runs Lua behaviours (ScriptComponent) for one playing scene. A script file returns a class table:
@@ -120,10 +121,14 @@ namespace Suevite {
 		// last expression (if any) is returned as a string.
 		bool ExecuteString(const std::string& code, std::string& outResult);
 
-		// Records a script error (logged, and returned by GetErrors, e.g. play.step's scriptErrors).
+		// Records a script error (logged, and returned by GetErrors, e.g. play.step's scriptErrors): a message, then the call stack
+		// where there is one (ScriptErrorText).
 		void ReportError(const std::string& message);
 		const std::vector<std::string>& GetErrors() const { return m_Errors; }
 		void ClearErrors() { m_Errors.clear(); }
+		// Time per script and callback, while something reads it.
+		ScriptProfiler& GetProfiler();
+		const ScriptProfiler& GetProfiler() const;
 
 		// Loads a script in an isolated Lua state and returns its Properties defaults (editor inspector).
 		static std::optional<nlohmann::json> LoadScriptProperties(const std::string& scriptPath, std::string& outError);

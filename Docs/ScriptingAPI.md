@@ -48,8 +48,8 @@ return Player
   (with its properties) before any `OnCreate` runs, so `OnCreate` can use `GetScript()` on the others.
   A script added later on its own (`AddComponent("Script", ...)`) starts immediately. An entity destroyed
   before its `OnCreate` ran gets neither `OnCreate` nor `OnDestroy`.
-- A runtime error disables only the failing instance and is reported (file:line) in the log and in
-  `play.step`'s `scriptErrors`.
+- A runtime error disables only the failing instance and is reported with its call stack in the log (the editor's Console),
+  in `play.step`'s `scriptErrors` and as a `scriptError` event ([Errors and call stacks](#errors-and-call-stacks)).
 - `contact` in `OnCollisionBegin` is a table describing where and how hard the bodies first touched:
   `Point` (Vec3, world space, midway between the surfaces), `Normal` (Vec3, unit, pointing away from
   `other`: a body landing on the ground gets `(0, 1, 0)`) and `Impulse` (number, N·s: the estimated impulse
@@ -106,6 +106,49 @@ with `asset.write` or `asset.refresh` (which also reloads models and textures ch
   coroutines or event handlers keep running the old code until they are created again (`OnReload` can restart them).
   A disabled instance's timers and handlers were cancelled when it failed.
 - Deleting a script leaves its running version in place until play stops.
+
+### Errors and call stacks
+
+A script error is reported as one text: the message with where it was raised, what was running in parentheses, then the calls
+that led there, innermost first.
+
+```
+Assets/Scripts/Player.lua:12: attempt to index a nil value (field 'Target') (in OnUpdate)
+stack traceback:
+	Assets/Scripts/Player.lua:12: in upvalue 'aim'
+	Assets/Scripts/Player.lua:20: in function <Assets/Scripts/Player.lua:18>
+```
+
+- Timers, coroutines and event handlers name their entity: `(in a timer of 'Door' (1234))`. An error in a coroutine's first run
+  also fails the code that started it, whose calls follow under `(the coroutine was started from)`.
+- An error in a module that `require` loads shows the module's lines, then the `require`.
+- `error` takes any value: one with a `__tostring` shows what that returns, another table `(error object is a table value)`.
+- `pcall` and `xpcall` in your scripts catch errors as usual, and what they catch is not reported. A script that calls
+  `error(message, 0)` with a message it caught from `require` or `StartCoroutine` keeps the original call stack.
+- `scriptError` events carry `message` and `traceback` separately (`traceback` is null for a script that does not compile).
+
+### Finding slow scripts
+
+`script.profile` measures the time scripts take, per script and callback. Turn it on, play, then read it:
+
+```json
+[
+	{ "command": "script.profile", "params": { "enabled": true } },
+	{ "command": "play.start" },
+	{ "command": "play.step", "params": { "frames": 600 } },
+	{ "command": "script.profile", "params": { "limit": 10 } }
+]
+```
+
+- Each row is one function of one script: `OnUpdate`, `timer`, `coroutine` (each resume is a call), `event 'Died'`, `RPC 'Fire'`,
+  `class load`, `module load`. `function` says where it is defined, which tells two timers apart.
+- `selfMs` leaves out the handlers of events the call emitted and the other calls it caused through the engine, which have rows
+  of their own; `totalMs` includes them. Calling another script's method directly is part of the caller.
+- Time in bindings belongs to the script that called them: a slow row may be one `Physics` query too many.
+- The instruction limit (below) slows tight Lua by up to 2.7 times; `project.set {"scriptInstructionLimit": 0}` before play measures
+  what the finished game will take. Measuring costs well under a microsecond per call, outside the call's own time.
+- The statistics overlay (the Game view's **Stats**, `SueviteRuntime --stats`) lists the five costliest rows of the last 60 frames.
+- Builds configured with `-DSUEVITE_PROFILE=ON` show every call as a Tracy zone ([Rendering.md](Rendering.md)).
 
 ### Scripts that never return
 

@@ -344,6 +344,10 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   (`ScriptEngine::DisableInstructionLimit`); the editor and the CLI keep it. It counts instructions, not time, as a watchdog
   thread would need `lua_sethook` from another thread, could not see a script's own coroutines and would count blocking bindings.
   `sol::lib::debug` stays closed: `debug.sethook` would remove it.
+- **Script errors and time.** An error's text is `ScriptErrorText`'s: message, context, one traceback. `HandleMessage` is sol2's default
+  handler and `ScriptOwnerScope::Index`'s; add context with `AddContext`, never by appending, which would land after the traceback.
+  A new way to call Lua puts a `ScriptCallTimer` around the call itself, inside its `ScriptOwnerScope` and not around the lookup,
+  or `script.profile`, the overlay and Tracy miss it. `ScriptProfiler` measures only while a `Reader` is on.
 - **Input: host reads vs game reads.** `Input` holds every event (editor shortcuts and camera read it); the game
   (Lua's `Input`, input actions) reads `GameInput`, which sees only what the host routes to it: `Input::SetGameFocus`
   (keyboard, gamepads) and `SetGamePointer` (mouse), the same flags as `GameUI`'s navigation and pointer (the editor

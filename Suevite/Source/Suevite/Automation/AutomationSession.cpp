@@ -15,6 +15,7 @@
 #include "Suevite/Scene/SceneSerializer.h"
 #include "Suevite/Scene/SceneEventListener.h"
 #include "Suevite/Scripting/ScriptEngine.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 
 #include <spdlog/fmt/fmt.h>
 
@@ -94,10 +95,10 @@ namespace Suevite {
 				m_Hub.Publish(AutomationEventType::Animation, { { "name", name }, { "clip", clip }, { "layer", layer.empty() ? nlohmann::json() : nlohmann::json(layer) }, { "entity", EntityRef(entity) }, { "frame", scene.GetFrameCount() } });
 		}
 
-		void OnScriptError(Scene& scene, const std::string& message) override
+		void OnScriptError(Scene& scene, const std::string& message, const std::string& traceback) override
 		{
 			if (m_Hub.Wants(AutomationEventType::ScriptError))
-				m_Hub.Publish(AutomationEventType::ScriptError, { { "message", message }, { "frame", scene.GetFrameCount() } });
+				m_Hub.Publish(AutomationEventType::ScriptError, { { "message", message }, { "traceback", traceback.empty() ? nlohmann::json() : nlohmann::json(traceback) }, { "frame", scene.GetFrameCount() } });
 		}
 
 	private:
@@ -116,6 +117,8 @@ namespace Suevite {
 		// A play copy reports to m_SceneEvents, which goes with the session; hosts may still hold the copy.
 		if (m_Scene && m_Scene != m_EditScene)
 			m_Scene->SetEventListener(nullptr);
+		// script.profile's reader is gone.
+		ScriptProfiler::SetEnabled(ScriptProfiler::Reader::Command, false);
 	}
 
 	AutomationSession::EventClientScope::EventClientScope(AutomationSession& session, EventClient client)

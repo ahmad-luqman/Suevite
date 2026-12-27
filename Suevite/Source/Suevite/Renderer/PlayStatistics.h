@@ -2,6 +2,7 @@
 
 #include "Suevite/Renderer/RenderUtils.h"
 #include "Suevite/Renderer/SceneRenderer.h"
+#include "Suevite/Scripting/ScriptProfiler.h"
 
 #include <nlohmann/json.hpp>
 
@@ -27,6 +28,8 @@ namespace Suevite {
 		std::optional<float> FrameMilliseconds;
 		std::optional<uint32_t> PhysicsBodies;
 		uint64_t LuaBytes = 0;
+		// Averages while ScriptProfiler's Overlay reader is on; null before its first complete measurement.
+		std::optional<ScriptProfile> Scripts;
 		std::optional<SceneRendererStatistics> Renderer;
 		// Full render.stats settings/counters captured along with Renderer; null when the frame did not render.
 		nlohmann::json RenderDetails;

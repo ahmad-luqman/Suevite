@@ -88,8 +88,9 @@ namespace Suevite {
 		{
 			Kind Type = Kind::Timer;
 			UUID Owner = 0;
-			// Timers only. A one-shot timer has Remaining 1 (and Interval 0).
+			// What a timer calls; a coroutine's body, which its thread runs, for ScriptCallTimer to name.
 			sol::protected_function Callback;
+			// Timers only. A one-shot timer has Remaining 1 (and Interval 0).
 			double Interval = 0.0;
 			// Firings left; 0 means unlimited (repeating timers).
 			uint32_t Remaining = 0;

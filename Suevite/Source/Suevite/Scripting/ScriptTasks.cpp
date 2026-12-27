@@ -1,69 +1,16 @@
 #include "Suevite/Scripting/ScriptTasks.h"
 
 #include "Suevite/Core/Assert.h"
+#include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptGlue.h"
 
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace Suevite {
-
-	namespace {
-
-		// Protected helpers for a failed coroutine. Lua is compiled as C, so an error raised outside a protected
-		// call would longjmp past the C++ frames above; these run in lua_pcall on the running thread.
-		int ErrorObjectToString(lua_State* state)
-		{
-			// Honours __tostring (which may itself fail: the pcall catches that).
-			luaL_tolstring(state, 1, nullptr);
-			return 1;
-		}
-
-		int CoroutineTraceback(lua_State* state)
-		{
-			luaL_traceback(state, static_cast<lua_State*>(lua_touserdata(state, 1)), nullptr, 0);
-			return 1;
-		}
-
-		// The value on top of `running` as text (popped), or a description of it when converting fails.
-		std::string PopAsText(lua_State* running)
-		{
-			const std::string type = luaL_typename(running, -1);
-			lua_pushcfunction(running, &ErrorObjectToString);
-			lua_insert(running, -2);
-			if (lua_pcall(running, 1, 1, 0) != LUA_OK)
-			{
-				lua_pop(running, 1);
-				return "(error object is a " + type + " value whose __tostring failed)";
-			}
-			std::string text = lua_tostring(running, -1);
-			lua_pop(running, 1);
-			return text;
-		}
-
-		// The dead coroutine's error object (left on its stack) as text, without running anything on it.
-		std::string ErrorText(lua_State* running, lua_State* thread)
-		{
-			lua_pushvalue(thread, -1);
-			lua_xmove(thread, running, 1);
-			return PopAsText(running);
-		}
-
-		// Where the dead coroutine failed (its stack is intact until lua_closethread), or empty.
-		std::string Traceback(lua_State* running, lua_State* thread)
-		{
-			lua_pushcfunction(running, &CoroutineTraceback);
-			lua_pushlightuserdata(running, thread);
-			std::string traceback;
-			if (lua_pcall(running, 1, 1, 0) == LUA_OK)
-				traceback = lua_tostring(running, -1);
-			lua_pop(running, 1);
-			return traceback;
-		}
-
-	}
 
 	ScriptTasks::ScriptTasks(const sol::state_view& lua, ScriptContext& context, ScriptHost& host)
 		: m_MainState(lua.lua_state())
@@ -110,11 +57,15 @@ namespace Suevite {
 
 		// Registered before it runs, so the body can stop itself (StopAllCoroutines) like any later run.
 		const uint64_t id = m_NextID++;
-		m_Tasks.emplace(id, Task{ .Type = Kind::Coroutine, .Owner = owner, .Thread = std::move(thread) });
+		m_Tasks.emplace(id, Task{ .Type = Kind::Coroutine, .Owner = owner, .Callback = sol::protected_function(m_MainState, function), .Thread = std::move(thread) });
 
 		std::string error;
 		if (!Resume(id, caller, argumentCount, error))
-			throw std::runtime_error(error + " (in a coroutine)");
+		{
+			// Its own stack ends where the coroutine begins; the rest is the caller's.
+			error = ScriptErrorText::ContinueTraceback(std::move(error), "the coroutine was started from", ScriptErrorText::GetTraceback(caller, caller, 1));
+			throw std::runtime_error(ScriptErrorText::AddContext(std::move(error), " (in a coroutine)"));
+		}
 		return id;
 	}
 
@@ -227,7 +178,10 @@ namespace Suevite {
 		}
 
 		ScriptOwnerScope scope(m_Context, owner, "timer");
-		const sol::protected_function_result result = callback(ScriptTaskHandle{ id });
+		const sol::protected_function_result result = [&]() {
+			const ScriptCallTimer timer(scope, "timer", callback);
+			return callback(ScriptTaskHandle{ id });
+		}();
 		std::string error;
 		if (!scope.Failed(result, error))
 			return;
@@ -246,11 +200,13 @@ namespace Suevite {
 	bool ScriptTasks::Resume(uint64_t id, lua_State* from, int nargs, std::string& outError)
 	{
 		sol::thread thread;
+		sol::protected_function body;
 		UUID owner = 0;
 		{
 			// Copied: this reference keeps the coroutine alive even if it cancels its own task while it runs.
 			const Task& task = m_Tasks.at(id);
 			thread = task.Thread;
+			body = task.Callback;
 			owner = task.Owner;
 		}
 		lua_State* coroutine = thread.thread_state();
@@ -260,11 +216,15 @@ namespace Suevite {
 		const ActiveResume previous = std::exchange(m_Active, ActiveResume{ .Thread = coroutine });
 		int resultCount = 0;
 		int status = LUA_OK;
-		const char* stop = nullptr;
+		std::optional<std::string> stop;
 		{
 			ScriptOwnerScope scope(m_Context, owner, "coroutine resume");
-			status = lua_resume(coroutine, from, nargs, &resultCount);
-			stop = m_Context.Budget.GetStop();
+			{
+				const ScriptCallTimer timer(scope, "coroutine", body);
+				status = lua_resume(coroutine, from, nargs, &resultCount);
+			}
+			if (m_Context.Budget.IsSpent())
+				stop = m_Context.Budget.GetStopText();
 		}
 		const WaitRequest wait = std::exchange(m_Active, previous).Wait;
 
@@ -273,7 +233,7 @@ namespace Suevite {
 		{
 			lua_pop(coroutine, resultCount);
 			m_Tasks.erase(id);
-			outError = stop;
+			outError = *stop;
 			if (status == LUA_YIELD)
 			{
 				ScriptOwnerScope scope(m_Context, owner, "coroutine close");
@@ -305,11 +265,15 @@ namespace Suevite {
 		// __tostring may create timers or handlers, which must end with the failing instance.
 		{
 			ScriptOwnerScope scope(m_Context, owner, "coroutine error text");
-			outError = ErrorText(from, coroutine);
+			lua_pushvalue(coroutine, -1);
+			lua_xmove(coroutine, from, 1);
+			outError = ScriptErrorText::PopAsText(from);
+			if (stop)
+				outError = *stop;
 		}
-		const std::string traceback = Traceback(from, coroutine);
-		if (!traceback.empty())
-			outError += "\n" + traceback;
+		// Nothing handled the message on the way: lua_resume takes no handler, but leaves the stack to look at.
+		if (!ScriptErrorText::HasTraceback(outError))
+			outError = ScriptErrorText::ContinueTraceback(std::move(outError), {}, ScriptErrorText::GetTraceback(from, coroutine));
 		// Closes the dead coroutine's pending to-be-closed variables (their __close gets the error), as its owner.
 		lua_pushvalue(coroutine, -1);
 		lua_xmove(coroutine, from, 1);
@@ -325,7 +289,7 @@ namespace Suevite {
 			if (!lua_rawequal(from, -1, -2))
 			{
 				ScriptOwnerScope scope(m_Context, owner, "coroutine close error text");
-				outError += "\n(closing its to-be-closed variables also failed: " + PopAsText(from) + ")";
+				outError = ScriptErrorText::AddContext(std::move(outError), "\n(closing its to-be-closed variables also failed: " + ScriptErrorText::PopAsText(from) + ")");
 			}
 			else
 			{

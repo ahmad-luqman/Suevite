@@ -22,8 +22,9 @@ namespace Suevite {
 		// An Animator event marker playback crossed, before scripts receive it as OnAnimationEvent. `layer` is the layer that
 		// played the clip, empty for the base playback.
 		virtual void OnAnimationEvent(Scene& scene, Entity entity, const std::string& name, const std::string& clip, const std::string& layer) = 0;
-		// Every error ScriptEngine::ReportError records.
-		virtual void OnScriptError(Scene& scene, const std::string& message) = 0;
+		// Every error ScriptEngine::ReportError records, its call stack ("stack traceback:" and a line per call) apart from the
+		// message; empty for an error that has none, like a script that cannot be read.
+		virtual void OnScriptError(Scene& scene, const std::string& message, const std::string& traceback) = 0;
 	};
 
 }

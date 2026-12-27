@@ -39,7 +39,8 @@ namespace Suevite {
 		// Handlers that emit events themselves nest; deeper than this is almost certainly an endless loop.
 		static constexpr int MaxEmitDepth = 32;
 
-		ScriptEvents(const sol::state_view& lua, ScriptContext& context, ScriptHost& host);
+		// `kind` names what the handlers handle in ScriptProfiler's rows ("event").
+		ScriptEvents(const sol::state_view& lua, ScriptContext& context, ScriptHost& host, const char* kind);
 
 		ScriptEvents(const ScriptEvents&) = delete;
 		ScriptEvents& operator=(const ScriptEvents&) = delete;
@@ -80,6 +81,7 @@ namespace Suevite {
 		lua_State* m_MainState = nullptr;
 		ScriptContext& m_Context;
 		ScriptHost& m_Host;
+		const char* m_Kind;
 		// Ordered by id, which is subscription order.
 		std::map<uint64_t, Subscription> m_Subscriptions;
 		uint64_t m_NextID = 1;
