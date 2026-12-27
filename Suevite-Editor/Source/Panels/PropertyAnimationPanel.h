@@ -29,7 +29,7 @@ namespace Suevite {
 			nlohmann::json Shown;
 		};
 		void DrawTimeline(Entity entity, const nlohmann::json& data);
-		void ApplyToTracks(Entity entity, const nlohmann::json& tracks, const TimelineEditor::Action& action, bool holds);
+		void ApplyToTracks(Entity entity, const nlohmann::json& tracks, const TimelineEditor::Action& action);
 		void DrawClipEvents(Entity entity);
 		void DrawEventTimeline(Entity entity, const nlohmann::json& events, float duration);
 		// Sets one field of a component as part of the edit that `committed` ends.

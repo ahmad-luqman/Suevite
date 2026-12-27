@@ -230,9 +230,9 @@ namespace Suevite {
 			m_Context.EditField("animation.sample", { { "entity", static_cast<uint64_t>(entity.GetUUID()) }, { "time", m_Time } }, true, action.Kind == ActionKind::ScrubEnded);
 		}
 		else if (action.Kind != ActionKind::None)
-			ApplyToTracks(entity, tracks, action, holds(std::min(action.Row, tracks.size() - 1)));
+			ApplyToTracks(entity, tracks, action);
 	}
-	void PropertyAnimationPanel::ApplyToTracks(Entity entity, const json& tracks, const TimelineEditor::Action& action, bool holds)
+	void PropertyAnimationPanel::ApplyToTracks(Entity entity, const json& tracks, const TimelineEditor::Action& action)
 	{
 		const auto set = [&](const json& value, bool committed) { SetField(entity, "PropertyAnimation", "Tracks", value, committed); };
 		switch (action.Kind)
@@ -268,7 +268,7 @@ namespace Suevite {
 				m_Keys.Selected.clear();
 				break;
 			case ActionKind::Insert:
-				if (auto inserted = TimelineEdit::InsertKey(tracks, action.Row, action.Time, holds))
+				if (auto inserted = TimelineEdit::InsertKey(tracks, action.Row, action.Time))
 				{
 					set(inserted->Tracks, true);
 					m_Keys.Selected = std::move(inserted->Selected);

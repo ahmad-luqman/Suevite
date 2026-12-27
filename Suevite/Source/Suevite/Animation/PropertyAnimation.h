@@ -77,6 +77,9 @@ namespace Suevite {
 		// Tracks reaching the same field of the same entity (also through different spellings) apply in order, so the last
 		// nonempty one wins.
 		static bool Sample(Entity entity, const PropertyAnimationComponent& animation, float time, std::string& outError);
+		// The Value of a key at `blend` (0 to 1) of the way between two: lane by lane, rotations the shortest way. What
+		// samples show there, for fields that are not discrete and tracks that are not Stepped.
+		static glm::vec4 Mix(const ComponentFieldType& type, const glm::vec4& from, const glm::vec4& to, double blend);
 		// Captures a field of `target` (ResolveTarget's), adding PropertyAnimation to `entity` if needed. Inserts/replaces in
 		// the last nonempty track of that entity spelled the same way, else in the last nonempty one reaching the same field
 		// another way, else in the last such empty one; a new track of a discrete field is Stepped. Fails while a keyed track

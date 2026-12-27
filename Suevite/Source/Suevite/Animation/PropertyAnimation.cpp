@@ -127,20 +127,13 @@ namespace Suevite {
 					break;
 			}
 			const double blend = track.Stepped || left.Time == right.Time ? 0 : std::clamp((static_cast<double>(time) - left.Time) / (right.Time - left.Time), 0.0, 1.0);
-			// Stepped rotations keep their keys' Euler bits: a slerp at blend 0 would still round-trip them.
-			if (type.QuaternionRotation && !track.Stepped)
-			{
-				const auto first = Math::QuatFromEuler(glm::radians(glm::vec3(left.Value)));
-				const auto second = Math::QuatFromEuler(glm::radians(glm::vec3(right.Value)));
-				const auto degrees = glm::degrees(Math::EulerFromQuat(glm::normalize(glm::slerp(first, second, static_cast<float>(blend)))));
-				return { degrees.x, degrees.y, degrees.z };
-			}
-			const auto lerpLane = [&](int lane) { return static_cast<float>(std::lerp(static_cast<double>(left.Value[lane]), static_cast<double>(right.Value[lane]), blend)); };
+			// Stepped tracks keep their keys' bits: a rotation mixed at blend 0 would still round-trip its Euler angles.
+			const glm::vec4 mixed = track.Stepped ? left.Value : PropertyAnimation::Mix(type, left.Value, right.Value, blend);
 			if (type.Count == 0)
-				return lerpLane(0);
+				return mixed.x;
 			nlohmann::json value = nlohmann::json::array();
 			for (int lane = 0; lane < static_cast<int>(type.Count); lane++)
-				value.push_back(lerpLane(lane));
+				value.push_back(mixed[lane]);
 			return value;
 		}
 
@@ -388,6 +381,20 @@ namespace Suevite {
 	Entity PropertyAnimation::ResolveTarget(Entity timeline, UUID target)
 	{
 		return target == 0 ? timeline : timeline.GetScene()->GetEntityByUUID(target);
+	}
+
+	glm::vec4 PropertyAnimation::Mix(const ComponentFieldType& type, const glm::vec4& from, const glm::vec4& to, double blend)
+	{
+		if (type.QuaternionRotation)
+		{
+			const auto first = Math::QuatFromEuler(glm::radians(glm::vec3(from)));
+			const auto second = Math::QuatFromEuler(glm::radians(glm::vec3(to)));
+			return { glm::degrees(Math::EulerFromQuat(glm::normalize(glm::slerp(first, second, static_cast<float>(blend))))), 0.0f };
+		}
+		glm::vec4 result(0.0f);
+		for (int lane = 0; lane < 4; lane++)
+			result[lane] = static_cast<float>(std::lerp(static_cast<double>(from[lane]), static_cast<double>(to[lane]), blend));
+		return result;
 	}
 
 	bool PropertyAnimation::Sample(Entity entity, const PropertyAnimationComponent& animation, float time, std::string& outError)
