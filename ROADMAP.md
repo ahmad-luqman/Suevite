@@ -118,8 +118,7 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P3 — Debugging and editor workflow
 
-- **Curve and dope-sheet editor — M.** For property animation and clip events; nodes in the graph editor off the fixed
-  grid.
+- **Curve tangents — S.** Eased keys with editable tangents for property animation; keys are linear or stepped today.
 
 ---
 

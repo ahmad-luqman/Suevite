@@ -1554,10 +1554,22 @@ The entity needs a PropertyAnimation and a running Play/Simulate scene. Automati
 `animation.control` (also supports `Status`, returning normalized time, playing, failed and error),
 `animation.key` and `animation.sample`. The latter samples without changing the runtime clock.
 
+### Timelines in the editor
+
+The Property Animation window shows the selected entity's tracks on a **Dope Sheet**, a row for each track, and number fields as
+**Curves**. Click a key or drag a box to select (Ctrl/Cmd adds), drag to move, double-click to add a key, Delete to remove. A key
+dropped on another replaces it. The wheel zooms, the middle mouse button moves the view, and dragging along the time ruler scrubs.
+Snap keeps keys on frames. On curves, dragging also changes the value; Shift keeps it to time or value alone. Between keys, curves are
+straight (or stepped): there are no tangents. Rotations turn the shortest way, which their curve of Euler angles does not show.
+Each drag is one undo step; Escape takes it back.
+
+With an Animator selected, **Clip Events** below shows its `Events` for one clip, a row for each name, edited the same way.
+
 ### Animation graph authoring
 
 The Animation Graph panel opens `.banimgraph` files by Content Browser double-click or
-`editor.animation_graph`. Its state diagram marks the initial state; clicking a state edits its clip
+`editor.animation_graph`. Its state diagram marks the initial state. Drag states to arrange them and the background to look around; Frame All shows
+everything. Clicking a state edits its clip
 or blend-space source, loop and root-motion flags and blend axes. Parameters and ordered transitions
 are edited below, including typed conditions, fade durations and optional exit times. Higher Priority
 and Lower Priority change transition array order. Renames update references; deleting a state deletes
@@ -2230,7 +2242,8 @@ A graph has `InitialState`, `Parameters`, `States` and `Transitions`. Parameters
 (`Float`, `Bool`, `Trigger`) and an optional `Default` (0 / false; triggers must default false). States
 have a unique `Name`, exactly one of `Clip` (empty selects the first clip) or `BlendSpace` (an Animator
 blend-space name), optional Float parameter names `ParameterX`/`ParameterY`, `Looping` (true), and
-`RootMotion` (false). Graphs are limited to 64 parameters, 128 states, 512 transitions and 64 conditions
+`RootMotion` (false). An optional `Position` (`[x, y]`, the center of its node) places the state in the editor's diagram;
+playback ignores it. Graphs are limited to 64 parameters, 128 states, 512 transitions and 64 conditions
 per transition. Unknown fields, duplicate names and broken references are rejected.
 
 Transitions have `From` (empty/omitted = any state), `To`, `Duration` (crossfade seconds, default 0.15,

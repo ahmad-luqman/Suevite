@@ -290,6 +290,9 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   a move into the history's current state without an entry (`EditorHistory::Rebase`) and remembers it, and every state that undo
   restores goes through `FollowMovedAssets` first. Code that rewrites asset values in component JSON uses
   `Prefab::ForEachAssetValue`, which also reaches a prefab instance's `Baseline`.
+- **Timelines in the editor.** `TimelineEditor` turns the mouse into actions and knows no components, `TimelineEdit` applies them to
+  JSON, and `PropertyAnimationPanel` commits through `EditField`. A drag is always applied to the data it began with, so passing
+  over a key does not remove it. All three run headless in `TimelineTests`. A graph state's `Position` is the editor's alone.
 - **Entity clipboard and imports.** `EntityClipboard` (Scene) is the text that `entity.copy` returns and the editor puts on the
   clipboard. `AssetImport` (Asset) plans every file before it copies one, so a refused `asset.import` changes nothing.
 - **Editor file dialogs.** Path prompts add native pickers (`Suevite-Editor/Source/FileDialogs`, nativefiledialog-extended,

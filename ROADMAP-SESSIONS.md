@@ -5,7 +5,7 @@ sessions retained for reference. The order follows the roadmap's priorities (P0 
 P2 scale, P3 debugging and editor workflow, P4 rendering, P5 gameplay systems, P6 follow-ups), adjusted so that work a
 later session depends on comes first. Sessions 1–24 were planned against the earlier roadmap; sessions 26 onward follow
 the maturity assessment (`Docs/MaturityAssessment.md`) and the scope settled in `ROADMAP.md`.
-Updated on 27 December 2026: sessions 1–38 have shipped, and session 39 is next.
+Updated on 27 December 2026: sessions 1–39 have shipped, and session 40 is next.
 
 Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or more.
 
@@ -49,7 +49,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 36 | **Occlusion culling** ✅ | GPU two-phase HZB culling or CPU culling against baked occluders, chosen from the session 34 profile (L) | Neither: a software depth buffer on the CPU, drawn every frame from the largest opaque meshes, hides meshes, lights and sun shadow casters without baking or changing a pixel. The [level benchmark](Tests/Benchmarks/README.md)'s frame takes 43% of the time. |
 | 37 | **Script debugging** ✅ | Lua stack traces on every protected call (S); a per-script and per-callback Lua profiler with Tracy zones (M) | Shipped in [PR #115](https://github.com/ahmad-luqman/Suevite/pull/115). Most errors had a trace by then, from sol2; they now share one message handler and one form, and metamethods, caught endless loops and errors that are not text have one too. `script.profile`, the stats overlay and Tracy show the time per callback. |
 | 38 | **Lua debugger** ✅ | A Debug Adapter Protocol server in the editor, for VS Code and agents (L) | Shipped in [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116): breakpoints with conditions, hit counts and log messages, stepping through calls and coroutines, variables, expressions and a stop at uncaught errors ([Docs/Debugging.md](Docs/Debugging.md)), with a VS Code extension and `scripts/dap_editor.py` for agents and other editors. Exported games have no debugger. |
-| 39 | **Editor workflow** | Search, copy/paste, OS file drop, GUI rename and move (M); a curve and dope-sheet editor and free graph node placement (M) | P3. |
+| 39 | **Editor workflow** ✅ | Search, copy/paste, OS file drop, GUI rename and move (M); a curve and dope-sheet editor and free graph node placement (M) | Shipped in two PRs from [PR #119](https://github.com/ahmad-luqman/Suevite/pull/119) on: search, copy and paste as JSON text, imports by file drop, renames and moves of files and folders; then a dope sheet, curves, a clip event timeline and graph states placed by hand. Undo now follows moved assets. Curves have no tangents yet. |
 | 40 | **Custom shaders** | User materials with their own GLSL fragment code against a documented interface, errors in `project.validate` (L) | P4, first among rendering items: teams cannot work around its absence. |
 | 41 | **Fog** | Height fog, then froxel volumetric fog lit by the clustered lights and shadows (M) | P4. Volumetric fog can reuse the clustered light lists. |
 | 42 | **Global illumination** | One MoltenVK-friendly technique: baked irradiance probes or compute-updated DDGI-style probes (L) | P4. Sponza showed the gap plainly. |
@@ -73,7 +73,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
   the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** the editor workflow (session 39), or the networking session gaps.
+- **Next:** custom shaders (session 40), or the networking session gaps.
 
 ## Later (one session each)
 

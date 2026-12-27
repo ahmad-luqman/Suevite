@@ -8,6 +8,14 @@
 #include <algorithm>
 
 namespace Suevite {
+	namespace {
+		// Three states in a row.
+		glm::vec2 GridPlace(size_t index)
+		{
+			const size_t column = index % 3, row = index / 3;
+			return { 80.0f + static_cast<float>(column) * 180.0f, 30.0f + static_cast<float>(row) * 80.0f };
+		}
+	}
 	nlohmann::json AnimationGraphDraft::Default()
 	{
 		return { { "InitialState", "Idle" }, { "Parameters", nlohmann::json::array() }, { "States", { { { "Name", "Idle" }, { "Clip", "" }, { "Looping", true }, { "RootMotion", false } } } }, { "Transitions", nlohmann::json::array() } };
@@ -199,6 +207,47 @@ namespace Suevite {
 		std::erase_if(transitions.get_ref<nlohmann::json::array_t&>(), [&](const auto& t) { return t.at("From") == name || t.at("To") == name; });
 		if (Data["InitialState"] == name)
 			Data["InitialState"] = states[0]["Name"];
+	}
+	glm::vec2 AnimationGraphDraft::GetPosition(size_t index) const
+	{
+		const auto& state = Data["States"][index];
+		if (const auto position = state.find("Position"); position != state.end())
+			return { (*position)[0].get<float>(), (*position)[1].get<float>() };
+		return GridPlace(index);
+	}
+	void AnimationGraphDraft::MoveState(size_t index, glm::vec2 position)
+	{
+		auto& states = Data["States"];
+		if (index >= states.size())
+			return;
+		for (size_t i = 0; i < states.size(); i++)
+		{
+			// Whole numbers keep the file readable, and as doubles they equal what a reload reads.
+			const glm::vec2 place = glm::round(glm::clamp(i == index ? position : GetPosition(i), -AnimationGraph::MaxPosition, AnimationGraph::MaxPosition));
+			states[i]["Position"] = { static_cast<double>(place.x), static_cast<double>(place.y) };
+		}
+	}
+	void AnimationGraphDraft::PlaceNewState(size_t index)
+	{
+		const auto& states = Data["States"];
+		if (index >= states.size() || std::ranges::none_of(states, [](const auto& state) { return state.contains("Position"); }))
+			return;
+		// Of one more place than there are other states, one is free: a node covers at most four, so four times as many do.
+		for (size_t place = 0; place <= states.size() * 4; place++)
+		{
+			const glm::vec2 position = GridPlace(place);
+			bool free = true;
+			for (size_t i = 0; i < states.size() && free; i++)
+			{
+				const glm::vec2 distance = glm::abs(GetPosition(i) - position);
+				free = i == index || distance.x >= NodeSize.x || distance.y >= NodeSize.y;
+			}
+			if (free)
+			{
+				MoveState(index, position);
+				return;
+			}
+		}
 	}
 	void AnimationGraphDraft::RemoveParameter(size_t index)
 	{

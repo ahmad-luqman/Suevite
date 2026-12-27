@@ -71,6 +71,9 @@ In development.
   `asset.import`.
 - **Rename and move assets in the Content Browser** (F2, or drag onto a folder), folders included; what refers to them follows.
   For tools, `asset.move_folder`.
+- **A dope sheet and curves** in the Property Animation window: drag, add and remove keys with the mouse, snapped to frames. An
+  Animator's clip events have a timeline there too ([how](Docs/ScriptingAPI.md#timelines-in-the-editor)).
+- **Animation graph states can be placed freely.** The graph file keeps their `Position`; version 0.1.0 does not open such files.
 - Undoing an edit made before an asset was moved no longer brings back the asset's old path.
 - **An agent benchmark** in [Benchmarks/Agents](Benchmarks/Agents/README.md): an agent builds the same six games in Suevite and
   Godot, and a program plays and scores them. It has no results yet.
