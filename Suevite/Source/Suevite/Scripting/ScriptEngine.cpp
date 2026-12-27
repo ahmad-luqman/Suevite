@@ -661,9 +661,10 @@ namespace Suevite {
 		}
 
 		// Calls self:<name>(args...) if defined, with the instance as the current owner. Returns false (after
-		// reporting) if the call raised an error.
+		// reporting) if the call raised an error. `script` is for an instance that is gone already: a live one's is looked up when
+		// needed, as finding the callback may run a metamethod that removes the instance.
 		template<typename... Args>
-		static bool Invoke(ScriptEngine& engine, UUID id, const std::string& script, const sol::table& self, const char* name, Args&&... args)
+		static bool Invoke(ScriptEngine& engine, UUID id, std::string_view script, const sol::table& self, const char* name, Args&&... args)
 		{
 			ScriptOwnerScope scope(engine.m_Impl->Context, id, name);
 			std::string error;
@@ -694,9 +695,9 @@ namespace Suevite {
 			if (it == engine.m_Impl->Instances.end() || it->second.Failed)
 				return;
 
-			// Copy the table: the callback may destroy this instance (e.g. by removing its component). The path is only read before.
+			// Copy the table: the callback may destroy this instance (e.g. by removing its component).
 			const sol::table self = it->second.Self;
-			if (!Invoke(engine, id, it->second.ScriptPath, self, name, std::forward<Args>(args)...))
+			if (!Invoke(engine, id, {}, self, name, std::forward<Args>(args)...))
 				Fail(engine, id);
 		}
 

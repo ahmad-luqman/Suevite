@@ -116,8 +116,9 @@ namespace Suevite {
 		void Leave();
 		// Sets the stop, if the call has gone past a limit, given what the last firing charged.
 		void Charge(lua_State* state, int instructions);
-		// Keeps the text on top of the stack (popped) as the stop's.
-		void KeepStopText(lua_State* state) noexcept;
+		// Keeps the text on top of the stack (popped) as the stop's. Never inlined: OnInstructions leaves by longjmp, which on MSVC
+		// unwinds, and an inlined noexcept makes that end the process.
+		SV_NOINLINE void KeepStopText(lua_State* state) noexcept;
 
 		// Lua's state, for its heap size; null with no limit.
 		lua_State* m_State = nullptr;

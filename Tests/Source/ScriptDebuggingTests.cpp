@@ -269,6 +269,44 @@ return Busy
 		scene.OnRuntimeStop();
 	}
 
+	TEST_CASE("Looking a callback up may remove the instance it is for")
+	{
+		SueviteTest::TempProject project("ScriptProfilerRemoved");
+		REQUIRE(project.IsValid());
+		// Long enough to live on the heap, where ASan sees a stale read.
+		const std::string script = "Assets/AScriptWhosePathDoesNotFitInAShortString.lua";
+		project.WriteFile(script, R"(local A = {}
+setmetatable(A, { __index = function(_, key)
+	if key ~= "OnUpdate" then return nil end
+	Scene.FindEntityByName("Gone"):AddComponent("Script", { Script = "" })
+	return function() Removed = (Removed or 0) + 1 end
+end })
+return A
+)");
+		for (const bool measured : { false, true })
+		{
+			CAPTURE(measured);
+			ScriptProfiler::SetEnabled(ScriptProfiler::Reader::Command, measured);
+			Scene scene;
+			AddScripted(scene, "Gone", script);
+			scene.OnRuntimeStart();
+			scene.OnUpdate(Step);
+			scene.OnUpdate(Step);
+			ScriptProfiler::SetEnabled(ScriptProfiler::Reader::Command, false);
+			CHECK(scene.GetScriptEngine()->GetErrors().empty());
+			std::string result;
+			REQUIRE(scene.GetScriptEngine()->ExecuteString("Removed", result));
+			CHECK(result == "1");
+			if (measured)
+			{
+				const ScriptProfile profile = scene.GetScriptEngine()->GetProfiler().GetTotals();
+				REQUIRE(FindRow(profile, "OnUpdate"));
+				CHECK(FindRow(profile, "OnUpdate")->Script == script);
+			}
+			scene.OnRuntimeStop();
+		}
+	}
+
 	TEST_CASE("Event names without end share one row past the limit")
 	{
 		SueviteTest::TempProject project("ScriptProfilerRows");
