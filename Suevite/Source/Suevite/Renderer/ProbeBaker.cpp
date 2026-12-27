@@ -147,23 +147,23 @@ namespace Suevite {
 				size_t colorPitch = 0, depthPitch = 0;
 				const auto* color = static_cast<const uint8_t*>(m_Device->mapStagingTexture(m_Color, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &colorPitch));
 				const auto* depth = static_cast<const uint8_t*>(m_Device->mapStagingTexture(m_Depth, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &depthPitch));
-				const bool mapped = color && depth;
-				const bool used = mapped && use([&](uint32_t probe, std::vector<Sample>& samples) {
-									  const std::vector<float>& lengths = GetWeights().RayLengths;
-									  samples.resize(SampleCount);
-									  for (uint32_t i = 0; i < SampleCount; i++)
-									  {
-										  const size_t x = i % FaceSize, y = size_t{ probe } * FaceCount * FaceSize + i / FaceSize;
-										  std::array<uint16_t, 4> texel{};
-										  float place = 1.0f;
-										  std::memcpy(texel.data(), color + y * colorPitch + x * sizeof(texel), sizeof(texel));
-										  std::memcpy(&place, depth + y * depthPitch + x * sizeof(place), sizeof(place));
-										  Sample& sample = samples[i];
-										  sample.Radiance = { glm::unpackHalf1x16(texel[0]), glm::unpackHalf1x16(texel[1]), glm::unpackHalf1x16(texel[2]) };
-										  sample.Inside = glm::unpackHalf1x16(texel[3]) < 0.5f;
-										  sample.Distance = place >= 1.0f ? std::numeric_limits<float>::infinity() : NearClip * FarClip / (FarClip - place * (FarClip - NearClip)) * lengths[i];
-									  }
-								  });
+				const auto decode = [&](uint32_t probe, std::vector<Sample>& samples) {
+					const std::vector<float>& lengths = GetWeights().RayLengths;
+					samples.resize(SampleCount);
+					for (uint32_t i = 0; i < SampleCount; i++)
+					{
+						const size_t x = i % FaceSize, y = size_t{ probe } * FaceCount * FaceSize + i / FaceSize;
+						std::array<uint16_t, 4> texel{};
+						float place = 1.0f;
+						std::memcpy(texel.data(), color + y * colorPitch + x * sizeof(texel), sizeof(texel));
+						std::memcpy(&place, depth + y * depthPitch + x * sizeof(place), sizeof(place));
+						Sample& sample = samples[i];
+						sample.Radiance = { glm::unpackHalf1x16(texel[0]), glm::unpackHalf1x16(texel[1]), glm::unpackHalf1x16(texel[2]) };
+						sample.Inside = glm::unpackHalf1x16(texel[3]) < 0.5f;
+						sample.Distance = place >= 1.0f ? std::numeric_limits<float>::infinity() : NearClip * FarClip / (FarClip - place * (FarClip - NearClip)) * lengths[i];
+					}
+				};
+				const bool used = color && depth && use(decode);
 				if (color)
 					m_Device->unmapStagingTexture(m_Color);
 				if (depth)
