@@ -30,9 +30,9 @@ namespace Suevite {
 		void OffsetValues(nlohmann::json& tracks, const Selection& selected, size_t lane, float delta);
 		// Emptied tracks stay.
 		nlohmann::json RemoveKeys(const nlohmann::json& tracks, const Selection& selected);
-		// Adds a key with what the track shows at that time: between two keys their mix, or with `holds` (Stepped tracks and
-		// discrete fields) the one before. nullopt for a track that is empty, is full or has a key there.
-		std::optional<Result> InsertKey(const nlohmann::json& tracks, size_t track, float time, bool holds);
+		// Adds a key with what the track shows at that time: between two keys what a sample mixes of them, or on Stepped
+		// tracks and discrete (or unknown) fields the one before. nullopt for a track that is empty, is full or has a key there.
+		std::optional<Result> InsertKey(const nlohmann::json& tracks, size_t track, float time);
 		// Moves the events at these indices together, as far as all of them stay in [0, duration].
 		nlohmann::json MoveEvents(const nlohmann::json& events, const std::set<size_t>& selected, float delta, float duration);
 		// The nearest multiple of step; the time itself without one.

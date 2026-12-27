@@ -9,9 +9,11 @@
 #include "UITestUtils.h"
 
 #include <Suevite/Animation/AnimationGraph.h>
+#include <Suevite/Animation/PropertyAnimation.h>
 #include <Suevite/Automation/AutomationSession.h>
 #include <Suevite/Automation/CommandRegistry.h>
 #include <Suevite/Automation/EditorHistory.h>
+#include <Suevite/Scene/ComponentRegistry.h>
 #include <Suevite/Scene/Components.h>
 #include <Suevite/Scene/Entity.h>
 #include <Suevite/Scene/Scene.h>
@@ -231,18 +233,22 @@ TEST_CASE("Moved keys stay together, inside the timeline and in order")
 TEST_CASE("Added keys show what the track showed there, and events move within their clip")
 {
 	const json tracks = json::array({ Track({ 0.25f, 0.75f }), Track({}) });
-	const auto value = [&](float time, bool holds) { return TimelineEdit::InsertKey(tracks, 0, time, holds)->Tracks[0]["Keys"]; };
+	const auto value = [&](float time, bool stepped) {
+		json changed = tracks;
+		changed[0]["Stepped"] = stepped;
+		return TimelineEdit::InsertKey(changed, 0, time)->Tracks[0]["Keys"];
+	};
 	CHECK(value(0.5f, false)[1]["Value"][0] == 5.0f);
 	CHECK(value(0.5f, true)[1]["Value"][0] == 2.5f);
 	CHECK(value(0.0f, false)[0]["Value"][0] == 2.5f);
 	CHECK(value(1.0f, false)[2]["Value"][0] == 7.5f);
-	CHECK(TimelineEdit::InsertKey(tracks, 0, 1.0f, false)->Selected == TimelineEdit::Selection{ { 0, 2 } });
-	CHECK_FALSE(TimelineEdit::InsertKey(tracks, 0, 0.25f, false));
-	CHECK_FALSE(TimelineEdit::InsertKey(tracks, 1, 0.5f, false));
+	CHECK(TimelineEdit::InsertKey(tracks, 0, 1.0f)->Selected == TimelineEdit::Selection{ { 0, 2 } });
+	CHECK_FALSE(TimelineEdit::InsertKey(tracks, 0, 0.25f));
+	CHECK_FALSE(TimelineEdit::InsertKey(tracks, 1, 0.5f));
 	std::vector<float> full(PropertyAnimationComponent::MaxKeys);
 	for (size_t i = 0; i < full.size(); i++)
 		full[i] = static_cast<float>(i) / 1024.0f;
-	CHECK_FALSE(TimelineEdit::InsertKey(json::array({ Track(full) }), 0, 0.9f, false));
+	CHECK_FALSE(TimelineEdit::InsertKey(json::array({ Track(full) }), 0, 0.9f));
 
 	const json events = json::array({ { { "Time", 1.0f } }, { { "Time", 0.5f } }, { { "Time", 9.0f } } });
 	CHECK(Times(TimelineEdit::MoveEvents(events, { 0, 1 }, 5.0f, 2.0f)) == std::vector<float>{ 2.0f, 1.5f, 9.0f });
@@ -252,6 +258,36 @@ TEST_CASE("Added keys show what the track showed there, and events move within t
 	CHECK(Times(TimelineEdit::MoveEvents(events, { 2 }, -8.0f, 2.0f))[2] == 1.0f);
 	CHECK(TimelineEdit::Snap(0.26f, 0.1f) == doctest::Approx(0.3f));
 	CHECK(TimelineEdit::Snap(0.26f, 0.0f) == 0.26f);
+}
+
+TEST_CASE("A key added to a rotation leaves what the timeline shows as it was")
+{
+	Scene scene;
+	Entity entity = scene.CreateEntity("Turning");
+	auto& animation = entity.AddComponent<PropertyAnimationComponent>();
+	animation.Tracks.resize(1);
+	animation.Tracks[0].Field = "Rotation";
+	// 20 degrees through the half turn, not 340 the other way.
+	animation.Tracks[0].Keys = { { .Time = 0.0f, .Value = { 0, 0, 170, 0 } }, { .Time = 1.0f, .Value = { 0, 0, -170, 0 } } };
+	const auto* info = ComponentRegistry::Find("PropertyAnimation");
+	const auto shown = [&](float time) {
+		std::string error;
+		REQUIRE_MESSAGE(PropertyAnimation::Sample(entity, entity.GetComponent<PropertyAnimationComponent>(), time, error), error);
+		return entity.GetComponent<TransformComponent>().Rotation;
+	};
+	const std::vector<float> times = { 0.1f, 0.25f, 0.5f, 0.8f };
+	std::vector<glm::quat> before;
+	before.reserve(times.size());
+	for (const float time : times)
+		before.push_back(shown(time));
+
+	const auto inserted = TimelineEdit::InsertKey(info->Serialize(entity)["Tracks"], 0, 0.5f);
+	REQUIRE(inserted);
+	CHECK(std::abs(inserted->Tracks[0]["Keys"][1]["Value"][2].get<float>()) == doctest::Approx(180.0f).epsilon(0.001));
+	std::string error;
+	REQUIRE_MESSAGE(ComponentRegistry::AddOrPatch(entity, "PropertyAnimation", { { "Tracks", inserted->Tracks } }, error), error);
+	for (size_t i = 0; i < times.size(); i++)
+		CHECK(std::abs(glm::dot(before[i], shown(times[i]))) == doctest::Approx(1.0f).epsilon(0.0001));
 }
 
 TEST_CASE("The dope sheet drags, adds and removes keys, each as one undo step")

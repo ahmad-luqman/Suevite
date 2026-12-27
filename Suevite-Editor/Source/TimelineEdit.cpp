@@ -1,5 +1,6 @@
 #include "TimelineEdit.h"
 
+#include "Suevite/Animation/PropertyAnimation.h"
 #include "Suevite/Scene/Components.h"
 
 #include <algorithm>
@@ -102,7 +103,7 @@ namespace Suevite::TimelineEdit {
 		return result;
 	}
 
-	std::optional<Result> InsertKey(const json& tracks, size_t track, float time, bool holds)
+	std::optional<Result> InsertKey(const json& tracks, size_t track, float time)
 	{
 		const json& keys = tracks.at(track).at("Keys");
 		time = std::clamp(time, 0.0f, 1.0f);
@@ -114,12 +115,20 @@ namespace Suevite::TimelineEdit {
 		if (next < keys.size() && TimeOf(keys[next]) == time)
 			return std::nullopt;
 		json key = keys[next == 0 ? 0 : next - 1];
-		if (!holds && next > 0 && next < keys.size())
+		if (next > 0 && next < keys.size() && !tracks[track].at("Stepped").get<bool>())
 		{
-			const float start = TimeOf(keys[next - 1]);
-			const float share = (time - start) / (TimeOf(keys[next]) - start);
-			for (size_t lane = 0; lane < key.at("Value").size(); lane++)
-				key["Value"][lane] = std::lerp(keys[next - 1]["Value"][lane].get<float>(), keys[next]["Value"][lane].get<float>(), share);
+			const auto field = PropertyAnimation::ResolveField(tracks[track].at("Component"), tracks[track].at("Field"));
+			if (field && !field->IsDiscrete())
+			{
+				const auto valueOf = [](const json& from) {
+					const json& value = from.at("Value");
+					return glm::vec4(value.at(0).get<float>(), value.at(1).get<float>(), value.at(2).get<float>(), value.at(3).get<float>());
+				};
+				const float start = TimeOf(keys[next - 1]);
+				const double blend = (static_cast<double>(time) - start) / (TimeOf(keys[next]) - start);
+				const glm::vec4 mixed = PropertyAnimation::Mix(field->Type, valueOf(keys[next - 1]), valueOf(keys[next]), blend);
+				key["Value"] = { mixed.x, mixed.y, mixed.z, mixed.w };
+			}
 		}
 		key["Time"] = time;
 		Result result{ tracks, { { track, next } } };
