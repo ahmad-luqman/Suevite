@@ -48,7 +48,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   `ComponentInfo::AssetFields` as UUID/path objects; runtime snapshots keep paths. `asset.move`/`asset.rename`
   migrate legacy references and carry sidecars; loading never writes metadata. KTX2/BC7 imports use `asset.compress_texture` (separate output, content cache in `Cache/Textures`, originals retained in the project, and left out of archives when a same-named `.ktx2` sits beside them and nothing else mentions them). Basis ETC1S/UASTC transcode in the texture load job; renderer uploads block mips. Material files (`.bmaterial`, `Asset/MaterialAsset`) hold the full `MaterialData` with texture references as UUID/path objects (engine-written) or paths, and migrate with moves; `Material.Material` names one or a model's `#material/N`, replacing the inline values, and inline overrides render through the same `MaterialData` path (`MaterialAsset::FromComponent`). Sub-asset keys split in `Asset/AssetKey.h`. See `Docs/AssetPipeline.md`.
 - **Surface shaders.** A `.bshader` (`Asset/SurfaceShader`, `Docs/CustomShaders.md`) is a project's own `SurfaceMain`, compiled at
-  load on a worker by glslang into every `SurfaceShader::Pass`: `PBR.frag`, `Pick.frag` and `Include/*.glsl` are embedded as text
+  load on a worker by glslang into every `SurfaceShader::Pass`: `Pick.frag` and `Include/*.glsl` (with `PBRPass.glsl`, the body of `PBR.frag`) are embedded as text
   too (`ShaderSources`), and `Include/Surface.glsl` wraps the user's code under `SUEVITE_SURFACE_SHADER`, so built-in SPIR-V never
   changes. A new pass that shades or cuts meshes needs a `Pass`, its hook and its pipeline in `PrepareSurface`. Alpha testing stays
   the material's (no `discard`), which occlusion culling relies on. Parameters are a second material record right after the
@@ -94,7 +94,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   emitters and runtime entity UUIDs) are seeded from the session's seed, `Scene::GetRandomSeed` (the project's `RandomSeed`).
 - **Post-processing.** The highest-priority enabled `PostProcessComponent` (lowest UUID on ties) overrides legacy scene exposure/tonemapper/SSAO settings. Opaque HDR TAA precedes transparency/particles, bloom and histogram exposure; exposure precedes tonemapping. TAA takes precedence over FXAA once history is valid (reset frames use FXAA); FXAA precedes FSR and overlays. TAA camera and entity/mesh-node histories belong to each renderer and reset with captures, cuts, scene/view changes and failures. Environment rebakes reject temporal color history. Exposure history belongs to each renderer; captures reset it. `Graphics` Lua preferences are a session copy of project defaults and survive `Scene.Load` without saving the project.
 - **Fog.** `ResolveFog` picks the scene's `FogComponent` as `ResolvePostProcess` does. Fog is applied where things are shaded
-  (`ApplyFog`/`EvaluateFog` in `Include/FogApply.glsl`: `PBR.frag`, surface shaders included, `Skybox.frag`, `Particle.frag`), so a new pass that
+  (`ApplyFog`/`EvaluateFog` in `Include/FogApply.glsl`: `PBRPass.glsl`, surface shaders included, `Skybox.frag`, `Particle.frag`), so a new pass that
   draws into the HDR scene must apply it too; premultiplied colors take its light times their alpha. `Include/HeightFog.glsl` and
   `Renderer/Fog.cpp` are the same formulas (the CPU's are the tests' oracle). `VolumetricFog`'s volume holds only the average light along each ray;
   opacity is always the formula's. It has no history, so captures repeat. While it is drawn, occlusion culling must not
@@ -108,6 +108,14 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   tests' oracle). A new pass that adds ambient light must take `SampleIrradiance` first and give the sky and `AmbientColor` only what it
   leaves. A component that makes entities move belongs in `ProbeBaker`'s `IsMoving` (or, moving others, in `PrepareBakeScene`). nvrhi misplaces copies into staging
   textures that do not start at x 0.
+- **Reflections.** `lighting.bake` ends with the reflection probes (`Renderer/ReflectionBaker`, driven by `ProbeBaker`'s `BakeLighting`): six light
+  captures each, filtered by the sky's `CubeFilter` into a `.breflection` (`Asset/ReflectionCubemap`). `ReflectionProbeArray` keeps the scene's in one
+  cube array (slot 18). `Include/ReflectionProbes.glsl` and `Renderer/ReflectionProbes.cpp` are the same formulas (the CPU's are the
+  tests' oracle). A new pass that reflects takes `SampleReflection` first and gives the sky only what it leaves. Screen-space
+  reflections (`Renderer/ScreenReflections`) replace what opaque surfaces reflected: `PBRReflections.frag` and `Pass::LightingReflections` are the lighting pass
+  with two more targets (what of the color is reflection, and the factor that made it so), used only while they run. Whatever
+  changes the color after `reflection` in `PBRPass.glsl` (occlusion, coat, fog) must change `specular` too, or the swap leaves
+  a rest. Their chains are padded so that each level is exactly half the one before, whatever part of the targets is rendered.
 - **Animation graphs and root motion.** `Animator.StateMachine` names a shared `.banimgraph` asset
   (`AnimationGraph`, cached/reloaded by `AssetManager`, authored through `asset.write/read`). Runtime
   parameters and triggers belong to each playback. Transitions use array priority, at most one per update;

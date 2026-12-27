@@ -1,12 +1,16 @@
 #include "Suevite/Renderer/ProbeBaker.h"
 
 #include "Suevite/Animation/PropertyAnimation.h"
+#include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
+#include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Core/Assert.h"
 #include "Suevite/Core/JobSystem.h"
 #include "Suevite/Core/Log.h"
 #include "Suevite/Renderer/DebugDraw.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ReflectionBaker.h"
+#include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/SceneRenderer.h"
 #include "Suevite/Scene/Components.h"
 #include "Suevite/Scene/Entity.h"
@@ -38,10 +42,10 @@ namespace Suevite {
 		constexpr float InsideDistanceScale = 0.2f;
 		constexpr float MaxHalfValue = 65504.0f;
 
-		constexpr float NearClip = 0.01f;
-		constexpr float FarClip = 1000.0f;
 		// Probes pictured before the GPU's work is waited for and read back.
 		constexpr uint32_t ProbesPerBatch = 16;
+		// How often reflection probes are pictured: each time but the first, they see each other's reflections.
+		constexpr uint32_t ReflectionPasses = 2;
 
 		// How much of each sample each texel takes. The same for every probe, as probes picture their volume's own space.
 		struct ProjectionWeights
@@ -214,12 +218,41 @@ namespace Suevite {
 				dark.Allocate();
 				bake.Probes = CreateRef<const IrradianceProbes>(std::move(dark));
 			}
-			if (volumes.empty())
-			{
-				outError = "the scene has no enabled IrradianceVolume to bake";
-				return std::nullopt;
-			}
 			return volumes;
+		}
+
+		struct ReflectionBake
+		{
+			UUID Entity = 0;
+			glm::mat4 Frame = glm::mat4(1.0f);
+			glm::vec3 Position = glm::vec3(0.0f);
+			Ref<const ReflectionCubemap> Cubemap;
+		};
+
+		std::optional<std::vector<ReflectionBake>> CollectReflections(Scene& scene, std::string& outError)
+		{
+			std::vector<ReflectionBake> probes;
+			for (Entity entity : scene.GetAllEntitiesOrdered())
+			{
+				const auto* probe = entity.TryGetComponent<ReflectionProbeComponent>();
+				if (!probe || !probe->Enabled)
+					continue;
+				const auto fail = [&](const std::string& problem) {
+					outError = fmt::format("the ReflectionProbe of '{}' {}", entity.GetName(), problem);
+					return std::nullopt;
+				};
+				if (const std::string problem = ValidateReflectionProbe(*probe); !problem.empty())
+					return fail("is invalid: " + problem);
+				const glm::mat4 world = scene.GetWorldTransform(entity);
+				const auto frame = GetVolumeFrame(world);
+				if (!frame)
+					return fail("has no size: its entity's scale is zero");
+				const glm::vec3 position = GetCapturePosition(*probe, world);
+				if (glm::any(glm::greaterThan(glm::abs(position), glm::vec3(ReflectionCubemap::MaxDistance))))
+					return fail(fmt::format("is pictured more than {} m from its middle: its entity's scale is too large", ReflectionCubemap::MaxDistance));
+				probes.push_back({ entity.GetUUID(), *frame, position, nullptr });
+			}
+			return probes;
 		}
 
 		// One bounce of one volume.
@@ -386,11 +419,11 @@ namespace Suevite {
 	{
 		auto& registry = scene.GetRegistry();
 		registry.clear<FogComponent, PostProcessComponent, ParticleEmitterComponent>();
-		// What a volume hangs from does not move as seen from it.
+		// What a volume or probe hangs from does not move as seen from it.
 		const std::vector<Entity> entities = scene.GetAllEntitiesOrdered();
 		std::unordered_set<UUID> carriers;
 		for (Entity entity : entities)
-			if (entity.HasComponent<IrradianceVolumeComponent>())
+			if (entity.HasComponent<IrradianceVolumeComponent>() || entity.HasComponent<ReflectionProbeComponent>())
 				for (Entity carrier = entity; carrier && carriers.insert(carrier.GetUUID()).second;)
 					carrier = carrier.GetParent();
 		// A timeline may animate other entities, and not the one that holds it.
@@ -411,62 +444,110 @@ namespace Suevite {
 		return static_cast<uint32_t>(entities.size() - scene.GetAllEntitiesOrdered().size());
 	}
 
-	std::vector<BakedIrradianceVolume> BakeIrradianceVolumes(nvrhi::IDevice* device, const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError)
+	static bool BakeVolumes(nvrhi::IDevice* device, SceneRenderer& renderer, Scene& scene, std::vector<VolumeBake>& volumes, uint32_t bounces, std::string& outError)
+	{
+		renderer.SetViewportSize(FaceSize, FaceSize);
+		CaptureReadback readback;
+		if (!renderer.GetSceneColorTexture() || !renderer.GetDepthTexture() || !readback.Initialize(device, renderer.GetSceneColorTexture(), renderer.GetDepthTexture()))
+		{
+			outError = "the textures for the pictures from the probes could not be created (see the log)";
+			return false;
+		}
+		for (uint32_t bounce = 0; bounce < bounces; bounce++)
+		{
+			std::vector<Ref<const IrradianceProbes>> lit;
+			for (const VolumeBake& volume : volumes)
+			{
+				lit.push_back(BakeVolume(renderer, readback, scene, volume, outError));
+				if (!lit.back())
+					return false;
+			}
+			// All at once: light goes from one volume into another as it does within one.
+			for (size_t i = 0; i < lit.size(); i++)
+				volumes[i].Probes = std::move(lit[i]);
+		}
+		return true;
+	}
+
+	static bool BakeReflections(nvrhi::IDevice* device, SceneRenderer& renderer, Scene& scene, std::vector<ReflectionBake>& probes, std::string& outError)
+	{
+		renderer.SetViewportSize(ReflectionBaker::PictureSize, ReflectionBaker::PictureSize);
+		ReflectionBaker baker;
+		if (!renderer.GetSceneColorTexture() || !baker.Initialize(device))
+		{
+			outError = "what pictures the reflection probes could not be created (see the log)";
+			return false;
+		}
+		for (uint32_t pass = 0; pass < ReflectionPasses; pass++)
+		{
+			std::vector<Ref<const ReflectionCubemap>> pictured;
+			for (const ReflectionBake& probe : probes)
+			{
+				pictured.push_back(baker.Bake(renderer, scene, probe.Frame, probe.Position, outError));
+				if (!pictured.back())
+					return false;
+			}
+			for (size_t i = 0; i < pictured.size(); i++)
+				probes[i].Cubemap = std::move(pictured[i]);
+		}
+		return true;
+	}
+
+	std::optional<BakedLighting> BakeLighting(nvrhi::IDevice* device, const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError)
 	{
 		if (settings.Bounces < 1 || settings.Bounces > ProbeBakeSettings::MaxBounces)
 		{
 			outError = fmt::format("{} bounces; it takes 1 to {}", settings.Bounces, ProbeBakeSettings::MaxBounces);
-			return {};
+			return std::nullopt;
 		}
 		const Ref<Scene> copy = Scene::Copy(scene);
 		PrepareBakeScene(*copy);
 		RendererSettings& rendererSettings = copy->GetRendererSettings();
 		rendererSettings.SSAOEnabled = false;
 		rendererSettings.DebugView = RendererDebugView::None;
-		auto volumes = CollectVolumes(*copy, outError);
+		auto volumes = settings.IrradianceVolumes ? CollectVolumes(*copy, outError) : std::vector<VolumeBake>();
 		if (!volumes)
-			return {};
+			return std::nullopt;
+		auto reflections = settings.ReflectionProbes ? CollectReflections(*copy, outError) : std::vector<ReflectionBake>();
+		if (!reflections)
+			return std::nullopt;
+		if (volumes->empty() && reflections->empty())
+		{
+			outError = fmt::format("the scene has no enabled {} to bake", !settings.ReflectionProbes ? "IrradianceVolume" : (!settings.IrradianceVolumes ? "ReflectionProbe" : "IrradianceVolume or ReflectionProbe"));
+			return std::nullopt;
+		}
 
 		// Lines that wait for the host's next frame are not this renderer's.
 		const DebugLineStash stash;
 		SceneRenderer renderer(device, { .LightCapture = true });
 		// Pictures this small hide too little to be worth looking for it.
 		renderer.SetOcclusionCulling(false);
-		renderer.SetProbesResolver([&](UUID entity, const IrradianceVolumeComponent&) -> Ref<const IrradianceProbes> {
+		renderer.SetProbesResolver([&](UUID entity, const IrradianceVolumeComponent& component) -> Ref<const IrradianceProbes> {
+			if (!settings.IrradianceVolumes)
+				return AssetManager::GetIrradianceProbes(component.Probes);
 			const auto volume = std::ranges::find(*volumes, entity, &VolumeBake::Entity);
 			return volume != volumes->end() ? volume->Probes : nullptr;
+		});
+		// None until the first pass over them is done, so what the volumes get does not depend on them.
+		renderer.SetReflectionResolver([&](UUID entity, const ReflectionProbeComponent&) -> Ref<const ReflectionCubemap> {
+			const auto probe = std::ranges::find(*reflections, entity, &ReflectionBake::Entity);
+			return probe != reflections->end() ? probe->Cubemap : nullptr;
 		});
 		if (!renderer.Initialize())
 		{
 			outError = "the renderer for the pictures from the probes could not start (see the log)";
-			return {};
+			return std::nullopt;
 		}
-		renderer.SetViewportSize(FaceSize, FaceSize);
-		CaptureReadback readback;
-		if (!renderer.GetSceneColorTexture() || !renderer.GetDepthTexture() || !readback.Initialize(device, renderer.GetSceneColorTexture(), renderer.GetDepthTexture()))
+		if ((!volumes->empty() && !BakeVolumes(device, renderer, *copy, *volumes, settings.Bounces, outError)) || (!reflections->empty() && !BakeReflections(device, renderer, *copy, *reflections, outError)))
 		{
-			outError = "the textures for the pictures from the probes could not be created (see the log)";
-			return {};
+			device->waitForIdle();
+			return std::nullopt;
 		}
-		for (uint32_t bounce = 0; bounce < settings.Bounces; bounce++)
-		{
-			std::vector<Ref<const IrradianceProbes>> lit;
-			for (const VolumeBake& volume : *volumes)
-			{
-				lit.push_back(BakeVolume(renderer, readback, *copy, volume, outError));
-				if (!lit.back())
-				{
-					device->waitForIdle();
-					return {};
-				}
-			}
-			// All at once: light goes from one volume into another as it does within one.
-			for (size_t i = 0; i < lit.size(); i++)
-				(*volumes)[i].Probes = std::move(lit[i]);
-		}
-		std::vector<BakedIrradianceVolume> baked;
+		BakedLighting baked;
 		for (VolumeBake& volume : *volumes)
-			baked.push_back({ volume.Entity, std::move(volume.Probes) });
+			baked.Volumes.push_back({ volume.Entity, std::move(volume.Probes) });
+		for (ReflectionBake& probe : *reflections)
+			baked.Reflections.push_back({ probe.Entity, std::move(probe.Cubemap) });
 		return baked;
 	}
 

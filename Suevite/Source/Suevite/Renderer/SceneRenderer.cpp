@@ -9,6 +9,7 @@
 #include "Suevite/Math/Random.h"
 #include "Suevite/Particles/ParticleSystem.h"
 #include "Suevite/Project/Project.h"
+#include "Suevite/Renderer/CubeFilter.h"
 #include "Suevite/Renderer/DebugLineRenderer.h"
 #include "Suevite/Renderer/DrawBatch.h"
 #include "Suevite/Renderer/Fog.h"
@@ -21,6 +22,7 @@
 #include "Suevite/Renderer/RenderMath.h"
 #include "Suevite/Renderer/SceneLights.h"
 #include "Suevite/Renderer/SceneMeshes.h"
+#include "Suevite/Renderer/ScreenReflections.h"
 #include "Suevite/Renderer/ShaderUtils.h"
 #include "Suevite/Renderer/SsaoBlur.h"
 #include "Suevite/Renderer/TemporalAA.h"
@@ -159,15 +161,17 @@ namespace Suevite {
 			PassPrepass,
 			PassSSAO,
 			PassClusters,
-			PassFog, // the volume of volumetric fog; applying fog is part of lighting
-			PassLighting,
+			PassFog,         // the volume of volumetric fog; applying fog is part of lighting
+			PassLighting,    // opaque surfaces and the background
+			PassReflections, // screen-space reflections
+			PassTransparent, // the temporal resolve, then what is blended over it
 			PassPostProcess,
 			PassTonemap,
 			PassOverlayDepth,
 			PassDebugLines,
 			PassCount
 		};
-		constexpr const char* ScenePassNames[] = { "Environment", "Uploads", "Shadows", "Prepass", "SSAO", "Clusters", "Fog", "Lighting", "PostProcess", "Tonemap", "OverlayDepth", "DebugLines" };
+		constexpr const char* ScenePassNames[] = { "Environment", "Uploads", "Shadows", "Prepass", "SSAO", "Clusters", "Fog", "Lighting", "Reflections", "Transparent", "PostProcess", "Tonemap", "OverlayDepth", "DebugLines" };
 		// A C array, not std::array<..., PassCount>, which would accept too few names (filling the rest with null).
 		static_assert(std::size(ScenePassNames) == PassCount, "one name per ScenePass");
 
@@ -232,9 +236,11 @@ namespace Suevite {
 			GpuFogConstants Fog;
 			glm::uvec4 IrradianceInfo;
 			std::array<GpuIrradianceVolume, MaxDrawnIrradianceVolumes> IrradianceVolumes;
+			std::array<GpuReflectionProbe, MaxDrawnReflectionProbes> ReflectionProbes;
+			glm::vec4 ScreenReflections;
 		};
 		static_assert(offsetof(GpuViewConstants, PreviousViewProjection) == 768 && offsetof(GpuViewConstants, Fog) == 832 && offsetof(GpuViewConstants, IrradianceInfo) == 912);
-		static_assert(sizeof(GpuViewConstants) == 1312, "GpuViewConstants must match the std140 ViewConstants block");
+		static_assert(sizeof(GpuViewConstants) == 2096, "GpuViewConstants must match the std140 ViewConstants block");
 
 		struct GpuDrawData
 		{
@@ -449,8 +455,8 @@ namespace Suevite {
 
 		// Shaders
 		nvrhi::ShaderHandle ShadowMaskedVS, ShadowMaskedPS, ShadowSurfaceVS;
-		nvrhi::ShaderHandle MeshVS, MeshMotionVS, DepthNormalMotionPS, DepthNormalPickMotionPS, DepthNormalPS, PbrPS, ShadowVS, FullscreenVS, SsaoPS, SsaoBlurPS, SkyboxVS, SkyboxPS, TonemapPS, BlitPS, DepthUpsamplePS;
-		nvrhi::ShaderHandle EquirectCS, SkyCS, IrradianceCS, PrefilterCS, BrdfCS, DownsampleCS;
+		nvrhi::ShaderHandle MeshVS, MeshMotionVS, DepthNormalMotionPS, DepthNormalPickMotionPS, DepthNormalPS, PbrPS, PbrReflectionsPS, ShadowVS, FullscreenVS, SsaoPS, SsaoBlurPS, SkyboxVS, SkyboxPS, TonemapPS, BlitPS, DepthUpsamplePS;
+		nvrhi::ShaderHandle EquirectCS, SkyCS, IrradianceCS, BrdfCS;
 		nvrhi::ShaderHandle ParticleVS, ParticlePS;
 
 		// Layouts
@@ -496,6 +502,7 @@ namespace Suevite {
 		nvrhi::TextureHandle ParticleTexture; // built-in soft disc
 		GpuSSAOConstants SsaoConstants{};
 
+		CubeFilter Filter;
 		// Environment (IBL)
 		struct Environment
 		{
@@ -523,6 +530,8 @@ namespace Suevite {
 
 		bool WantsTAA = false, TargetsTAA = false, ReportedMotionFailure = false;
 		TemporalAA TAA;
+		bool WantsSSR = false, TargetsSSR = false, ReportedSSRFailure = false;
+		ScreenReflections SSR;
 		TemporalHistory History;
 		SceneMeshes Meshes;
 		OcclusionBuffer Occlusion;
@@ -543,6 +552,7 @@ namespace Suevite {
 		nvrhi::TextureHandle TonemapSource;
 		VolumetricFog FogVolume;
 		IrradianceVolumeAtlas ProbeAtlas;
+		ReflectionProbeArray Reflections;
 		std::string InvalidFogError;
 		UUID InvalidFogEntity = 0;
 		std::string InvalidPostProcessError;
@@ -560,7 +570,8 @@ namespace Suevite {
 		// Size-dependent targets. The scene renders into the top-left render size of the targets; the output
 		// (and OverlayDepth) has the viewport size. OverlayDepth exists only when the two can differ.
 		nvrhi::TextureHandle MotionTexture, NormalTexture, HdrTexture, SsaoTexture, SsaoBlurTexture, OverlayDepth;
-		nvrhi::FramebufferHandle PrepassFramebuffer, LightingFramebuffer, SsaoFramebuffer, SsaoBlurFramebuffer, OutputFramebuffer, OverlayDepthFramebuffer;
+		// OpaqueFramebuffer is the lighting one, with the targets of screen-space reflections when there are any.
+		nvrhi::FramebufferHandle PrepassFramebuffer, OpaqueFramebuffer, LightingFramebuffer, SsaoFramebuffer, SsaoBlurFramebuffer, OutputFramebuffer, OverlayDepthFramebuffer;
 
 		// Pipelines (created lazily per framebuffer layout where needed)
 		nvrhi::GraphicsPipelineHandle PrepassPipeline[2]; // [doubleSided]
@@ -575,7 +586,7 @@ namespace Suevite {
 		nvrhi::GraphicsPipelineHandle TonemapPipeline;
 		nvrhi::GraphicsPipelineHandle DepthUpsamplePipeline;
 		std::unordered_map<std::string, nvrhi::GraphicsPipelineHandle> BlitPipelines;
-		nvrhi::ComputePipelineHandle EquirectPipeline, SkyPipeline, IrradiancePipeline, PrefilterPipeline, BrdfPipeline, DownsamplePipeline;
+		nvrhi::ComputePipelineHandle EquirectPipeline, SkyPipeline, IrradiancePipeline, BrdfPipeline;
 
 		// Binding sets
 		nvrhi::BindingSetHandle FrameSet;
@@ -731,7 +742,7 @@ namespace Suevite {
 		const auto prepass = picking ? (TargetsTAA ? SurfaceShader::Pass::PrepassPickMotion : SurfaceShader::Pass::PrepassPick) : (TargetsTAA ? SurfaceShader::Pass::PrepassMotion : SurfaceShader::Pass::Prepass);
 		if (!ensure(surface.Prepass[side], prepass, mesh(PrepassFramebuffer, true, false)))
 			return fail("prepass pipeline");
-		if (!ensure(surface.Opaque[side], SurfaceShader::Pass::Lighting, mesh(LightingFramebuffer, false, false)))
+		if (!ensure(surface.Opaque[side], TargetsSSR ? SurfaceShader::Pass::LightingReflections : SurfaceShader::Pass::Lighting, mesh(OpaqueFramebuffer, false, false)))
 			return fail("lighting pipeline");
 		if (alphaTestedShadow)
 			for (const bool local : { false, true })
@@ -777,6 +788,7 @@ namespace Suevite {
 		impl.DepthNormalPickMotionPS = CreateEmbeddedShader(device, "DepthNormalPickMotion.frag", nvrhi::ShaderType::Pixel);
 		impl.DepthNormalPS = CreateEmbeddedShader(device, "DepthNormal.frag", nvrhi::ShaderType::Pixel);
 		impl.PbrPS = CreateEmbeddedShader(device, "PBR.frag", nvrhi::ShaderType::Pixel);
+		impl.PbrReflectionsPS = CreateEmbeddedShader(device, "PBRReflections.frag", nvrhi::ShaderType::Pixel);
 		impl.ShadowVS = CreateEmbeddedShader(device, "Shadow.vert", nvrhi::ShaderType::Vertex);
 		impl.ShadowMaskedVS = CreateEmbeddedShader(device, "ShadowMasked.vert", nvrhi::ShaderType::Vertex);
 		impl.ShadowMaskedPS = CreateEmbeddedShader(device, "ShadowMasked.frag", nvrhi::ShaderType::Pixel);
@@ -792,12 +804,10 @@ namespace Suevite {
 		impl.EquirectCS = CreateEmbeddedShader(device, "EquirectToCube.comp", nvrhi::ShaderType::Compute);
 		impl.SkyCS = CreateEmbeddedShader(device, "ProceduralSky.comp", nvrhi::ShaderType::Compute);
 		impl.IrradianceCS = CreateEmbeddedShader(device, "Irradiance.comp", nvrhi::ShaderType::Compute);
-		impl.PrefilterCS = CreateEmbeddedShader(device, "Prefilter.comp", nvrhi::ShaderType::Compute);
 		impl.BrdfCS = CreateEmbeddedShader(device, "BRDFLut.comp", nvrhi::ShaderType::Compute);
-		impl.DownsampleCS = CreateEmbeddedShader(device, "CubeDownsample.comp", nvrhi::ShaderType::Compute);
 		impl.ParticleVS = CreateEmbeddedShader(device, "Particle.vert", nvrhi::ShaderType::Vertex);
 		impl.ParticlePS = CreateEmbeddedShader(device, "Particle.frag", nvrhi::ShaderType::Pixel);
-		for (const nvrhi::ShaderHandle& shader : { impl.MeshVS, impl.MeshMotionVS, impl.DepthNormalMotionPS, impl.DepthNormalPickMotionPS, impl.DepthNormalPS, impl.PbrPS, impl.ShadowVS, impl.ShadowSurfaceVS, impl.FullscreenVS, impl.SsaoPS, impl.SsaoBlurPS, impl.SkyboxVS, impl.SkyboxPS, impl.TonemapPS, impl.BlitPS, impl.DepthUpsamplePS, impl.EquirectCS, impl.SkyCS, impl.IrradianceCS, impl.PrefilterCS, impl.BrdfCS, impl.DownsampleCS, impl.ParticleVS, impl.ParticlePS })
+		for (const nvrhi::ShaderHandle& shader : { impl.MeshVS, impl.MeshMotionVS, impl.DepthNormalMotionPS, impl.DepthNormalPickMotionPS, impl.DepthNormalPS, impl.PbrPS, impl.PbrReflectionsPS, impl.ShadowVS, impl.ShadowSurfaceVS, impl.FullscreenVS, impl.SsaoPS, impl.SsaoBlurPS, impl.SkyboxVS, impl.SkyboxPS, impl.TonemapPS, impl.BlitPS, impl.DepthUpsamplePS, impl.EquirectCS, impl.SkyCS, impl.IrradianceCS, impl.BrdfCS, impl.ParticleVS, impl.ParticlePS })
 		{
 			if (!shader)
 				return false;
@@ -859,6 +869,7 @@ namespace Suevite {
 			nvrhi::BindingLayoutItem::Texture_SRV(15),
 			nvrhi::BindingLayoutItem::Texture_SRV(16),
 			nvrhi::BindingLayoutItem::Texture_SRV(17),
+			nvrhi::BindingLayoutItem::Texture_SRV(18),
 		};
 		impl.FrameLayout = device->createBindingLayout(frameDesc);
 		// Shadow passes must not bind the depth textures they write as SRVs. In particular, switching
@@ -994,7 +1005,7 @@ namespace Suevite {
 		if (!impl.Clusters.Initialize(device))
 			return false;
 		impl.LightBuffer = impl.Clusters.GetBuffer();
-		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp) || !impl.ProbeAtlas.Initialize(device))
+		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp) || !impl.ProbeAtlas.Initialize(device) || !impl.Reflections.Initialize(device) || !impl.Filter.Initialize(device))
 			return false;
 
 		nvrhi::TextureDesc shadowDesc;
@@ -1086,9 +1097,7 @@ namespace Suevite {
 		impl.EquirectPipeline = makeCompute(impl.EquirectCS);
 		impl.SkyPipeline = makeCompute(impl.SkyCS);
 		impl.IrradiancePipeline = makeCompute(impl.IrradianceCS);
-		impl.PrefilterPipeline = makeCompute(impl.PrefilterCS);
 		impl.BrdfPipeline = makeCompute(impl.BrdfCS);
-		impl.DownsamplePipeline = makeCompute(impl.DownsampleCS);
 
 		// Opaque/masked pairs share the same depth policy.
 		auto createShadowPipelines = [&](bool local, nvrhi::GraphicsPipelineHandle& opaque, nvrhi::GraphicsPipelineHandle& masked) {
@@ -1113,7 +1122,7 @@ namespace Suevite {
 		impl.CommandList->close();
 		device->executeCommandList(impl.CommandList);
 
-		const bool valid = impl.MorphLayout && m_Resources->GetEmptyMorphTexture() && impl.ShadowFrameLayout && impl.LocalShadowPipeline && impl.LocalShadowMaskedPipeline && impl.MeshInputLayout && impl.ShadowInputLayout && impl.FrameLayout && impl.MaterialLayout && impl.SurfaceLayout && impl.SsaoLayout && impl.BlurLayout && impl.TextureSamplerLayout && impl.ComputeLayout && impl.ShadowMap && impl.ShadowPipeline && impl.ShadowMaskedPipeline && impl.ShadowMaskedInputLayout && impl.EquirectPipeline && impl.SkyPipeline && impl.IrradiancePipeline && impl.PrefilterPipeline && impl.BrdfPipeline && impl.DownsamplePipeline && impl.ViewConstantsBuffer && impl.ParticleLayout && impl.ParticleTexture;
+		const bool valid = impl.MorphLayout && m_Resources->GetEmptyMorphTexture() && impl.ShadowFrameLayout && impl.LocalShadowPipeline && impl.LocalShadowMaskedPipeline && impl.MeshInputLayout && impl.ShadowInputLayout && impl.FrameLayout && impl.MaterialLayout && impl.SurfaceLayout && impl.SsaoLayout && impl.BlurLayout && impl.TextureSamplerLayout && impl.ComputeLayout && impl.ShadowMap && impl.ShadowPipeline && impl.ShadowMaskedPipeline && impl.ShadowMaskedInputLayout && impl.EquirectPipeline && impl.SkyPipeline && impl.IrradiancePipeline && impl.BrdfPipeline && impl.ViewConstantsBuffer && impl.ParticleLayout && impl.ParticleTexture;
 		if (!valid)
 			SV_CORE_ERROR("SceneRenderer: failed to create GPU resources");
 		return valid;
@@ -1231,7 +1240,7 @@ namespace Suevite {
 		height = std::max(height, 1u);
 		const glm::uvec2 targetSize = ComputeRenderSize(width, height, m_RenderScale);
 		const bool dynamic = IsDynamicResolutionActive();
-		if (width == m_Width && height == m_Height && targetSize.x == m_TargetWidth && targetSize.y == m_TargetHeight && dynamic == m_TargetsDynamic && m_Impl->WantsTAA == m_Impl->TargetsTAA && m_OutputTexture)
+		if (width == m_Width && height == m_Height && targetSize.x == m_TargetWidth && targetSize.y == m_TargetHeight && dynamic == m_TargetsDynamic && m_Impl->WantsTAA == m_Impl->TargetsTAA && m_Impl->WantsSSR == m_Impl->TargetsSSR && m_OutputTexture)
 			return;
 
 		Impl& impl = *m_Impl;
@@ -1257,6 +1266,7 @@ namespace Suevite {
 		m_TargetHeight = targetSize.y;
 		m_TargetsDynamic = dynamic;
 		impl.TargetsTAA = impl.WantsTAA;
+		impl.TargetsSSR = impl.WantsSSR;
 		m_RenderWidth = m_TargetWidth;
 		m_RenderHeight = m_TargetHeight;
 		m_CurrentRenderScale = m_RenderScale;
@@ -1302,6 +1312,16 @@ namespace Suevite {
 		impl.ReportedMotionFailure = false;
 		impl.NormalTexture = makeTarget(nvrhi::Format::RGBA16_FLOAT, "SceneNormals");
 		impl.HdrTexture = makeTarget(nvrhi::Format::RGBA16_FLOAT, "SceneHDR");
+		impl.SSR.Reset();
+		if (const char* problem = nullptr; impl.TargetsSSR && !impl.SSR.Create(m_Device, { impl.HdrTexture, m_DepthTexture, impl.NormalTexture }, impl.ViewConstantsBuffer, impl.FullscreenVS, impl.LinearClamp, impl.PointClamp, problem))
+		{
+			if (!impl.ReportedSSRFailure)
+				SV_CORE_ERROR("SceneRenderer: cannot create the {} of screen-space reflections at {}x{}; retrying next frame", problem, m_TargetWidth, m_TargetHeight);
+			impl.ReportedSSRFailure = true;
+			m_OutputTexture = nullptr;
+			return;
+		}
+		impl.ReportedSSRFailure = false;
 		impl.SsaoTexture = makeTarget(nvrhi::Format::R8_UNORM, "SSAO");
 		impl.SsaoBlurTexture = makeTarget(nvrhi::Format::R8_UNORM, "SSAOBlur");
 		m_OutputTexture = makeTarget(nvrhi::Format::RGBA8_UNORM, "SceneOutput", false, true);
@@ -1339,6 +1359,7 @@ namespace Suevite {
 			return;
 		}
 		impl.LightingFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(impl.HdrTexture).setDepthAttachment(m_DepthTexture));
+		impl.OpaqueFramebuffer = impl.TargetsSSR ? m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(impl.HdrTexture).addColorAttachment(impl.SSR.GetReflection()).addColorAttachment(impl.SSR.GetSpecular()).setDepthAttachment(m_DepthTexture)) : impl.LightingFramebuffer;
 		impl.SsaoFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(impl.SsaoTexture));
 		impl.SsaoBlurFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(impl.SsaoBlurTexture));
 		impl.OutputFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(m_OutputTexture));
@@ -1357,7 +1378,7 @@ namespace Suevite {
 			impl.PrepassPipeline[doubleSided] = meshPipeline(prepassPS, impl.PrepassFramebuffer, doubleSided, true, false);
 			if (m_Picking && impl.PickFramebuffer)
 				impl.PickPipeline[doubleSided] = meshPipeline(impl.PickPS, impl.PickFramebuffer, doubleSided, true, false);
-			impl.OpaquePipeline[doubleSided] = meshPipeline(impl.PbrPS, impl.LightingFramebuffer, doubleSided, false, false);
+			impl.OpaquePipeline[doubleSided] = meshPipeline(impl.TargetsSSR ? impl.PbrReflectionsPS : impl.PbrPS, impl.OpaqueFramebuffer, doubleSided, false, false);
 			impl.TransparentPipeline[doubleSided] = meshPipeline(impl.PbrPS, impl.LightingFramebuffer, doubleSided, false, true);
 		}
 
@@ -1485,6 +1506,10 @@ namespace Suevite {
 		CopyPostProcessSettings(post, settings);
 		const bool taa = post.TAAEnabled && settings.DebugView == RendererDebugView::None;
 		impl.WantsTAA = taa;
+		const auto graphics = scene.GetEffectiveGraphicsSettings();
+		// The light count view and light captures show no picture that could be reflected.
+		const bool ssr = post.SSREnabled && post.SSRMaxRoughness > 0.0f && graphics.SSRQuality != GraphicsQuality::Off && settings.DebugView == RendererDebugView::None && !m_VisualizeLightCount && !m_LightCapture;
+		impl.WantsSSR = ssr;
 		ResizeTargets(m_Width, m_Height);
 		if (!m_OutputTexture || !impl.ParticleDepth)
 		{
@@ -1500,7 +1525,6 @@ namespace Suevite {
 		impl.FrameCounter++;
 		m_Resources->BeginFrame();
 
-		const auto graphics = scene.GetEffectiveGraphicsSettings();
 		settings.SSAOEnabled = settings.SSAOEnabled && graphics.SSAOQuality != GraphicsQuality::Off;
 		settings.ShadowsEnabled = settings.ShadowsEnabled && graphics.ShadowQuality != GraphicsQuality::Off;
 		const bool orthographic = IsOrthographic(camera.Projection);
@@ -1572,6 +1596,17 @@ namespace Suevite {
 			const bool prepared = impl.ProbeAtlas.Prepare(commandList, irradianceVolumes);
 			// Also when it failed: the old atlas may be in the frame's bindings.
 			impl.FrameSetDirty |= !prepared || impl.ProbeAtlas.GetIrradiance() != previous;
+			if (!prepared)
+			{
+				abortFrame();
+				return;
+			}
+		}
+		std::vector<PlacedReflectionProbe> reflectionProbes = CollectReflectionProbes(scene, m_ReflectionResolver ? m_ReflectionResolver : [](UUID, const ReflectionProbeComponent& probe) { return AssetManager::GetReflectionCubemap(probe.Cubemap); });
+		{
+			const nvrhi::ITexture* previous = impl.Reflections.GetTexture();
+			const bool prepared = impl.Reflections.Prepare(commandList, reflectionProbes);
+			impl.FrameSetDirty |= !prepared || impl.Reflections.GetTexture() != previous;
 			if (!prepared)
 			{
 				abortFrame();
@@ -1825,24 +1860,10 @@ namespace Suevite {
 			impl.EnvironmentKey = bakeKey;
 			impl.FrameSetDirty = true;
 
-			auto makeCube = [&](uint32_t size, uint32_t mips, const char* name) {
-				nvrhi::TextureDesc desc;
-				desc.width = size;
-				desc.height = size;
-				desc.arraySize = 6;
-				desc.mipLevels = mips;
-				desc.dimension = nvrhi::TextureDimension::TextureCube;
-				desc.format = nvrhi::Format::RGBA16_FLOAT;
-				desc.isUAV = true;
-				desc.debugName = name;
-				desc.initialState = nvrhi::ResourceStates::ShaderResource;
-				desc.keepInitialState = true;
-				return m_Device->createTexture(desc);
-			};
 			const uint32_t environmentMips = static_cast<uint32_t>(std::log2(EnvironmentSize)) + 1;
-			impl.Env.Cube = makeCube(EnvironmentSize, environmentMips, "EnvironmentCube");
-			impl.Env.Irradiance = makeCube(IrradianceSize, 1, "IrradianceCube");
-			impl.Env.Prefiltered = makeCube(PrefilteredSize, PrefilteredMips, "PrefilteredCube");
+			impl.Env.Cube = CubeFilter::CreateCube(m_Device, EnvironmentSize, environmentMips, "EnvironmentCube");
+			impl.Env.Irradiance = CubeFilter::CreateCube(m_Device, IrradianceSize, 1, "IrradianceCube");
+			impl.Env.Prefiltered = CubeFilter::CreateCube(m_Device, PrefilteredSize, PrefilteredMips, "PrefilteredCube");
 
 			auto computeSet = [&](nvrhi::ITexture* input, nvrhi::TextureDimension inputDimension, nvrhi::TextureSubresourceSet inputSubresources, nvrhi::ITexture* output, uint32_t outputMip, nvrhi::TextureDimension outputDimension, nvrhi::ISampler* sampler) {
 				return m_Device->createBindingSet(nvrhi::BindingSetDesc()
@@ -1884,15 +1905,7 @@ namespace Suevite {
 			}
 
 			// 2. Mip chain of the base cube (sampled by irradiance and prefilter passes).
-			for (uint32_t mip = 1; mip < environmentMips; mip++)
-			{
-				const uint32_t size = std::max(1u, EnvironmentSize >> mip);
-				nvrhi::BindingSetHandle set = computeSet(impl.Env.Cube, nvrhi::TextureDimension::Texture2DArray, nvrhi::TextureSubresourceSet(mip - 1, 1, 0, 6), impl.Env.Cube, mip, nvrhi::TextureDimension::Texture2DArray, impl.LinearClamp);
-				commandList->setComputeState(nvrhi::ComputeState().setPipeline(impl.DownsamplePipeline).addBindingSet(set));
-				SkyPush unused{};
-				commandList->setPushConstants(&unused, sizeof(unused));
-				commandList->dispatch((size + 7) / 8, (size + 7) / 8, 6);
-			}
+			impl.Filter.Downsample(commandList, impl.Env.Cube);
 
 			// 3. Diffuse irradiance.
 			{
@@ -1904,20 +1917,7 @@ namespace Suevite {
 			}
 
 			// 4. Specular prefiltering, one roughness level per mip.
-			for (uint32_t mip = 0; mip < PrefilteredMips; mip++)
-			{
-				const uint32_t size = std::max(1u, PrefilteredSize >> mip);
-				nvrhi::BindingSetHandle set = computeSet(impl.Env.Cube, nvrhi::TextureDimension::TextureCube, nvrhi::AllSubresources, impl.Env.Prefiltered, mip, nvrhi::TextureDimension::Texture2DArray, impl.LinearClamp);
-				commandList->setComputeState(nvrhi::ComputeState().setPipeline(impl.PrefilterPipeline).addBindingSet(set));
-				struct
-				{
-					float Roughness;
-					float EnvironmentResolution;
-					float Padding[14];
-				} push = { static_cast<float>(mip) / static_cast<float>(PrefilteredMips - 1), static_cast<float>(EnvironmentSize), {} };
-				commandList->setPushConstants(&push, sizeof(SkyPush));
-				commandList->dispatch((size + 7) / 8, (size + 7) / 8, 6);
-			}
+			impl.Filter.Prefilter(commandList, impl.Env.Cube, impl.Env.Prefiltered);
 		}
 		environmentPass.reset();
 
@@ -1945,7 +1945,8 @@ namespace Suevite {
 		view.ClusterDepths.w = m_VisualizeLightCount ? 1.0f : 0.0f;
 		view.Quality = glm::vec4(graphics.ShadowQuality == GraphicsQuality::Low ? 1.0f : 0.0f, scene.GetTime(), 0, 0);
 
-		for (const Frustum frustum(viewProjection); const PlacedIrradianceVolume& volume : irradianceVolumes)
+		const Frustum frustum(viewProjection);
+		for (const PlacedIrradianceVolume& volume : irradianceVolumes)
 		{
 			if (!frustum.Intersects(volume.GetBounds()))
 				continue;
@@ -1955,6 +1956,18 @@ namespace Suevite {
 				m_Statistics.IrradianceVolumesSkipped++;
 		}
 		view.IrradianceInfo.x = m_Statistics.IrradianceVolumes;
+		for (const PlacedReflectionProbe& probe : reflectionProbes)
+		{
+			if (!frustum.Intersects(probe.GetBounds()))
+				continue;
+			if (m_Statistics.ReflectionProbes < MaxDrawnReflectionProbes)
+				view.ReflectionProbes[m_Statistics.ReflectionProbes++] = impl.Reflections.Describe(probe);
+			else
+				m_Statistics.ReflectionProbesSkipped++;
+		}
+		view.IrradianceInfo.y = m_Statistics.ReflectionProbes;
+
+		view.ScreenReflections = ScreenReflections::GetConstants(post, graphics.SSRQuality);
 
 		const bool showBackground = m_LightCapture || !skyLight || skyLight->ShowBackground;
 		if (drawFog)
@@ -2048,7 +2061,6 @@ namespace Suevite {
 		commandList->writeBuffer(impl.ViewConstantsBuffer, &view, sizeof(view));
 
 		// --- Draw list ----------------------------------------------------------------------------
-		const Frustum frustum(viewProjection);
 		std::vector<Frustum> cascadeFrusta;
 		std::vector<Frustum> localShadowFrusta;
 		localShadowFrusta.reserve(localShadows.Maps.size());
@@ -2768,7 +2780,8 @@ namespace Suevite {
 														   .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(15, impl.FogVolume.GetVolume(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(16, impl.ProbeAtlas.GetIrradiance()))
-														   .addItem(nvrhi::BindingSetItem::Texture_SRV(17, impl.ProbeAtlas.GetDistance())),
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(17, impl.ProbeAtlas.GetDistance()))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(18, impl.Reflections.GetTexture(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray)),
 													   impl.FrameLayout);
 			impl.ShadowFrameSet = m_Device->createBindingSet(commonFrameDesc
 																 .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer)),
@@ -2968,11 +2981,16 @@ namespace Suevite {
 			return;
 		}
 
-		// --- Lighting (opaque), skybox, transparent -----------------------------------------------
+		// --- Lighting (opaque) and skybox ---------------------------------------------------------
 		{
 			const GpuPassScope pass(profiler, commandList, PassLighting);
 			commandList->clearTextureFloat(impl.HdrTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
-			drawBatches(visibleOpaque, [&](const DrawItem& item) { return (item.Surface ? item.Surface->Opaque : impl.OpaquePipeline)[item.DoubleSided ? 1 : 0].Get(); }, impl.LightingFramebuffer, renderViewport, 0, BatchPass::Lighting);
+			if (ssr)
+			{
+				commandList->clearTextureFloat(impl.SSR.GetReflection(), nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				commandList->clearTextureFloat(impl.SSR.GetSpecular(), nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			}
+			drawBatches(visibleOpaque, [&](const DrawItem& item) { return (item.Surface ? item.Surface->Opaque : impl.OpaquePipeline)[item.DoubleSided ? 1 : 0].Get(); }, impl.OpaqueFramebuffer, renderViewport, 0, BatchPass::Lighting);
 
 			// Fog lies before a hidden background too.
 			if (showBackground || (drawFog && fog->SkyAmount > 0.0f))
@@ -2980,7 +2998,20 @@ namespace Suevite {
 				const DrawPush push{ 0, 0 };
 				fullscreen(impl.SkyboxPipeline, impl.LightingFramebuffer, impl.FrameSet, renderViewport, &push, sizeof(push));
 			}
+		}
 
+		// --- Screen-space reflections -------------------------------------------------------------
+		// Before the temporal resolve, which smooths them, and before what is blended over them, which they do not see.
+		if (ssr)
+		{
+			const GpuPassScope pass(profiler, commandList, PassReflections);
+			impl.SSR.Render(commandList, { m_RenderWidth, m_RenderHeight });
+			m_Statistics.SSRActive = true;
+		}
+
+		// --- Temporal resolve, transparent --------------------------------------------------------
+		{
+			const GpuPassScope pass(profiler, commandList, PassTransparent);
 			if (taa)
 			{
 				const glm::mat4 skyReprojection = impl.History.GetSkyReprojection();

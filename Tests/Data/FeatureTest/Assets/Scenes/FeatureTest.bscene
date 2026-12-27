@@ -24,6 +24,7 @@
 		{ "ID": 911, "Name": "PostProcessing", "Components": { "PostProcess": { "Enabled": false } } },
 		{ "ID": 929, "Name": "FogProbe", "Components": { "Fog": { "Enabled": false } } },
 		{ "ID": 938, "Name": "IrradianceProbe", "Components": { "IrradianceVolume": { "Enabled": false } } },
+		{ "ID": 939, "Name": "ReflectionProbe", "Components": { "ReflectionProbe": { "Enabled": false } } },
 		{ "ID": 910, "Name": "AnimationRig", "Components": {
 			"Transform": { "Translation": [1000, 0, 0] },
 			"Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "Clip": "Bend",

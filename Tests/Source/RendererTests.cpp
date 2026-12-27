@@ -819,13 +819,13 @@ TEST_SUITE("SceneRenderer")
 		CHECK(stats["gpu"]["passes"][0]["ms"].is_null());
 		Scene scene;
 		CHECK(PlayStatisticsToJson(CollectPlayStatistics(scene, { .Renderer = &renderer }))["renderStats"] == stats);
-		REQUIRE(stats["gpu"]["passes"].size() == 12);
+		REQUIRE(stats["gpu"]["passes"].size() == 14);
 		CHECK(stats["gpu"]["passes"][0]["name"] == "Environment");
 		CHECK(stats["gpu"]["passes"][1]["name"] == "Uploads");
 		CHECK(stats["gpu"]["passes"][5]["name"] == "Clusters");
 		CHECK(stats["gpu"]["passes"][6]["name"] == "Fog");
-		CHECK(stats["gpu"]["passes"][8]["name"] == "PostProcess");
-		for (const char* key : { "viewport", "renderSize", "renderScale", "currentRenderScale", "drawCalls", "instances", "shadowDrawCalls", "culledSubmeshes", "occludedSubmeshes", "shadowCastersOccluded", "lightsOccluded", "occluders", "occluderTriangles", "skinMatrices", "lights", "materials" })
+		CHECK(stats["gpu"]["passes"][8]["name"] == "Reflections");
+		for (const char* key : { "viewport", "renderSize", "renderScale", "currentRenderScale", "drawCalls", "instances", "shadowDrawCalls", "culledSubmeshes", "occludedSubmeshes", "shadowCastersOccluded", "lightsOccluded", "occluders", "occluderTriangles", "skinMatrices", "lights", "materials", "reflectionProbes", "reflectionProbesSkipped", "ssrActive" })
 		{
 			INFO(key);
 			CHECK(stats.contains(key));
@@ -853,7 +853,7 @@ TEST_SUITE("SceneRenderer")
 	{
 		SceneRenderer renderer(nullptr);
 		const std::vector<GpuPassTiming>& passes = renderer.GetGpuTimings().Passes;
-		REQUIRE(passes.size() == 12);
+		REQUIRE(passes.size() == 14);
 		GpuFrameSample sample;
 		sample.FrameMilliseconds = 20.0f;
 		sample.PassMilliseconds.assign(passes.size(), 1.0f);

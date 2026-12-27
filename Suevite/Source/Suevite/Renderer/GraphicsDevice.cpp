@@ -230,7 +230,8 @@ namespace Suevite {
 			const auto features = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceVulkan13Features>();
 			const auto& features12 = features.get<vk::PhysicalDeviceVulkan12Features>();
 			const auto& features13 = features.get<vk::PhysicalDeviceVulkan13Features>();
-			if (!features12.timelineSemaphore || !features13.dynamicRendering || !features13.synchronization2)
+			// Reflection probes share a cube array.
+			if (!features.get<vk::PhysicalDeviceFeatures2>().features.imageCubeArray || !features12.timelineSemaphore || !features13.dynamicRendering || !features13.synchronization2)
 				return UINT32_MAX;
 
 			const auto families = device.getQueueFamilyProperties();
@@ -522,7 +523,7 @@ namespace Suevite {
 			SV_CORE_WARN("GraphicsDevice: GPU timer queries are unavailable ({} valid timestamp bits, {} ns per tick; need at least 32 bits and a positive period); GPU timings and dynamic resolution are disabled", timestampBits, timestampPeriod);
 
 		// Set 0 holds 7 textures, a material 9 and its surface shader 8; every desktop driver allows far more.
-		if (constexpr uint32_t SurfaceTextures = 25; deviceProperties.limits.maxPerStageDescriptorSampledImages < SurfaceTextures)
+		if (constexpr uint32_t SurfaceTextures = 28; deviceProperties.limits.maxPerStageDescriptorSampledImages < SurfaceTextures)
 			SV_CORE_WARN("GraphicsDevice: '{}' allows {} textures per shader stage; materials with surface shaders need {} and will not draw correctly", m_AdapterName, deviceProperties.limits.maxPerStageDescriptorSampledImages, SurfaceTextures);
 
 		// --- Logical device ---------------------------------------------------------------------
@@ -548,7 +549,7 @@ namespace Suevite {
 		enabledCore.fillModeNonSolid = supportedCore.fillModeNonSolid;
 		enabledCore.depthClamp = supportedCore.depthClamp;
 		enabledCore.independentBlend = supportedCore.independentBlend;
-		enabledCore.imageCubeArray = supportedCore.imageCubeArray;
+		enabledCore.imageCubeArray = VK_TRUE;
 		enabledCore.shaderImageGatherExtended = supportedCore.shaderImageGatherExtended;
 		enabledCore.textureCompressionBC = supportedCore.textureCompressionBC;
 		enabledCore.shaderInt16 = supportedCore.shaderInt16;

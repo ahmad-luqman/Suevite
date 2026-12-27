@@ -152,9 +152,9 @@ namespace {
 		std::vector<BakedIrradianceVolume> Bake(uint32_t bounces)
 		{
 			std::string error;
-			auto baked = BakeIrradianceVolumes(Device, World, { bounces }, error);
-			REQUIRE_MESSAGE(!baked.empty(), error);
-			return baked;
+			auto baked = BakeLighting(Device, World, { .Bounces = bounces }, error);
+			REQUIRE_MESSAGE(baked, error);
+			return std::move(baked->Volumes);
 		}
 		// The linear picture before tonemapping.
 		Image Draw()
@@ -431,15 +431,15 @@ TEST_CASE("Failures are reported and leave the renderer working")
 	Stage stage;
 	stage.Box({ 0.0f, -0.5f, 0.0f }, { 12.0f, 1.0f, 12.0f }, glm::vec3(1.0f));
 	std::string error;
-	CHECK(BakeIrradianceVolumes(stage.Device, stage.World, {}, error).empty());
+	CHECK_FALSE(BakeLighting(stage.Device, stage.World, {}, error));
 	CHECK(error.find("no enabled IrradianceVolume") != std::string::npos);
 	const Image unlit = stage.Draw();
 	Entity volume = stage.Volume(glm::vec3(0.0f), glm::vec3(20.0f), 20.0f);
 	volume.GetComponent<IrradianceVolumeComponent>().Spacing = 0.5f;
-	CHECK(BakeIrradianceVolumes(stage.Device, stage.World, {}, error).empty());
+	CHECK_FALSE(BakeLighting(stage.Device, stage.World, {}, error));
 	CHECK(error.find("at most 8192") != std::string::npos);
 	volume.GetComponent<IrradianceVolumeComponent>().Spacing = 20.0f;
-	CHECK(BakeIrradianceVolumes(stage.Device, stage.World, { 0 }, error).empty());
+	CHECK_FALSE(BakeLighting(stage.Device, stage.World, { .Bounces = 0 }, error));
 
 	stage.Baked[volume.GetUUID()] = MakeUniform(glm::vec3(1.0f));
 	for (const char* texture : { "ProbeIrradiance", "ProbeDistance" })
@@ -454,7 +454,7 @@ TEST_CASE("Failures are reported and leave the renderer working")
 		}
 		// One attempt, not one a frame.
 		CHECK(stage.Device->GetFailureCount() == before + 1);
-		CHECK(BakeIrradianceVolumes(stage.Device, stage.World, {}, error).empty());
+		CHECK_FALSE(BakeLighting(stage.Device, stage.World, {}, error));
 		CHECK(error.find("failed to render") != std::string::npos);
 		stage.Device->FailTexture({});
 		volume.GetComponent<IrradianceVolumeComponent>().Enabled = false;

@@ -220,6 +220,7 @@ if(SUEVITE_GPU_TESTS AND TARGET SueviteRuntime)
 	suevite_add_gpu_test(LightClustersGPU Rendering/LightClustersGPU.cpp 120)
 	suevite_add_gpu_test(FogGPU Rendering/FogGPU.cpp 120)
 	suevite_add_gpu_test(IrradianceGPU Rendering/IrradianceGPU.cpp 300)
+	suevite_add_gpu_test(ReflectionGPU Rendering/ReflectionGPU.cpp 300)
 	suevite_add_gpu_test(OcclusionGPU Rendering/OcclusionGPU.cpp 300)
 	suevite_add_gpu_test(SurfaceShaderGPU Rendering/SurfaceShaderGPU.cpp 120)
 	suevite_add_gpu_test(GpuMemoryGPU Rendering/GpuMemoryGPU.cpp 120)
@@ -251,7 +252,7 @@ if(SUEVITE_GPU_TESTS AND TARGET SueviteRuntime)
 	set(sueviteGoldenOutput "${CMAKE_CURRENT_BINARY_DIR}/Golden")
 	file(MAKE_DIRECTORY "${sueviteGoldenOutput}")
 
-	set(sueviteGpuTests FogGPU IrradianceGPU SurfaceShaderGPU OcclusionGPU GpuMemoryGPU TemporalAAGPU PostProcessGPU ViewportGPU FSR1GPU SSAOBlurGPU LightClustersGPU AnimationGPU PreviewRendererGPU)
+	set(sueviteGpuTests FogGPU IrradianceGPU ReflectionGPU SurfaceShaderGPU OcclusionGPU GpuMemoryGPU TemporalAAGPU PostProcessGPU ViewportGPU FSR1GPU SSAOBlurGPU LightClustersGPU AnimationGPU PreviewRendererGPU)
 	# "Scaled" is the lit image rendered at half resolution and upsampled by the tonemap pass (render scale).
 	# "Dynamic" reaches the same image through dynamic resolution: an unreachable frame-rate target drops the
 	# scale to its 0.5 minimum (once GPU timer results arrive), and the scene renders into the top-left of
@@ -401,7 +402,7 @@ if(SUEVITE_GPU_TESTS AND TARGET SueviteRuntime)
 		endif()
 	endforeach()
 	# Explicitly enable synchronization validation for the compute-write -> fragment-read path.
-	set_property(TEST FogGPU IrradianceGPU TemporalAAGPU PostProcessGPU LightClustersGPU ViewportGPU PreviewRendererGPU APPEND PROPERTY ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+	set_property(TEST FogGPU IrradianceGPU ReflectionGPU TemporalAAGPU PostProcessGPU LightClustersGPU ViewportGPU PreviewRendererGPU APPEND PROPERTY ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
 endif()
 
 # Runtime option validation: bad values must stop the run before a window or GPU is needed (an ignored

@@ -93,11 +93,14 @@ def main():
 
         # Baked light: from the command to the file, the saved scene and another process, the runtime.
         baked, _ = cli(args.cli, *opened, "batch", "-", requests=[
-            {"command": "entity.create", "params": {"name": "Hall", "components": {"IrradianceVolume": {"Size": [6, 4, 6], "Spacing": 2}}}},
+            {"command": "entity.create", "params": {"name": "Hall", "components": {"IrradianceVolume": {"Size": [6, 4, 6], "Spacing": 2}, "ReflectionProbe": {"Size": [12, 7, 12], "Offset": [0, 2, 0]}}}},
             {"command": "entity.create", "params": {"name": "Roof", "components": {"Mesh": {"Mesh": "builtin://Cube"}, "Transform": {"Translation": [0, 4, 0], "Scale": [12, 0.5, 12]}}}},
             shot("unbaked"), {"command": "lighting.bake", "params": {"bounces": 1}}, {"command": "lighting.info"},
             {"command": "render.compare", "params": {"reference": shots["unbaked"], "output": shots["again"], **size}}, {"command": "play.start"}, steps, shot("baked"), {"command": "render.stats"}])
         volume, stats = baked[3]["result"]["volumes"][0], baked[9]["result"]
+        probe = baked[3]["result"]["reflectionProbes"][0]
+        require(probe["path"].endswith(f"_Lighting/{probe['entity']}.breflection") and not probe["insideGeometry"], f"unexpected bake: {probe}")
+        require(stats["reflectionProbes"] == 1, f"the reflection probe was not drawn: {stats}")
         require(volume["probes"] == 18 and volume["path"].endswith(f"_Lighting/{volume['entity']}.bprobes"), f"unexpected bake: {volume}")
         require(baked[4]["result"]["volumes"][0]["problem"] is None, f"the baked volume has a problem: {baked[4]}")
         require(stats["irradianceVolumes"] == 1 and stats["validationErrors"] == 0, f"the baked volume was not drawn cleanly: {stats}")

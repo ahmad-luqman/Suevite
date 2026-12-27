@@ -1,0 +1,1 @@
+[{"command":"entity.create","params":{"name":"Entity"}},{"command":"component.set","params":{"entity":"Entity","component":"ReflectionProbe","data":{"Size":[4,2,4],"Offset":[1,0,0],"Cubemap":"Assets/A.breflection"}}},{"command":"lighting.info"},{"command":"lighting.bake","params":{"only":"ReflectionProbe"}}]

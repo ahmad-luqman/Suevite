@@ -424,13 +424,15 @@ TEST_SUITE("IrradianceVolume")
 		fails("needs a host that renders");
 		uint32_t bounces = 0;
 		std::string failure;
-		session.BakeLighting = [&](const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError) -> std::vector<BakedIrradianceVolume> {
+		session.BakeLighting = [&](const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError) -> std::optional<BakedLighting> {
 			bounces = settings.Bounces;
 			outError = failure;
 			if (!failure.empty())
-				return {};
+				return std::nullopt;
 			CHECK(scene == session.GetEditScene());
-			return { { 77, CreateRef<const IrradianceProbes>(MakeProbes({ 5, 2, 5 }, { 10.0f, 4.0f, 10.0f })) } };
+			BakedLighting baked;
+			baked.Volumes.push_back({ 77, CreateRef<const IrradianceProbes>(MakeProbes({ 5, 2, 5 }, { 10.0f, 4.0f, 10.0f })) });
+			return baked;
 		};
 		fails("save the scene first");
 		REQUIRE(run("scene.save", { { "path", "Assets/Scenes/Hall.bscene" } })["ok"].get<bool>());

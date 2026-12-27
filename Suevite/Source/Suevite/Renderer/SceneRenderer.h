@@ -5,6 +5,7 @@
 #include "Suevite/Renderer/DynamicResolution.h"
 #include "Suevite/Renderer/GpuProfiler.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/RenderResources.h"
 #include "Suevite/UI/UIDrawCommand.h"
 
@@ -57,10 +58,13 @@ namespace Suevite {
 		uint32_t LocalShadowAtlasSize = 1; // One-texel fallback until the first active shadow.
 		bool TAAActive = false;            // The temporal resolve ran successfully.
 		bool TAAHistoryValid = false;      // History was eligible for blending; reset/rebake frames use FXAA.
+		bool SSRActive = false;            // Screen-space reflections were traced and applied.
 		bool FSR1Active = false;           // EASU and RCAS actually ran in this frame.
 		bool VolumetricFog = false;        // The fog's volume was filled (a Fog component's Volumetric, quality not Off).
 		uint32_t IrradianceVolumes = 0;    // Volumes of baked light in view and drawn; past MaxDrawnIrradianceVolumes they are skipped.
 		uint32_t IrradianceVolumesSkipped = 0;
+		uint32_t ReflectionProbes = 0; // Likewise for probes with a picture and MaxDrawnReflectionProbes.
+		uint32_t ReflectionProbesSkipped = 0;
 		bool Failed = false; // This frame could not be rendered; hosts must not report success.
 		uint32_t Materials = 0;
 		uint32_t SkinMatrices = 0;        // Uploaded once per visible instance/skin, shared by its mesh nodes.
@@ -108,7 +112,7 @@ namespace Suevite {
 
 	// Renders a Scene from a camera into an internal LDR image:
 	//   directional cascades + point/spot shadow atlas -> depth/normal prepass -> SSAO (+ bilateral blur) ->
-	//   cluster light-list build -> optional volumetric fog volume -> clustered forward PBR with IBL and fog (opaque) -> skybox -> optional HDR TAA -> transparent PBR and particle billboards ->
+	//   cluster light-list build -> optional volumetric fog volume -> clustered forward PBR with IBL and fog (opaque) -> skybox -> optional screen-space reflections -> optional HDR TAA -> transparent PBR and particle billboards ->
 	//   optional histogram auto exposure + HDR bloom -> manual exposure + tonemapping + sRGB encode -> optional FXAA -> optional EASU + RCAS -> dithering -> output-resolution overlays.
 	// The scene renders at the current render scale; tonemap or FXAA resamples directly to the viewport,
 	// or FSR 1 upscales the perceptual-color output. With dynamic resolution the scale follows the GPU time
@@ -194,6 +198,8 @@ namespace Suevite {
 		// Where irradiance volumes get their light, instead of AssetManager by their component's path. Baking lights each
 		// bounce with the one before it this way.
 		void SetProbesResolver(ProbesResolver resolver) { m_ProbesResolver = std::move(resolver); }
+		// The same for the pictures of reflection probes.
+		void SetReflectionResolver(ReflectionResolver resolver) { m_ReflectionResolver = std::move(resolver); }
 
 		// Records and submits all passes for one frame.
 		void Render(Scene& scene, const RenderCamera& camera, float deltaTime);
@@ -255,6 +261,7 @@ namespace Suevite {
 		bool m_AsyncLoading = false;
 		MaterialResolver m_MaterialResolver;
 		ProbesResolver m_ProbesResolver;
+		ReflectionResolver m_ReflectionResolver;
 		bool m_LightCapture = false;
 		Ref<MeshSource> m_PlaceholderMesh;
 		std::vector<UUID> m_Selection;

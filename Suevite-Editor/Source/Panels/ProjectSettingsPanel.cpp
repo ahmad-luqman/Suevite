@@ -314,7 +314,7 @@ namespace Suevite {
 		float scale = graphics.RenderScale;
 		if (EditCommitted("Render Scale", scale, [](const char* id, float* value) { ImGui::SliderFloat(id, value, MinRenderScale, MaxRenderScale, "%.2f"); }) && scale != graphics.RenderScale)
 			Set({ { "graphics", { { "RenderScale", scale } } } });
-		for (const auto& [key, quality] : { std::pair{ "ShadowQuality", graphics.ShadowQuality }, std::pair{ "SSAOQuality", graphics.SSAOQuality }, std::pair{ "VolumetricFogQuality", graphics.VolumetricFogQuality } })
+		for (const auto& [key, quality] : { std::pair{ "ShadowQuality", graphics.ShadowQuality }, std::pair{ "SSAOQuality", graphics.SSAOQuality }, std::pair{ "VolumetricFogQuality", graphics.VolumetricFogQuality }, std::pair{ "SSRQuality", graphics.SSRQuality } })
 		{
 			int index = static_cast<int>(quality);
 			if (ImGui::Combo(key, &index, GraphicsQualityNames, IM_ARRAYSIZE(GraphicsQualityNames)) && index != static_cast<int>(quality))

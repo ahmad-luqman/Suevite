@@ -48,6 +48,12 @@ namespace Suevite {
 			return "BloomIntensity must be in [0.0, 10.0]";
 		if (!FiniteInRange(c.BloomScatter, 0.0f, 1.0f))
 			return "BloomScatter must be in [0.0, 1.0]";
+		if (!FiniteInRange(c.SSRMaxDistance, 0.1f, 1000.0f))
+			return "SSRMaxDistance must be in [0.1, 1000.0]";
+		if (!FiniteInRange(c.SSRThickness, 0.001f, 100.0f))
+			return "SSRThickness must be in [0.001, 100.0]";
+		if (!FiniteInRange(c.SSRMaxRoughness, 0.0f, 1.0f))
+			return "SSRMaxRoughness must be in [0.0, 1.0]";
 		if (c.MinExposure > c.MaxExposure)
 			return "MinExposure must not exceed MaxExposure";
 		return {};

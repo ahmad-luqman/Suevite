@@ -462,7 +462,8 @@ namespace Suevite {
 			};
 			// By SurfaceShader::Pass.
 			constexpr PassInfo Passes[] = {
-				{ "PBR.frag", "" },
+				{ "PBRPass.glsl", "" },
+				{ "PBRPass.glsl", "#define SUEVITE_REFLECTIONS\n" },
 				{ "DepthNormalPass.glsl", "" },
 				{ "DepthNormalPass.glsl", "#define SUEVITE_MOTION\n" },
 				{ "DepthNormalPass.glsl", "#define SUEVITE_PICKING\n" },

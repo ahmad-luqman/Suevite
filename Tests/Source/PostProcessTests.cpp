@@ -78,7 +78,7 @@ TEST_SUITE("PostProcess")
 	{
 		GraphicsSettings settings;
 		std::string error;
-		REQUIRE(PatchGraphicsSettings({ { "VSync", false }, { "RenderScale", 0.5 }, { "ShadowQuality", "Low" }, { "SSAOQuality", "Off" }, { "VolumetricFogQuality", "Low" }, { "DynamicResolution", true }, { "TargetFrameRate", 90 }, { "MinRenderScale", 0.25 }, { "GpuMemoryBudget", 512 }, { "OcclusionCulling", false } }, settings, error));
+		REQUIRE(PatchGraphicsSettings({ { "VSync", false }, { "RenderScale", 0.5 }, { "ShadowQuality", "Low" }, { "SSAOQuality", "Off" }, { "VolumetricFogQuality", "Low" }, { "SSRQuality", "Low" }, { "DynamicResolution", true }, { "TargetFrameRate", 90 }, { "MinRenderScale", 0.25 }, { "GpuMemoryBudget", 512 }, { "OcclusionCulling", false } }, settings, error));
 		CHECK(GraphicsSettings{}.OcclusionCulling);
 		CHECK_FALSE(settings.OcclusionCulling);
 		CHECK(settings.GpuMemoryBudget == 512);
@@ -86,9 +86,11 @@ TEST_SUITE("PostProcess")
 		CHECK(settings.ShadowQuality == GraphicsQuality::Low);
 		CHECK(settings.SSAOQuality == GraphicsQuality::Off);
 		CHECK(settings.VolumetricFogQuality == GraphicsQuality::Low);
+		CHECK(GraphicsSettings{}.SSRQuality == GraphicsQuality::High);
+		CHECK(settings.SSRQuality == GraphicsQuality::Low);
 		const auto before = SerializeGraphicsSettings(settings);
 		for (const nlohmann::json& patch : std::vector<nlohmann::json>{
-				 nlohmann::json::array(), { { "DynamicResolution", 1 } }, { { "RenderScale", 0 } }, { { "RenderScale", 1e100 } }, { { "VSync", 1 } }, { { "ShadowQuality", "Ultra" } }, { { "SSAOQuality", 0 } }, { { "VolumetricFogQuality", true } }, { { "TargetFrameRate", 1 } }, { { "MinRenderScale", 5 } }, { { "OcclusionCulling", 1 } }, { { "GpuMemoryBudget", -1 } }, { { "GpuMemoryBudget", 1.5 } }, { { "GpuMemoryBudget", MaxGpuMemoryBudget + 1 } }, { { "VSync", true }, { "Typo", 1 } } })
+				 nlohmann::json::array(), { { "DynamicResolution", 1 } }, { { "RenderScale", 0 } }, { { "RenderScale", 1e100 } }, { { "VSync", 1 } }, { { "ShadowQuality", "Ultra" } }, { { "SSAOQuality", 0 } }, { { "VolumetricFogQuality", true } }, { { "SSRQuality", "Medium" } }, { { "TargetFrameRate", 1 } }, { { "MinRenderScale", 5 } }, { { "OcclusionCulling", 1 } }, { { "GpuMemoryBudget", -1 } }, { { "GpuMemoryBudget", 1.5 } }, { { "GpuMemoryBudget", MaxGpuMemoryBudget + 1 } }, { { "VSync", true }, { "Typo", 1 } } })
 		{
 			CAPTURE(patch.dump());
 			CHECK_FALSE(PatchGraphicsSettings(patch, settings, error));
@@ -104,7 +106,7 @@ TEST_SUITE("PostProcess")
 		const auto* info = ComponentRegistry::Find("PostProcess");
 		REQUIRE(info);
 		const nlohmann::json values = {
-			{ "Enabled", false }, { "Priority", 42 }, { "Tonemapper", "AgX" }, { "Exposure", 2.0 }, { "AutoExposure", true }, { "MinExposure", 0.5 }, { "MaxExposure", 8.0 }, { "ExposureCompensation", -2.0 }, { "AdaptationSpeed", 5.0 }, { "SSAOEnabled", false }, { "SSAORadius", 0.8 }, { "SSAOIntensity", 1.5 }, { "SSAOBias", 0.1 }, { "FXAAEnabled", true }, { "TAAEnabled", true }, { "BloomEnabled", false }, { "BloomThreshold", 3.0 }, { "BloomIntensity", 0.25 }, { "BloomScatter", 0.4 }
+			{ "Enabled", false }, { "Priority", 42 }, { "Tonemapper", "AgX" }, { "Exposure", 2.0 }, { "AutoExposure", true }, { "MinExposure", 0.5 }, { "MaxExposure", 8.0 }, { "ExposureCompensation", -2.0 }, { "AdaptationSpeed", 5.0 }, { "SSAOEnabled", false }, { "SSAORadius", 0.8 }, { "SSAOIntensity", 1.5 }, { "SSAOBias", 0.1 }, { "FXAAEnabled", true }, { "TAAEnabled", true }, { "BloomEnabled", false }, { "BloomThreshold", 3.0 }, { "BloomIntensity", 0.25 }, { "BloomScatter", 0.4 }, { "SSREnabled", true }, { "SSRMaxDistance", 12.0 }, { "SSRThickness", 0.5 }, { "SSRMaxRoughness", 0.25 }
 		};
 		std::string error;
 		REQUIRE(info->Deserialize(entity, values, error));
@@ -197,7 +199,7 @@ TEST_SUITE("PostProcess")
 		TempProject project("GraphicsDefaults");
 		CommandRegistry commands;
 		AutomationSession session;
-		const auto patch = nlohmann::json{ { "VSync", false }, { "OcclusionCulling", false }, { "GpuMemoryBudget", 256 }, { "RenderScale", 0.5 }, { "ShadowQuality", "Low" }, { "SSAOQuality", "Off" }, { "VolumetricFogQuality", "Low" } };
+		const auto patch = nlohmann::json{ { "VSync", false }, { "OcclusionCulling", false }, { "GpuMemoryBudget", 256 }, { "RenderScale", 0.5 }, { "ShadowQuality", "Low" }, { "SSAOQuality", "Off" }, { "VolumetricFogQuality", "Low" }, { "SSRQuality", "Low" } };
 		commands.Execute(session, "project.set", { { "graphics", patch } });
 		CHECK(commands.Execute(session, "project.info", nlohmann::json::object())["graphics"]["SSAOQuality"] == "Off");
 		std::string error;
@@ -208,6 +210,7 @@ TEST_SUITE("PostProcess")
 		CHECK(loaded->GetConfig().Graphics.RenderScale == 0.5f);
 		CHECK(loaded->GetConfig().Graphics.ShadowQuality == GraphicsQuality::Low);
 		CHECK(loaded->GetConfig().Graphics.VolumetricFogQuality == GraphicsQuality::Low);
+		CHECK(loaded->GetConfig().Graphics.SSRQuality == GraphicsQuality::Low);
 		CHECK(loaded->GetConfig().Graphics.GpuMemoryBudget == 256);
 		CHECK_THROWS_AS(commands.Execute(session, "project.set", { { "graphics", { { "VSync", true }, { "ShadowQuality", "Ultra" } } } }), CommandError);
 		CHECK_FALSE(Project::GetActive()->GetConfig().Graphics.VSync);

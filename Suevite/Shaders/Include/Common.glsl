@@ -3,7 +3,8 @@
 //                     4 shadow map array, 5 irradiance cube, 6 prefiltered cube, 7 BRDF LUT, 8 SSAO,
 //                     9 linear clamp sampler, 10 shadow comparison sampler, 11 point clamp sampler,
 //                     12 environment cube, 13 local shadow atlas, 14 local shadow maps (SSBO), 15 fog volume,
-//                     16 probe irradiance, 17 probe distances (IrradianceVolumes.glsl), push constants (DrawPush)
+//                     16 probe irradiance, 17 probe distances (IrradianceVolumes.glsl), 18 reflection probes
+//                     (ReflectionProbes.glsl), push constants (DrawPush)
 // Shadow pipelines use a reduced set 0: push constants, 0, 1, 2 and 14 only.
 //   set 1 (material): 0 albedo, 1 normal, 2 metallic-roughness, 3 occlusion, 4 emissive, 5 material sampler,
 //                     6 clearcoat, 7 coat roughness, 8 coat normal, 9 transmission,
@@ -35,6 +36,16 @@ struct IrradianceVolumeData
 	vec4 Params;          // blend distance, distance limit, normal offset
 };
 
+// GpuReflectionProbe (Renderer/ReflectionProbes.h).
+#define MAX_REFLECTION_PROBES 8
+struct ReflectionProbeData
+{
+	vec4 Rows[3];         // world to meters from the box's middle
+	vec4 HalfSize;        // w: intensity
+	vec4 Capture;         // xyz: where the picture was taken, w: its cube in the array
+	vec4 Params;          // blend distance
+};
+
 layout(set = 0, binding = 0) uniform ViewConstants
 {
 	mat4 View;
@@ -60,8 +71,10 @@ layout(set = 0, binding = 0) uniform ViewConstants
 	vec4 FogSun;          // rgb: sun radiance * light scattering, w: anisotropy
 	vec4 FogLimits;       // x: maximum opacity, y: share on the background, z: light scattering, w: background shown
 	vec4 FogVolume;       // x: view depth where fog begins, y: how far from there the volume reaches
-	uvec4 IrradianceInfo; // x: volumes in IrradianceVolumes, the first being the one that counts most
+	uvec4 IrradianceInfo; // x: volumes in IrradianceVolumes, y: probes in ReflectionProbes, the first being the ones that count most
 	IrradianceVolumeData IrradianceVolumes[MAX_IRRADIANCE_VOLUMES];
+	ReflectionProbeData ReflectionProbes[MAX_REFLECTION_PROBES];
+	vec4 ScreenReflections; // how far rays go, thickness of things, maximum roughness, steps of a ray (ScreenReflections.glsl)
 } u_View;
 
 struct DrawData

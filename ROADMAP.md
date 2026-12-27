@@ -124,14 +124,12 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P4 — Rendering
 
-Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog, baked indirect light) matches its peers; most of what goes above it is missing.
+Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog, baked indirect light, reflection probes, screen-space reflections) matches its peers; most of what goes above it is missing.
 Projects can write their own surface shaders ([CustomShaders.md](Docs/CustomShaders.md)); the passes below are to work with
 those too.
 
 - **Baked light follow-ups — M.** Several bakes of one scene to blend between (day and night, a lamp on and off), baking in the
   background with progress, and choosing per entity whether a bake sees it.
-- **Reflection probes and SSR — L.** Local box-projected cubemap probes captured in the editor, then screen-space
-  reflections for contact detail.
 - **Custom shader follow-ups — M.** Moving vertices (wind, waves) in every pass with motion vectors, reading the scene's
   color and depth behind a surface (refraction, shorelines), and shaders for particles and the whole screen.
 - **Decals — L.** Clustered decals with albedo, normal and roughness.

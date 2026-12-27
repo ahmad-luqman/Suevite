@@ -11,7 +11,7 @@ namespace Suevite {
 
 		struct File
 		{
-			// The file name alone ("PBR.frag", "Material.glsl"), as #include names it.
+			// The file name alone ("Pick.frag", "Material.glsl"), as #include names it.
 			std::string_view Name;
 			std::string_view Text;
 		};

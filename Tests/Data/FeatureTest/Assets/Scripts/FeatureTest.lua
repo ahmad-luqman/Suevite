@@ -151,7 +151,7 @@ local function TestEntities(self)
 	ExpectError("SetComponent on missing component", function() probe:SetComponent("Camera", {}) end, "no Camera")
 
 	-- Every component type round-trips through Lua.
-	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "PostProcess", "RigidBody",
+	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "ReflectionProbe", "PostProcess", "RigidBody",
 		"BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Joint", "CharacterController", "AudioSource", "AudioListener", "AudioReverbZone", "ParticleEmitter", "UIRect", "UIImage", "UIText", "UIButton", "UISlider", "UICheckbox", "UITextInput", "UIDropdown", "UIScrollView", "UIPanel", "UINavigation", "UIFocusRing", "Prefab", "BoneAttachment", "InverseKinematics", "SpringBone", "Ragdoll", "Networked" }) do
 		local holder = Scene.CreateEntity("Holder" .. name)
 		Expect("AddComponent " .. name, function() holder:AddComponent(name) end)
@@ -827,6 +827,21 @@ local function TestGraphics()
 	Check("IrradianceVolume settings", not unlit.Enabled and volume.Enabled and volume.Size[3] == 8 and volume.Spacing == 1.5 and volume.Intensity == 2 and volume.BlendDistance == 0.5 and volume.Priority == 2 and volume.Probes == "")
 	ExpectError("IrradianceVolume invalid spacing", function() irradiance:SetComponent("IrradianceVolume", { Spacing = 0 }) end, "Spacing")
 	irradiance:SetComponent("IrradianceVolume", unlit)
+	local reflection = Scene.FindEntityByName("ReflectionProbe")
+	local unseen = reflection:GetComponent("ReflectionProbe")
+	reflection:SetComponent("ReflectionProbe", { Enabled = true, Size = { 6, 3, 8 }, Offset = { 1, 0, -2 }, Intensity = 2, BlendDistance = 0.5, Priority = 2 })
+	local mirror = reflection:GetComponent("ReflectionProbe")
+	Check("ReflectionProbe settings", not unseen.Enabled and mirror.Enabled and mirror.Size[3] == 8 and mirror.Offset[3] == -2 and mirror.Intensity == 2 and mirror.BlendDistance == 0.5 and mirror.Priority == 2 and mirror.Cubemap == "")
+	ExpectError("ReflectionProbe offset outside", function() reflection:SetComponent("ReflectionProbe", { Offset = { 0, 2, 0 } }) end, "Offset")
+	reflection:SetComponent("ReflectionProbe", unseen)
+	entity:SetComponent("PostProcess", { SSREnabled = true, SSRMaxDistance = 12, SSRThickness = 0.5, SSRMaxRoughness = 0.25 })
+	local screen = entity:GetComponent("PostProcess")
+	Check("PostProcess reflections", not before.SSREnabled and screen.SSREnabled and screen.SSRMaxDistance == 12 and screen.SSRThickness == 0.5 and screen.SSRMaxRoughness == 0.25)
+	ExpectError("PostProcess invalid roughness", function() entity:SetComponent("PostProcess", { SSRMaxRoughness = 2 }) end, "SSRMaxRoughness")
+	entity:SetComponent("PostProcess", before)
+	Graphics.SetSettings({ SSRQuality = "Low" })
+	Check("Graphics SSRQuality", original.SSRQuality == "High" and Graphics.GetSettings().SSRQuality == "Low")
+	Graphics.SetSettings(original)
 end
 
 function Driver:OnCreate()
