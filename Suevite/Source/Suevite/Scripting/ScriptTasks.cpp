@@ -119,15 +119,6 @@ namespace Suevite {
 		m_Active.Wait = { .FrameCount = frames, .Seconds = 0.0 };
 	}
 
-	void ScriptTasks::ForEachThread(const std::function<void(lua_State*)>& visit) const
-	{
-		for (const auto& [id, task] : m_Tasks)
-		{
-			if (task.Type == Kind::Coroutine)
-				visit(task.Thread.thread_state());
-		}
-	}
-
 	void ScriptTasks::BeginFrame(double deltaTime)
 	{
 		m_Frame++;

@@ -24,6 +24,7 @@ import queue
 import socket
 import sys
 import threading
+import time
 
 from mcp_editor import user_data_directory
 
@@ -127,9 +128,14 @@ class Lines:
                 return
 
     def wait(self, event, timeout):
+        # Of the whole wait: other events must not put its end off.
+        deadline = time.monotonic() + timeout
         while event not in self.events:
             try:
-                self.show(self.take(timeout))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise queue.Empty
+                self.show(self.take(remaining))
             except queue.Empty:
                 self.show({"error": f"no '{event}' event in {timeout} seconds"})
                 self.failed = True

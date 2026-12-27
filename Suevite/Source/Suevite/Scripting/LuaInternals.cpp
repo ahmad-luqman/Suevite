@@ -1,4 +1,4 @@
-#include "Suevite/Scripting/LuaLines.h"
+#include "Suevite/Scripting/LuaInternals.h"
 
 extern "C" {
 #include <lua.h>
@@ -30,6 +30,25 @@ namespace Suevite {
 		if (lua_isfunction(state, -1) && !lua_iscfunction(state, -1))
 			AddLines(*static_cast<const LClosure*>(lua_topointer(state, -1))->p, lines);
 		return lines;
+	}
+
+	void ForEachLuaThread(lua_State* state, const std::function<void(lua_State*)>& visit)
+	{
+		global_State* const global = G(state);
+		visit(global->mainthread);
+		// Threads have no finalizer, so they are all in this list.
+		for (GCObject* object = global->allgc; object; object = object->next)
+		{
+			if (object->tt == LUA_VTHREAD)
+				visit(gco2th(object));
+		}
+	}
+
+	bool SetHooksAllowed(lua_State* thread, bool allowed)
+	{
+		const bool previous = thread->allowhook != 0;
+		thread->allowhook = allowed ? 1 : 0;
+		return previous;
 	}
 
 }

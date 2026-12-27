@@ -354,7 +354,8 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   sockets), whose host `DebugAdapterServer` hands it what its socket thread received and runs the editor's idle function
   (`Application::PollEventsWhileBlocked`). Nothing in that loop may touch the scene, and automation requests are refused.
   A Lua thread has one hook, so `ScriptCallBudget::OnInstructions` serves both the limit and the debugger, with the line mask set
-  only while one is attached; a new way to create Lua threads must inherit it. Hooks and errors leave by `longjmp`: functions
+  only while one is attached; attaching sets it on every thread of the state (`LuaInternals`). Hooks charge evaluated code to its own budget first
+  (`ChargeEvaluation`), whichever thread it runs in. Hooks and errors leave by `longjmp`: functions
   Lua raises through hold no C++ objects, and what a hook calls is `SV_NOINLINE`. Inspection and expressions run on a
   Lua thread of their own under `ScriptCallBudget::Exemption`. Uncaught errors reach `ScriptDebugger::OnError` from
   `ScriptErrorText::HandleMessage` and `ScriptTasks`, before anything unwinds. The port has its own `AutomationToken`, checked

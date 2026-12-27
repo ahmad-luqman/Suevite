@@ -168,6 +168,9 @@ namespace Suevite {
 		static void AddState(lua_State* state, ScriptContext& context);
 		static void RemoveState(ScriptContext& context);
 		// From the hook, never inlined into it: the hook leaves by longjmp, and these hold C++ objects.
+		// From the hook of any thread: true while evaluated code runs, which pays for the instructions (raising an error when it
+		// has none left) instead of the script's call. A thread without a count hook pays one per line.
+		SV_NOINLINE static bool ChargeEvaluation(lua_State* thread, int instructions);
 		SV_NOINLINE static void OnLine(lua_State* thread, int line);
 		// Before an uncaught error unwinds. `level`: the first of the thread's frames that belongs to the script.
 		SV_NOINLINE static void OnError(lua_State* thread, int level, const char* message) noexcept;

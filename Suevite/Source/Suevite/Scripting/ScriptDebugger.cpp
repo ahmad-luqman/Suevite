@@ -4,7 +4,7 @@
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/TextEncoding.h"
 #include "Suevite/Project/Project.h"
-#include "Suevite/Scripting/LuaLines.h"
+#include "Suevite/Scripting/LuaInternals.h"
 #include "Suevite/Scripting/ScriptErrorText.h"
 #include "Suevite/Scripting/ScriptGlue.h"
 #include "Suevite/Scripting/ScriptTasks.h"
@@ -32,21 +32,12 @@ namespace Suevite {
 		// What the evaluation running now may still spend; null outside one.
 		int* s_EvaluationBudget = nullptr;
 
-		// Holds no C++ object: raising longjmps out of it.
+		// Of the threads that evaluated code makes. Holds no C++ object: raising longjmps out of it.
 		void OnEvaluation(lua_State* thread, lua_Debug*)
 		{
 			// A coroutine that evaluated code made has outlived it, and is the script's now.
-			if (!s_EvaluationBudget)
-			{
+			if (!ScriptDebugger::ChargeEvaluation(thread, lua_gethookcount(thread)))
 				ScriptCallBudget::Get(thread).ApplyHook(thread);
-				return;
-			}
-			*s_EvaluationBudget -= lua_gethookcount(thread);
-			if (*s_EvaluationBudget > 0)
-				return;
-			// As the instruction limit does: a pcall in the code cannot outlast it.
-			lua_sethook(thread, &OnEvaluation, LUA_MASKCOUNT, 1);
-			luaL_error(thread, "stopped after %d instructions (an endless loop?)", ScriptDebugger::MaxEvaluationInstructions);
 		}
 
 		// How many of the thread's calls are active.
@@ -234,7 +225,10 @@ namespace Suevite {
 			int budget = MaxEvaluationInstructions;
 			int* const previous = std::exchange(s_EvaluationBudget, &budget);
 			lua_sethook(Lua, &OnEvaluation, LUA_MASKCOUNT, EvaluationHookPeriod);
+			// The stopped thread is inside a hook, but may run code again: handlers of an event that the expression emits.
+			const bool hooks = SetHooksAllowed(StoppedThread, true);
 			const int status = lua_pcall(Lua, arguments, results, 0);
+			SetHooksAllowed(StoppedThread, hooks);
 			s_EvaluationBudget = previous;
 			return status;
 		}
@@ -398,9 +392,7 @@ namespace Suevite {
 	{
 		ScriptCallBudget& budget = state.Context->Budget;
 		budget.SetDebugged(debugged);
-		budget.ApplyHook(state.Main);
-		if (state.Context->Host)
-			state.Context->Host->GetTasks().ForEachThread([&](lua_State* thread) { budget.ApplyHook(thread); });
+		ForEachLuaThread(state.Main, [&](lua_State* thread) { budget.ApplyHook(thread); });
 	}
 
 	void ScriptDebugger::AddState(lua_State* state, ScriptContext& context)
@@ -517,6 +509,24 @@ namespace Suevite {
 				m_BreakpointLines[static_cast<size_t>(line)] = true;
 		}
 		return result;
+	}
+
+	// Holds no C++ object: raising longjmps out of it.
+	bool ScriptDebugger::ChargeEvaluation(lua_State* thread, int instructions)
+	{
+		if (!s_EvaluationBudget)
+			return false;
+		*s_EvaluationBudget -= instructions;
+		if (*s_EvaluationBudget > 0)
+			return true;
+		// As the instruction limit does: a pcall in the code cannot outlast it.
+		lua_sethook(thread, lua_gethook(thread), lua_gethookmask(thread) | LUA_MASKCOUNT, 1);
+		// Level 0: a hook has no frame of its own, so that is the running function.
+		luaL_where(thread, 0);
+		lua_pushfstring(thread, "stopped after %d instructions (an endless loop?)", MaxEvaluationInstructions);
+		lua_concat(thread, 2);
+		lua_error(thread);
+		return true;
 	}
 
 	void ScriptDebugger::OnLine(lua_State* thread, int line)
@@ -639,6 +649,9 @@ namespace Suevite {
 		SV_CORE_ASSERT(!m_Stopped, "the listener returns once the script may go on");
 		m_Stopped = false;
 		EndInspection();
+		// Coroutines that expressions made have the hook of evaluated code.
+		if (IsAttached())
+			ApplyHooks(owner, true);
 		owner.Context->Profiler.Exclude(std::chrono::steady_clock::now() - start);
 	}
 
