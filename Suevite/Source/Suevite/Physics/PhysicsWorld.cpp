@@ -113,6 +113,14 @@ namespace Suevite {
 		return Owns(entity) && !WarnIfCharacter(entity, call) ? FindBody(entity) : nullptr;
 	}
 
+	void PhysicsWorld::Impl::WakeDynamicBody(JPH::BodyID body)
+	{
+		JPH::BodyInterface& bodies = System->GetBodyInterface();
+		// Activating a kinematic body would wake what it touches, and nothing can make it fall.
+		if (!body.IsInvalid() && bodies.GetMotionType(body) == JPH::EMotionType::Dynamic)
+			bodies.ActivateBody(body);
+	}
+
 	void PhysicsWorld::Impl::RemoveBody(UUID uuid)
 	{
 		Entity entity = ScenePtr->GetEntityByUUID(uuid);

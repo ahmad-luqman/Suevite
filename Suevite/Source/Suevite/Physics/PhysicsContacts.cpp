@@ -130,6 +130,10 @@ namespace Suevite {
 		{
 			if (!lost(std::get<0>(key), std::get<1>(key)) && !lost(std::get<2>(key), std::get<3>(key)))
 				continue;
+			// What slept against the lost body may have rested on it. A trigger holds nothing up.
+			const bool isFirst = std::get<0>(key) == id;
+			if (!trigger && !IsTrigger(UUID(isFirst ? std::get<2>(key) : std::get<0>(key))))
+				WakeDynamicBody(JPH::BodyID(ContactBody(isFirst ? std::get<3>(key) : std::get<1>(key))));
 			if (Contacts->Release(key))
 				ended.emplace(std::get<0>(key), std::get<2>(key));
 		}

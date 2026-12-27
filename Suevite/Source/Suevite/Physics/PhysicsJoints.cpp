@@ -97,6 +97,8 @@ namespace Suevite {
 	void PhysicsWorld::Impl::EraseJoint(std::unordered_map<UUID, JointRecord>::iterator joint)
 	{
 		System->RemoveConstraint(joint->second.Constraint);
+		WakeDynamicBody(joint->second.Constraint->GetBody1()->GetID());
+		WakeDynamicBody(joint->second.Constraint->GetBody2()->GetID());
 		for (const UUID body : { joint->second.Body, joint->second.Settings.ConnectedEntity })
 		{
 			const auto [first, last] = JointsByBody.equal_range(body);

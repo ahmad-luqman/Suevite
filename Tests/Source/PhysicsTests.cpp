@@ -56,11 +56,11 @@ namespace {
 		return ground;
 	}
 
-	Entity CreateBox(Scene& scene, const glm::vec3& position)
+	Entity CreateBox(Scene& scene, const glm::vec3& position, RigidBodyType type = RigidBodyType::Dynamic)
 	{
 		Entity box = scene.CreateEntity("Box");
 		box.GetTransform().Translation = position;
-		box.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Dynamic;
+		box.AddComponent<RigidBodyComponent>().Type = type;
 		box.AddComponent<BoxColliderComponent>();
 		return box;
 	}
@@ -1425,6 +1425,98 @@ TEST_SUITE("Physics")
 		CHECK(SueviteTest::CountLogMessages(since, "BoxCollider Restitution must be between 0 and 1") == 1);
 		CHECK(SueviteTest::CountLogMessages(since, "SphereCollider") == 0);
 		scene.OnSimulationStop();
+	}
+
+	TEST_CASE("A sleeping body falls when the joint that holds it goes")
+	{
+		enum class Removal
+		{
+			Component,
+			Holder,
+			Connected,
+			ConnectedBody
+		};
+		struct Case
+		{
+			const char* Name;
+			bool ToWorld;
+			bool EnableCollision;
+			Removal Remove;
+		};
+		for (const Case& entry : {
+				 Case{ "world joint removed", true, false, Removal::Component },
+				 Case{ "joint removed", false, false, Removal::Component },
+				 Case{ "colliding joint removed", false, true, Removal::Component },
+				 Case{ "support destroyed", false, false, Removal::Connected },
+				 Case{ "colliding support destroyed", false, true, Removal::Connected },
+				 Case{ "support loses its body", false, true, Removal::ConnectedBody },
+				 Case{ "holder destroyed", true, false, Removal::Holder },
+			 })
+		{
+			CAPTURE(std::string(entry.Name));
+			Scene scene;
+			Entity support = CreateBox(scene, { 0.0f, 10.0f, 0.0f }, RigidBodyType::Static);
+			Entity body = CreateBox(scene, { 0.0f, 8.0f, 0.0f });
+			Entity holder = entry.Remove == Removal::Holder ? scene.CreateEntity("Holder") : body;
+			JointComponent joint;
+			joint.Type = JointType::Fixed;
+			joint.BodyEntity = holder == body ? UUID(0) : body.GetUUID();
+			joint.ConnectedEntity = entry.ToWorld ? UUID(0) : support.GetUUID();
+			joint.EnableCollision = entry.EnableCollision;
+			holder.AddComponent<JointComponent>(joint);
+			scene.OnSimulationStart();
+			Simulate(scene, 2.0f);
+			PhysicsWorld& physics = *scene.GetPhysicsWorld();
+			REQUIRE(physics.IsBodySleeping(body));
+			REQUIRE(body.GetTransform().Translation.y == doctest::Approx(8.0f).epsilon(0.01));
+
+			switch (entry.Remove)
+			{
+				case Removal::Component:
+					holder.RemoveComponent<JointComponent>();
+					break;
+				case Removal::Holder:
+					scene.DestroyEntity(holder);
+					break;
+				case Removal::Connected:
+					scene.DestroyEntity(support);
+					break;
+				case Removal::ConnectedBody:
+					support.RemoveComponent<RigidBodyComponent>();
+					break;
+			}
+			Simulate(scene, 0.5f);
+			CHECK_FALSE(physics.IsBodySleeping(body));
+			CHECK(body.GetTransform().Translation.y < 7.5f);
+			scene.OnSimulationStop();
+		}
+	}
+
+	TEST_CASE("A sleeping body falls when its floor goes, not when a trigger around it does")
+	{
+		for (const RigidBodyType type : { RigidBodyType::Static, RigidBodyType::Kinematic, RigidBodyType::Dynamic })
+		{
+			CAPTURE(static_cast<int>(type));
+			Scene scene;
+			CreateBox(scene, { 0.0f, -0.5f, 0.0f }, RigidBodyType::Static);
+			Entity floor = CreateBox(scene, { 0.0f, 0.5f, 0.0f }, type);
+			Entity body = CreateBox(scene, { 0.0f, 1.5f, 0.0f });
+			Entity trigger = CreateBox(scene, { 0.0f, 2.0f, 0.0f }, RigidBodyType::Static);
+			trigger.GetComponent<RigidBodyComponent>().IsTrigger = true;
+			scene.OnSimulationStart();
+			Simulate(scene, 3.0f);
+			PhysicsWorld& physics = *scene.GetPhysicsWorld();
+			REQUIRE(physics.IsBodySleeping(body));
+
+			scene.DestroyEntity(trigger);
+			Simulate(scene, 0.1f);
+			CHECK(physics.IsBodySleeping(body));
+
+			scene.DestroyEntity(floor);
+			Simulate(scene, 0.5f);
+			CHECK(body.GetTransform().Translation.y < 1.2f);
+			scene.OnSimulationStop();
+		}
 	}
 
 	TEST_CASE("A sleeping body follows its entity and its entity's parent")
