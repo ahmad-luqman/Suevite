@@ -2190,6 +2190,7 @@ atomically updates any subset, rejecting unknown fields, invalid types, nonfinit
 | `RenderScale` | 0.25–2; default 1 |
 | `ShadowQuality` | `"Off"`, `"Low"`, `"High"`; default `"High"` |
 | `SSAOQuality` | `"Off"`, `"Low"`, `"High"`; default `"High"` |
+| `VolumetricFogQuality` | `"Off"`, `"Low"`, `"High"`; default `"High"`: the grid of volumetric fog; `"Off"` draws it as height fog ([Rendering](Rendering.md#fog)) |
 | `GpuMemoryBudget` | Integer, 0–1,048,576 MiB; default 0, which follows the driver: how much GPU memory meshes and textures may take before unused ones are evicted ([Rendering](Rendering.md#gpu-memory)) |
 | `OcclusionCulling` | Boolean; default true: whether meshes, lights and shadow casters hidden behind others are left out, which does not change the picture ([Rendering](Rendering.md#occlusion-culling)) |
 | `DynamicResolution` | Boolean; default false |
@@ -2212,6 +2213,12 @@ The highest-priority enabled PostProcess component wins (lowest UUID breaks ties
 `Exposure`, `Tonemapper`, SSAO radius/intensity/bias, auto-exposure limits/compensation/adaptation, and bloom
 threshold/intensity/scatter. `TAAEnabled` enables temporal anti-aliasing and takes precedence over `FXAAEnabled`. See [Components](Components.md) for the field list and [Rendering](Rendering.md)
 for ordering, quality levels, legacy fallback and exposure lifecycle.
+
+Fog is scene data in the same way, and the highest-priority enabled `Fog` component applies:
+
+```lua
+Scene.FindEntityByName("Fog"):SetComponent("Fog", { Density = 0.05, Volumetric = true })
+```
 
 Explicit runtime CLI graphics flags remain host overrides above Lua preferences; `Graphics.GetSettings()`
 reports the stored session preferences. Unspecified settings remain script-controlled.

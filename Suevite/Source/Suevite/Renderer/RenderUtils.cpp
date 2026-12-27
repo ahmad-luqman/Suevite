@@ -169,6 +169,7 @@ namespace Suevite {
 			{ "fsr1Active", statistics.FSR1Active },
 			{ "taaActive", statistics.TAAActive },
 			{ "taaHistoryValid", statistics.TAAHistoryValid },
+			{ "volumetricFog", statistics.VolumetricFog },
 			{ "culledSubmeshes", statistics.CulledSubmeshes },
 			{ "occludedSubmeshes", statistics.OccludedSubmeshes },
 			{ "shadowCastersOccluded", statistics.ShadowCastersOccluded },

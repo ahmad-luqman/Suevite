@@ -178,6 +178,10 @@ Fields: `Prefab` (string), `Members` (object), `Baseline` (object)
 
 Fields: `Owner` (integer), `Authority` (enum: Server, Owner, Predicted), `Priority` (number), `MaxInputSpeed` (number)
 
+## Fog
+
+Fields: `Enabled` (boolean), `Priority` (integer), `Color` (number[3]), `Density` (number), `Height` (number), `HeightFalloff` (number), `StartDistance` (number), `MaxOpacity` (number), `SkyAmount` (number), `LightScattering` (number), `Anisotropy` (number), `Volumetric` (boolean), `VolumetricDistance` (number)
+
 ## List element types
 
 ### AnimationEvent

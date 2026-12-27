@@ -151,7 +151,7 @@ local function TestEntities(self)
 	ExpectError("SetComponent on missing component", function() probe:SetComponent("Camera", {}) end, "no Camera")
 
 	-- Every component type round-trips through Lua.
-	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "PostProcess", "RigidBody",
+	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "PostProcess", "RigidBody",
 		"BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Joint", "CharacterController", "AudioSource", "AudioListener", "AudioReverbZone", "ParticleEmitter", "UIRect", "UIImage", "UIText", "UIButton", "UISlider", "UICheckbox", "UITextInput", "UIDropdown", "UIScrollView", "UIPanel", "UINavigation", "UIFocusRing", "Prefab", "BoneAttachment", "InverseKinematics", "SpringBone", "Ragdoll", "Networked" }) do
 		local holder = Scene.CreateEntity("Holder" .. name)
 		Expect("AddComponent " .. name, function() holder:AddComponent(name) end)
@@ -810,6 +810,16 @@ local function TestGraphics()
 	Check("PostProcess settings", post.BloomEnabled and post.FXAAEnabled and post.TAAEnabled and post.AutoExposure and post.MinExposure==0.25 and post.MaxExposure==4)
 	ExpectError("PostProcess invalid exposure", function() entity:SetComponent("PostProcess", {MinExposure=8,MaxExposure=1}) end, "MinExposure")
 	entity:SetComponent("PostProcess", before)
+	Graphics.SetSettings({ VolumetricFogQuality = "Low" })
+	Check("Graphics VolumetricFogQuality", original.VolumetricFogQuality == "High" and Graphics.GetSettings().VolumetricFogQuality == "Low")
+	Graphics.SetSettings(original)
+	local fog = Scene.FindEntityByName("FogProbe")
+	local clear = fog:GetComponent("Fog")
+	fog:SetComponent("Fog", { Enabled = true, Color = { 0.4, 0.5, 0.6 }, Density = 0.05, Height = 2, Volumetric = true })
+	local set = fog:GetComponent("Fog")
+	Check("Fog settings", not clear.Enabled and set.Enabled and set.Volumetric and Near(set.Density, 0.05) and set.Height == 2 and Near(set.Color[3], 0.6))
+	ExpectError("Fog invalid density", function() fog:SetComponent("Fog", { Density = -1 }) end, "Density")
+	fog:SetComponent("Fog", clear)
 end
 
 function Driver:OnCreate()

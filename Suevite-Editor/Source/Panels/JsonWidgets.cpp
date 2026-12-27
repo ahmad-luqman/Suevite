@@ -108,6 +108,9 @@ namespace Suevite {
 		{
 			if (name.find("Rotation") != std::string::npos || name.find("Angle") != std::string::npos || name == "FOV")
 				return 0.5f;
+			// Fog, per meter.
+			if (name == "Density" || name == "HeightFalloff")
+				return 0.001f;
 			return 0.02f;
 		}
 

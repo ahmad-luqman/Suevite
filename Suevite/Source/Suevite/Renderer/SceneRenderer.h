@@ -57,6 +57,7 @@ namespace Suevite {
 		bool TAAActive = false;            // The temporal resolve ran successfully.
 		bool TAAHistoryValid = false;      // History was eligible for blending; reset/rebake frames use FXAA.
 		bool FSR1Active = false;           // EASU and RCAS actually ran in this frame.
+		bool VolumetricFog = false;        // The fog's volume was filled (a Fog component's Volumetric, quality not Off).
 		bool Failed = false;               // This frame could not be rendered; hosts must not report success.
 		uint32_t Materials = 0;
 		uint32_t SkinMatrices = 0;        // Uploaded once per visible instance/skin, shared by its mesh nodes.
@@ -101,7 +102,7 @@ namespace Suevite {
 
 	// Renders a Scene from a camera into an internal LDR image:
 	//   directional cascades + point/spot shadow atlas -> depth/normal prepass -> SSAO (+ bilateral blur) ->
-	//   cluster light-list build -> clustered forward PBR with IBL (opaque) -> skybox -> optional HDR TAA -> transparent PBR and particle billboards ->
+	//   cluster light-list build -> optional volumetric fog volume -> clustered forward PBR with IBL and fog (opaque) -> skybox -> optional HDR TAA -> transparent PBR and particle billboards ->
 	//   optional histogram auto exposure + HDR bloom -> manual exposure + tonemapping + sRGB encode -> optional FXAA -> optional EASU + RCAS -> dithering -> output-resolution overlays.
 	// The scene renders at the current render scale; tonemap or FXAA resamples directly to the viewport,
 	// or FSR 1 upscales the perceptual-color output. With dynamic resolution the scale follows the GPU time

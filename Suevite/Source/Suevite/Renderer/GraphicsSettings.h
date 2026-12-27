@@ -28,6 +28,8 @@ namespace Suevite {
 		float RenderScale = 1.0f;
 		GraphicsQuality ShadowQuality = GraphicsQuality::High;
 		GraphicsQuality SSAOQuality = GraphicsQuality::High;
+		// Off draws volumetric fog as plain height fog; Low uses a coarser volume.
+		GraphicsQuality VolumetricFogQuality = GraphicsQuality::High;
 		DynamicResolutionSettings DynamicResolution;
 		// Leaves out what opaque meshes hide from the camera (SceneMeshes::TestOcclusion).
 		bool OcclusionCulling = true;

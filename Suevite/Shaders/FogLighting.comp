@@ -1,0 +1,69 @@
+#version 450
+// Volumetric fog, first pass: the light each cell of the volume scatters towards the camera, for fog of full opacity.
+#define SUEVITE_SHADOWS_SINGLE_TAP
+#include "Common.glsl"
+#include "HeightFog.glsl"
+#include "LightClusters.glsl"
+#include "PBR.glsl"
+#include "Shadows.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_Lighting;
+
+// Several fixed places in each cell instead of one that moves from frame to frame: a picture never depends on earlier ones.
+const vec3 c_Samples[4] = vec3[](vec3(0.125, 0.625, 0.125), vec3(0.625, 0.875, 0.375), vec3(0.375, 0.125, 0.625), vec3(0.875, 0.375, 0.875));
+
+vec3 LocalLight(vec3 position, vec3 direction, vec2 uv, float viewDepth)
+{
+	bool clustered = u_View.ClusterGrid.w != 0u;
+	uint count = uint(u_View.EnvironmentParams.w), offset = 0u;
+	if (clustered)
+	{
+		uvec2 tile = min(uvec2(uv * vec2(u_View.ClusterGrid.xy)), u_View.ClusterGrid.xy - 1u);
+		uint slice = ClusterSlice(u_View.ClusterDepths, viewDepth, u_View.ClusterGrid.z);
+		offset = ClusterListOffset(ClusterIndex(uvec3(tile, slice), u_View.ClusterGrid.xyz));
+		count = u_Lights.ClusterWords[offset];
+	}
+	vec3 total = vec3(0.0);
+	for (uint i = 0u; i < count; i++)
+	{
+		LightData light = u_Lights.Lights[clustered ? u_Lights.ClusterWords[offset + 1u + i] : i];
+		// Further directional lights cast no shadows and would end where the volume does.
+		if (light.Color.w == LIGHT_TYPE_DIRECTIONAL)
+			continue;
+		vec3 toLight = light.Position.xyz - position;
+		float distance = length(toLight);
+		if (distance > light.Position.w)
+			continue;
+		vec3 L = toLight / max(distance, 1e-4);
+		float attenuation = RangeAttenuation(distance, light.Position.w);
+		if (light.Color.w == LIGHT_TYPE_SPOT)
+			attenuation *= smoothstep(light.Direction.w, light.Params.x, dot(-L, normalize(light.Direction.xyz)));
+		if (attenuation <= 0.0)
+			continue;
+		attenuation *= ComputeLocalShadow(light, position, L);
+		total += light.Color.rgb * (attenuation * FogPhase(dot(L, direction)));
+	}
+	return total * u_View.FogLimits.z;
+}
+
+void main()
+{
+	ivec3 cell = ivec3(gl_GlobalInvocationID);
+	ivec3 size = imageSize(u_Lighting);
+	if (any(greaterThanEqual(cell, size)))
+		return;
+	vec3 light = vec3(0.0);
+	for (int i = 0; i < 4; i++)
+	{
+		vec3 place = (vec3(cell) + c_Samples[i]) / vec3(size);
+		float viewDepth = u_View.FogVolume.x + FogSliceDistance(place.z);
+		vec3 position = (u_View.InverseView * vec4(FogViewPoint(place.xy, viewDepth), 1.0)).xyz;
+		vec3 direction = MakeFogRay(position, viewDepth).Direction;
+		float sun = 0.0;
+		if (u_View.Sun.Direction.w > 0.5)
+			sun = ComputeShadow(position, -normalize(u_View.Sun.Direction.xyz), viewDepth, vec2(0.0));
+		light += FogUnshadowedLight(direction, sun) + LocalLight(position, direction, place.xy, viewDepth);
+	}
+	imageStore(u_Lighting, cell, vec4(min(light * 0.25, vec3(65504.0)), 1.0));
+}
