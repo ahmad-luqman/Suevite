@@ -54,6 +54,14 @@ namespace {
 		return error;
 	}
 
+	// The text as an editor on Windows saves it.
+	std::string WithCrlf(std::string text)
+	{
+		for (size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n', end + 2))
+			text.insert(end, 1, '\r');
+		return text;
+	}
+
 	constexpr const char* s_Minimal = "void SurfaceMain(SurfaceInput fragment, inout Surface surface)\n{\n\tsurface.Albedo = vec3(1, 0, 0);\n}\n";
 
 }
@@ -220,6 +228,23 @@ TEST_CASE("Surface shader includes are its dependencies")
 	// Also after a failure, so that a file that appears is noticed.
 	CHECK_FALSE(SurfaceShaderCompiler::Compile(s_Path, "#include \"Later.glsl\"\n", read, error, &includes));
 	CHECK(includes == std::vector<std::string>{ "Assets/Shaders/Later.glsl" });
+}
+
+TEST_CASE("Surface shaders with CRLF line ends compile, include and keep their line numbers")
+{
+	const std::string text = WithCrlf("#pragma param float Speed 2\n// A comment\n#include \"Red.glsl\"\nvoid SurfaceMain(SurfaceInput fragment, inout Surface surface)\n{\n\tsurface.Albedo = Red() * params.Speed;\n}\n");
+	const std::map<std::string, std::string> files = { { "Assets/Shaders/Red.glsl", WithCrlf("// Red\nvec3 Red()\n{\n\treturn vec3(1, 0, 0);\n}\n") } };
+	std::string error;
+	const auto shader = Compile(text, error, files);
+	REQUIRE_MESSAGE(shader, error);
+	CHECK(shader->Parameters.size() == 1);
+	CHECK(shader->Includes == std::vector<std::string>{ "Assets/Shaders/Red.glsl" });
+	CHECK(SurfaceShaderCompiler::FindIncludes(s_Path, text) == shader->Includes);
+
+	CHECK_FALSE(Compile(WithCrlf("// One\nvoid SurfaceMain(SurfaceInput fragment, inout Surface surface)\n{\n\tsurface.Albedo = Missing;\n}\n"), error));
+	CHECK_MESSAGE(Contains(error, "Assets/Shaders/Test.bshader:4:"), error);
+	CHECK_FALSE(Compile(WithCrlf("// One\n#pragma param float speed\n"), error));
+	CHECK_MESSAGE(Contains(error, "Assets/Shaders/Test.bshader:2:"), error);
 }
 
 TEST_CASE("The new shader template compiles, and includes are found without compiling")
@@ -443,8 +468,10 @@ TEST_CASE("Material components override shader parameters by unique names")
 
 TEST_CASE("The shaders in Docs/CustomShaders.md compile")
 {
-	const auto text = FileSystem::ReadTextFile(std::filesystem::path(SUEVITE_SOURCE_DIR) / "Docs" / "CustomShaders.md");
+	auto text = FileSystem::ReadTextFile(std::filesystem::path(SUEVITE_SOURCE_DIR) / "Docs" / "CustomShaders.md");
 	REQUIRE(text);
+	// A checkout on Windows has CRLF line ends.
+	std::erase(*text, '\r');
 	const std::string open = "```glsl\n";
 	size_t compiled = 0;
 	for (size_t begin = text->find(open); begin != std::string::npos; begin = text->find(open, begin))
@@ -453,6 +480,7 @@ TEST_CASE("The shaders in Docs/CustomShaders.md compile")
 		std::string error;
 		const std::string shader = text->substr(begin, text->find("```", begin) - begin);
 		CHECK_MESSAGE(Compile(shader, error), error);
+		CHECK_MESSAGE(Compile(WithCrlf(shader), error), error);
 		compiled++;
 	}
 	CHECK(compiled == 2);
