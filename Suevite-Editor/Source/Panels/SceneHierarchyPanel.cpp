@@ -38,6 +38,7 @@ namespace Suevite {
 				{ "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } } },
 				{ "Fog", "Fog", { { "Fog", nlohmann::json::object() } } },
 				{ "Irradiance Volume", "Irradiance Volume", { { "IrradianceVolume", nlohmann::json::object() }, { "Transform", { { "Translation", { 0, 2, 0 } } } } } },
+				{ "Reflection Probe", "Reflection Probe", { { "ReflectionProbe", nlohmann::json::object() }, { "Transform", { { "Translation", { 0, 2, 0 } } } } } },
 				{ "Post Process", "PostProcessing", { { "PostProcess", nlohmann::json::object() } } },
 				{ "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } } },
 				{ "Particle Emitter", "Particle Emitter", { { "ParticleEmitter", nlohmann::json::object() } } },

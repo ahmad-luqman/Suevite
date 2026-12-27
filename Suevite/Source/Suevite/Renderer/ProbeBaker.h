@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -16,12 +17,15 @@ namespace Suevite {
 
 	class Scene;
 	struct IrradianceProbes;
+	struct ReflectionCubemap;
 
 	// What a probe sees: six square pictures looking along the axes, which cover every direction once.
 	namespace ProbeCapture {
 
 		constexpr uint32_t FaceSize = 32;
 		constexpr uint32_t FaceCount = 6;
+		constexpr float NearClip = 0.01f;
+		constexpr float FarClip = 1000.0f;
 		constexpr uint32_t SampleCount = FaceSize * FaceSize * FaceCount;
 
 		struct Sample
@@ -48,6 +52,9 @@ namespace Suevite {
 		static constexpr uint32_t MaxBounces = 8;
 		// How many surfaces light may come off on its way to a probe. Each takes as long as the first.
 		uint32_t Bounces = 3;
+		// What to bake. Reflection probes picture the volumes' new light, or without them the light they already have.
+		bool IrradianceVolumes = true;
+		bool ReflectionProbes = true;
 	};
 
 	struct BakedIrradianceVolume
@@ -56,13 +63,27 @@ namespace Suevite {
 		Ref<const IrradianceProbes> Probes;
 	};
 
+	struct BakedReflectionProbe
+	{
+		UUID Entity = 0;
+		Ref<const ReflectionCubemap> Cubemap;
+	};
+
+	struct BakedLighting
+	{
+		std::vector<BakedIrradianceVolume> Volumes;
+		std::vector<BakedReflectionProbe> Reflections;
+	};
+
 	// Removes what is not there to stay from a copy of a scene, and with it what hangs from it: dynamic and kinematic bodies,
-	// characters, animated models and entities, unless they carry an irradiance volume. Also particles, fog and
+	// characters, animated models and entities, unless they carry an irradiance volume or a
+	// reflection probe. Also particles, fog and
 	// post-processing. Returns how many entities went.
 	uint32_t PrepareBakeScene(Scene& scene);
 
-	// Pictures the scene's lasting parts from each probe of its enabled irradiance volumes. Waits for the GPU, up to minutes for
-	// thousands of probes. Empty, with a reason, when it fails. The scene itself does not change.
-	std::vector<BakedIrradianceVolume> BakeIrradianceVolumes(nvrhi::IDevice* device, const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError);
+	// Pictures the scene's lasting parts from each probe of its enabled irradiance volumes, then from its enabled reflection
+	// probes. Waits for the GPU, up to minutes for thousands of probes. nullopt, with a reason, when it fails or there is nothing
+	// to bake. The scene itself does not change.
+	std::optional<BakedLighting> BakeLighting(nvrhi::IDevice* device, const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError);
 
 }

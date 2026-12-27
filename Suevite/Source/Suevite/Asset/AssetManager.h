@@ -18,6 +18,7 @@ namespace Suevite {
 	struct AnimationJointMap;
 	struct AnimationMask;
 	struct IrradianceProbes;
+	struct ReflectionCubemap;
 	struct SurfaceShader;
 
 	// Loads and caches CPU-side assets by key. Keys are project-relative paths ("Assets/Models/Ship.glb"),
@@ -37,6 +38,8 @@ namespace Suevite {
 		// Baked light (.bprobes, IrradianceProbes::Parse), read on the main thread: a large one takes some milliseconds. Failures are
 		// cached and logged once.
 		static Ref<const IrradianceProbes> GetIrradianceProbes(const std::string& key);
+		// A reflection probe's picture (.breflection, ReflectionCubemap::Parse), likewise.
+		static Ref<const ReflectionCubemap> GetReflectionCubemap(const std::string& key);
 		// A material file (.bmaterial, parsed on the main thread) or a model's imported material ("<model>#material/<n>",
 		// n below the model's glTF material count; it shares the model's lifetime). GetMaterial loads the model if needed;
 		// RequestMaterial returns null while the model streams in and caches nothing until it is published. Failures are
@@ -109,6 +112,7 @@ namespace Suevite {
 			std::vector<std::string> m_Masks;
 			std::vector<std::string> m_JointMaps;
 			std::vector<std::string> m_Probes;
+			std::vector<std::string> m_Reflections;
 			std::vector<std::string> m_Materials;
 			std::vector<std::string> m_Shaders;
 		};

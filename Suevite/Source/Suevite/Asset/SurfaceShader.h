@@ -45,6 +45,8 @@ namespace Suevite {
 		enum class Pass : uint8_t
 		{
 			Lighting,
+			// The same with what screen-space reflections replace.
+			LightingReflections,
 			Prepass,
 			PrepassMotion,
 			PrepassPick,

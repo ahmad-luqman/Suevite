@@ -30,7 +30,7 @@ namespace Suevite {
 	}
 	nlohmann::json SerializeGraphicsSettings(const GraphicsSettings& s)
 	{
-		return { { "VSync", s.VSync }, { "RenderScale", s.RenderScale }, { "ShadowQuality", GraphicsQualityName(s.ShadowQuality) }, { "SSAOQuality", GraphicsQualityName(s.SSAOQuality) }, { "VolumetricFogQuality", GraphicsQualityName(s.VolumetricFogQuality) }, { "OcclusionCulling", s.OcclusionCulling }, { "GpuMemoryBudget", s.GpuMemoryBudget }, { "DynamicResolution", s.DynamicResolution.Enabled }, { "TargetFrameRate", s.DynamicResolution.TargetFrameRate }, { "MinRenderScale", s.DynamicResolution.MinScale } };
+		return { { "VSync", s.VSync }, { "RenderScale", s.RenderScale }, { "ShadowQuality", GraphicsQualityName(s.ShadowQuality) }, { "SSAOQuality", GraphicsQualityName(s.SSAOQuality) }, { "VolumetricFogQuality", GraphicsQualityName(s.VolumetricFogQuality) }, { "SSRQuality", GraphicsQualityName(s.SSRQuality) }, { "OcclusionCulling", s.OcclusionCulling }, { "GpuMemoryBudget", s.GpuMemoryBudget }, { "DynamicResolution", s.DynamicResolution.Enabled }, { "TargetFrameRate", s.DynamicResolution.TargetFrameRate }, { "MinRenderScale", s.DynamicResolution.MinScale } };
 	}
 	bool PatchGraphicsSettings(const nlohmann::json& patch, GraphicsSettings& settings, std::string& error, float maxTargetFrameRate)
 	{
@@ -58,7 +58,7 @@ namespace Suevite {
 				else
 					next.DynamicResolution.Enabled = value.get<bool>();
 			}
-			else if (key == "ShadowQuality" || key == "SSAOQuality" || key == "VolumetricFogQuality")
+			else if (key == "ShadowQuality" || key == "SSAOQuality" || key == "VolumetricFogQuality" || key == "SSRQuality")
 			{
 				const auto quality = value.is_string() ? EnumFromName<GraphicsQuality>(GraphicsQualityNames, value.get<std::string>()) : std::nullopt;
 				if (!quality)
@@ -70,6 +70,8 @@ namespace Suevite {
 					next.ShadowQuality = *quality;
 				else if (key == "VolumetricFogQuality")
 					next.VolumetricFogQuality = *quality;
+				else if (key == "SSRQuality")
+					next.SSRQuality = *quality;
 				else
 					next.SSAOQuality = *quality;
 			}

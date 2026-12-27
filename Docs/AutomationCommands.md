@@ -2302,11 +2302,12 @@ Queues one Unicode scalar value for the focused text input this frame. Rejects C
 
 ### `lighting.bake`
 
-Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pictures what lights and sky make of the scene's lasting surfaces from each probe, writes a .bprobes file per volume into '<scene>_Lighting/' beside the scene and sets the volumes' Probes (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities and what is attached to their bones. Run it again after changing lights, sky, surfaces or volumes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts; invalidProbes lie inside geometry and light nothing.
+Bakes the light around every enabled IrradianceVolume and ReflectionProbe in the edit scene: pictures what lights and sky make of the scene's lasting surfaces, first from each probe of the volumes (indirect light), then, with that light, from each reflection probe. Writes a .bprobes file per volume and a .breflection file per reflection probe into '<scene>_Lighting/' beside the scene and sets the components' Probes and Cubemap (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities and what is attached to their bones. Run it again after changing lights, sky, surfaces, volumes or probes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts (invalidProbes lie inside geometry and light nothing) and the reflection probes (insideGeometry: move the probe's Offset out of whatever it is in).
 
 | Parameter | Type / description |
 |-----------|--------------------|
-| `bounces` | integer, how many surfaces light may come off on its way (default 3) |
+| `bounces` | integer, how many surfaces light may come off on its way to an irradiance volume (default 3) |
+| `only` | bake only these components (default: both); reflection probes alone picture the light the volumes already have |
 
 <details><summary>Parameter JSON Schema</summary>
 
@@ -2317,7 +2318,7 @@ Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pi
     "bounces": {
       "anyOf": [
         {
-          "description": "integer, how many surfaces light may come off on its way (default 3)",
+          "description": "integer, how many surfaces light may come off on its way to an irradiance volume (default 3)",
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
@@ -2326,7 +2327,23 @@ Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pi
           "type": "null"
         }
       ],
-      "description": "integer, how many surfaces light may come off on its way (default 3)"
+      "description": "integer, how many surfaces light may come off on its way to an irradiance volume (default 3)"
+    },
+    "only": {
+      "anyOf": [
+        {
+          "description": "bake only these components (default: both); reflection probes alone picture the light the volumes already have",
+          "enum": [
+            "IrradianceVolume",
+            "ReflectionProbe"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bake only these components (default: both); reflection probes alone picture the light the volumes already have"
     }
   },
   "required": [],
@@ -2338,7 +2355,7 @@ Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pi
 
 ### `lighting.info`
 
-Lists the scene's IrradianceVolumes with the light baked for them: path, probe counts, and problem (null, or why a volume does not light its box as it should: not baked, or changed since). Does not see changed lights or surfaces. Needs no GPU.
+Lists the scene's IrradianceVolumes and ReflectionProbes with the light baked for them: path, probe counts or whether the picture was taken inside geometry, and problem (null, or why one does not light or reflect its box as it should: not baked, or changed since). Does not see changed lights or surfaces. Needs no GPU.
 
 <details><summary>Parameter JSON Schema</summary>
 
@@ -3835,6 +3852,15 @@ Changes project settings and saves the project file.
             },
             "SSAOQuality": {
               "description": "SSAO quality cap",
+              "enum": [
+                "Off",
+                "Low",
+                "High"
+              ],
+              "type": "string"
+            },
+            "SSRQuality": {
+              "description": "Screen-space reflection quality cap; Off leaves reflection probes and the sky",
               "enum": [
                 "Off",
                 "Low",

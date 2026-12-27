@@ -4,6 +4,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
+#include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
@@ -36,6 +37,7 @@
 #include "Suevite/Project/ProjectValidator.h"
 #include "Suevite/Project/SmokeTest.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/ProbeBaker.h"
 #include "Suevite/Renderer/RenderMath.h"
 #include "Suevite/Scene/ComponentRegistry.h"
@@ -960,6 +962,7 @@ namespace Suevite {
 												   { "ShadowQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "Shadow quality cap" } } },
 												   { "SSAOQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "SSAO quality cap" } } },
 												   { "VolumetricFogQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "Volumetric fog quality cap; Off draws it as plain height fog" } } },
+												   { "SSRQuality", json{ { "type", "string" }, { "enum", GraphicsQualityNames }, { "description", "Screen-space reflection quality cap; Off leaves reflection probes and the sky" } } },
 												   { "OcclusionCulling", Schema::Boolean("Leave out meshes, lights and shadows that opaque meshes hide from the camera; the picture is the same") },
 												   { "GpuMemoryBudget", Schema::Integer("MiB of GPU memory for meshes and textures; past it, unused ones are evicted and uploaded again when needed. 0 follows the driver's budget", 0, MaxGpuMemoryBudget) },
 												   { "DynamicResolution", Schema::Boolean("Enable dynamic resolution") },
@@ -3290,82 +3293,119 @@ namespace Suevite {
 
 		// --- Baked light ---------------------------------------------------------------------------
 
-		// A folder per scene and a file per volume, named by its ID: names repeat, and a copy of a scene bakes its own files.
-		std::string GetProbesPath(const std::string& scenePath, UUID entity)
+		// A folder per scene and a file per volume or probe, named by its ID: names repeat, and a copy of a scene bakes its own files.
+		std::string GetBakePath(const std::string& scenePath, UUID entity, std::string_view extension)
 		{
 			const std::string base = scenePath.substr(0, scenePath.rfind('.'));
-			return fmt::format("{}_Lighting/{}{}", base, static_cast<uint64_t>(entity), IrradianceProbes::Extension);
+			return fmt::format("{}_Lighting/{}{}", base, static_cast<uint64_t>(entity), extension);
 		}
 
-		json DescribeProbes(const IrradianceProbes& probes)
+		json DescribeBake(const IrradianceProbes& probes)
 		{
 			return { { "counts", { probes.Counts.x, probes.Counts.y, probes.Counts.z } }, { "probes", probes.GetProbeCount() }, { "invalidProbes", probes.GetInvalidCount() } };
 		}
 
+		json DescribeBake(const ReflectionCubemap& cubemap)
+		{
+			return { { "insideShare", cubemap.InsideShare }, { "insideGeometry", cubemap.IsInsideGeometry() } };
+		}
+
+		template<typename Baked>
+		void WriteBake(AutomationSession& session, UUID entity, const Baked& baked)
+		{
+			const std::vector<uint8_t> data = baked.Serialize();
+			const std::string path = GetBakePath(session.GetScenePath(), entity, Baked::Extension);
+			std::string error;
+			if (!FileSystem::WriteBinaryFile(Project::ResolvePath(path), data.data(), data.size(), error))
+				throw CommandError(fmt::format("cannot write '{}': {}", path, error));
+		}
+
+		// Points the component at the file WriteBake wrote and describes that.
+		template<typename Component, typename Baked>
+		json AssignBake(AutomationSession& session, UUID id, const Baked& baked, std::string Component::* file)
+		{
+			const std::string path = GetBakePath(session.GetScenePath(), id, Baked::Extension);
+			session.OnFileWritten(path);
+			Entity entity = session.GetEditScene()->GetEntityByUUID(id);
+			auto& component = entity.GetComponent<Component>();
+			if (component.*file != path)
+			{
+				component.*file = path;
+				MarkEdited(session);
+			}
+			json described = DescribeBake(baked);
+			described.update({ { "entity", static_cast<uint64_t>(id) }, { "name", entity.GetName() }, { "path", path } });
+			return described;
+		}
+
+		// Every Component of the scene with its bake, which `load` gets, and what is wrong with it.
+		template<typename Component, typename Load>
+		json DescribeBakes(Scene& scene, std::string Component::* file, const Load& load)
+		{
+			json described = json::array();
+			for (Entity entity : scene.GetAllEntitiesOrdered())
+			{
+				const auto* component = entity.TryGetComponent<Component>();
+				if (!component)
+					continue;
+				const std::string& path = component->*file;
+				const auto baked = load(path);
+				std::string problem = DescribeBakeProblem(*component, scene.GetWorldTransform(entity), baked.get());
+				if (!baked && !path.empty())
+					problem = "has light that cannot be loaded: " + AssetManager::GetError(path);
+				json entry = baked ? DescribeBake(*baked) : json::object();
+				entry.update({ { "entity", static_cast<uint64_t>(entity.GetUUID()) }, { "name", entity.GetName() }, { "enabled", component->Enabled }, { "path", path }, { "problem", problem.empty() ? json() : json(problem) } });
+				described.push_back(std::move(entry));
+			}
+			return described;
+		}
+
 		void RegisterLighting(CommandRegistry& registry)
 		{
-			Add(registry, "lighting.bake", "Bakes the indirect light of every enabled IrradianceVolume in the edit scene: pictures what lights and sky make of the scene's lasting surfaces from each probe, writes a .bprobes file per volume into '<scene>_Lighting/' beside the scene and sets the volumes' Probes (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities and what is attached to their bones. Run it again after changing lights, sky, surfaces or volumes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts; invalidProbes lie inside geometry and light nothing.", Schema::Object({ { "bounces", Schema::Nullable(Schema::Integer("integer, how many surfaces light may come off on its way (default 3)", 1, ProbeBakeSettings::MaxBounces)) } }), [](AutomationSession& session, const json& params) {
-				const auto project = RequireProject();
-				if (!session.BakeLighting)
-					throw CommandError("lighting.bake needs a host that renders (the editor or the CLI); this host is '" + session.HostName + "'");
-				if (session.IsPlaying())
-					throw CommandError("stop Play or Simulate before baking light: it is baked for the edit scene");
-				if (session.IsEditingPrefab())
-					throw CommandError("close the open prefab before baking light: it is baked for the scene around a volume");
-				if (session.GetScenePath().empty())
-					throw CommandError("save the scene first (scene.save): the baked files go beside it");
-				RequireAssetsPath(*project, session.GetScenePath(), "baked light");
-				ProbeBakeSettings settings;
-				settings.Bounces = static_cast<uint32_t>(OptionalInteger(params, "bounces", settings.Bounces, 1, ProbeBakeSettings::MaxBounces));
-				const Ref<Scene>& scene = session.GetEditScene();
-				std::string error;
-				const std::vector<BakedIrradianceVolume> baked = session.BakeLighting(scene, settings, error);
-				if (baked.empty())
-					throw CommandError("cannot bake light: " + error);
-				// Every file before any component, so that a failure leaves the scene as it was.
-				for (const BakedIrradianceVolume& volume : baked)
-				{
-					const std::vector<uint8_t> data = volume.Probes->Serialize();
-					const std::string path = GetProbesPath(session.GetScenePath(), volume.Entity);
-					if (!FileSystem::WriteBinaryFile(Project::ResolvePath(path), data.data(), data.size(), error))
-						throw CommandError(fmt::format("cannot write '{}': {}", path, error));
-				}
-				json volumes = json::array();
-				for (const BakedIrradianceVolume& volume : baked)
-				{
-					const std::string path = GetProbesPath(session.GetScenePath(), volume.Entity);
-					session.OnFileWritten(path);
-					Entity entity = scene->GetEntityByUUID(volume.Entity);
-					auto& component = entity.GetComponent<IrradianceVolumeComponent>();
-					if (component.Probes != path)
-					{
-						component.Probes = path;
-						MarkEdited(session);
-					}
-					json described = DescribeProbes(*volume.Probes);
-					described.update({ { "entity", static_cast<uint64_t>(volume.Entity) }, { "name", entity.GetName() }, { "path", path } });
-					volumes.push_back(std::move(described));
-				}
-				return json{ { "bounces", settings.Bounces }, { "volumes", std::move(volumes) } };
-			});
+			Add(registry, "lighting.bake", "Bakes the light around every enabled IrradianceVolume and ReflectionProbe in the edit scene: pictures what lights and sky make of the scene's lasting surfaces, first from each probe of the volumes (indirect light), then, with that light, from each reflection probe. Writes a .bprobes file per volume and a .breflection file per reflection probe into '<scene>_Lighting/' beside the scene and sets the components' Probes and Cubemap (save the scene afterwards). Leaves out what moves: dynamic and kinematic bodies, characters, animated entities and what is attached to their bones. Run it again after changing lights, sky, surfaces, volumes or probes. Needs a GPU, a saved scene and no Play; blocks for seconds, or minutes with thousands of probes. Returns the volumes with their probe counts (invalidProbes lie inside geometry and light nothing) and the reflection probes (insideGeometry: move the probe's Offset out of whatever it is in).", Schema::Object({
+																																																																																																																																																																																																																																																							 { "bounces", Schema::Nullable(Schema::Integer("integer, how many surfaces light may come off on its way to an irradiance volume (default 3)", 1, ProbeBakeSettings::MaxBounces)) },
+																																																																																																																																																																																																																																																							 { "only", Schema::Nullable(json{ { "type", "string" }, { "enum", { "IrradianceVolume", "ReflectionProbe" } }, { "description", "bake only these components (default: both); reflection probes alone picture the light the volumes already have" } }) },
+																																																																																																																																																																																																																																																						 }),
+				[](AutomationSession& session, const json& params) {
+					const auto project = RequireProject();
+					if (!session.BakeLighting)
+						throw CommandError("lighting.bake needs a host that renders (the editor or the CLI); this host is '" + session.HostName + "'");
+					if (session.IsPlaying())
+						throw CommandError("stop Play or Simulate before baking light: it is baked for the edit scene");
+					if (session.IsEditingPrefab())
+						throw CommandError("close the open prefab before baking light: it is baked for the scene around a volume or probe");
+					if (session.GetScenePath().empty())
+						throw CommandError("save the scene first (scene.save): the baked files go beside it");
+					RequireAssetsPath(*project, session.GetScenePath(), "baked light");
+					ProbeBakeSettings settings;
+					settings.Bounces = static_cast<uint32_t>(OptionalInteger(params, "bounces", settings.Bounces, 1, ProbeBakeSettings::MaxBounces));
+					const std::string only = OptionalString(params, "only");
+					settings.IrradianceVolumes = only != "ReflectionProbe";
+					settings.ReflectionProbes = only != "IrradianceVolume";
+					std::string error;
+					const std::optional<BakedLighting> baked = session.BakeLighting(session.GetEditScene(), settings, error);
+					if (!baked)
+						throw CommandError("cannot bake light: " + error);
+					// Every file before any component, so that a failure leaves the scene as it was.
+					for (const BakedIrradianceVolume& volume : baked->Volumes)
+						WriteBake(session, volume.Entity, *volume.Probes);
+					for (const BakedReflectionProbe& probe : baked->Reflections)
+						WriteBake(session, probe.Entity, *probe.Cubemap);
+					json volumes = json::array();
+					for (const BakedIrradianceVolume& volume : baked->Volumes)
+						volumes.push_back(AssignBake(session, volume.Entity, *volume.Probes, &IrradianceVolumeComponent::Probes));
+					json reflections = json::array();
+					for (const BakedReflectionProbe& probe : baked->Reflections)
+						reflections.push_back(AssignBake(session, probe.Entity, *probe.Cubemap, &ReflectionProbeComponent::Cubemap));
+					return json{ { "bounces", settings.Bounces }, { "volumes", std::move(volumes) }, { "reflectionProbes", std::move(reflections) } };
+				});
 
-			Add(registry, "lighting.info", "Lists the scene's IrradianceVolumes with the light baked for them: path, probe counts, and problem (null, or why a volume does not light its box as it should: not baked, or changed since). Does not see changed lights or surfaces. Needs no GPU.", Schema::Object(), [](AutomationSession& session, const json&) {
+			Add(registry, "lighting.info", "Lists the scene's IrradianceVolumes and ReflectionProbes with the light baked for them: path, probe counts or whether the picture was taken inside geometry, and problem (null, or why one does not light or reflect its box as it should: not baked, or changed since). Does not see changed lights or surfaces. Needs no GPU.", Schema::Object(), [](AutomationSession& session, const json&) {
 				Scene& scene = RequireScene(session);
-				json volumes = json::array();
-				for (Entity entity : scene.GetAllEntitiesOrdered())
-				{
-					const auto* volume = entity.TryGetComponent<IrradianceVolumeComponent>();
-					if (!volume)
-						continue;
-					const auto probes = AssetManager::GetIrradianceProbes(volume->Probes);
-					std::string problem = DescribeBakeProblem(*volume, scene.GetWorldTransform(entity), probes.get());
-					if (!probes && !volume->Probes.empty())
-						problem = "has light that cannot be loaded: " + AssetManager::GetError(volume->Probes);
-					json described = probes ? DescribeProbes(*probes) : json::object();
-					described.update({ { "entity", static_cast<uint64_t>(entity.GetUUID()) }, { "name", entity.GetName() }, { "enabled", volume->Enabled }, { "path", volume->Probes }, { "problem", problem.empty() ? json() : json(problem) } });
-					volumes.push_back(std::move(described));
-				}
-				return json{ { "volumes", std::move(volumes) } };
+				return json{
+					{ "volumes", DescribeBakes(scene, &IrradianceVolumeComponent::Probes, &AssetManager::GetIrradianceProbes) },
+					{ "reflectionProbes", DescribeBakes(scene, &ReflectionProbeComponent::Cubemap, &AssetManager::GetReflectionCubemap) },
+				};
 			});
 		}
 

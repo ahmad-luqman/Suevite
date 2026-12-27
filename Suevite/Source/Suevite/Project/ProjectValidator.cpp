@@ -6,6 +6,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
+#include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Asset/MeshImporter.h"
@@ -17,6 +18,7 @@
 #include "Suevite/Project/Project.h"
 #include "Suevite/Project/ProjectValidator.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Scene/ComponentRegistry.h"
 #include "Suevite/Scene/Components.h"
 #include "Suevite/Scene/Entity.h"
@@ -40,7 +42,7 @@ namespace Suevite {
 	namespace {
 
 		// File types components reference by path. A string ending in one of these is treated as an asset path.
-		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial", ".bshader", std::string(IrradianceProbes::Extension) };
+		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial", ".bshader", std::string(IrradianceProbes::Extension), std::string(ReflectionCubemap::Extension) };
 
 		bool HasAssetExtension(const std::string& value)
 		{
@@ -115,7 +117,9 @@ namespace Suevite {
 				for (const auto& path : files.JointMaps)
 					CheckJsonAsset<AnimationJointMap>(path, "joint map");
 				for (const auto& path : files.Probes)
-					CheckProbes(path);
+					CheckBakedLight<IrradianceProbes>(path, "light probes");
+				for (const auto& path : files.Reflections)
+					CheckBakedLight<ReflectionCubemap>(path, "reflection cubemap");
 				for (const auto& [script, file] : m_ReferencedScripts)
 					CheckScriptClass(script, file);
 				return std::move(m_Report);
@@ -221,10 +225,10 @@ namespace Suevite {
 			// The files the validator parses, by type, each list sorted.
 			struct AssetLists
 			{
-				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Probes, Shaders, Materials;
+				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Probes, Reflections, Shaders, Materials;
 
 				// Every list, so a new one cannot miss the sort.
-				std::array<std::vector<std::filesystem::path>*, 9> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Probes, &Shaders, &Materials }; }
+				std::array<std::vector<std::filesystem::path>*, 10> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Probes, &Reflections, &Shaders, &Materials }; }
 			};
 
 			AssetLists ListAssets()
@@ -265,6 +269,8 @@ namespace Suevite {
 						lists.JointMaps.push_back(it->path());
 					else if (extension == IrradianceProbes::Extension)
 						lists.Probes.push_back(it->path());
+					else if (extension == ReflectionCubemap::Extension)
+						lists.Reflections.push_back(it->path());
 					else if (extension == SurfaceShaderCompiler::Extension)
 						lists.Shaders.push_back(it->path());
 					else if (extension == MaterialAsset::Extension)
@@ -392,7 +398,8 @@ namespace Suevite {
 						m_ReferencedScripts.emplace(Normalized(script), file);
 				}
 				CheckMaterialParameters(scene, file);
-				CheckIrradianceVolumes(scene, file);
+				CheckBakes<IrradianceVolumeComponent, IrradianceProbes>(scene, file, "IrradianceVolume", &IrradianceVolumeComponent::Probes);
+				CheckBakes<ReflectionProbeComponent, ReflectionCubemap>(scene, file, "ReflectionProbe", &ReflectionProbeComponent::Cubemap);
 				for (const UnknownPhysicsLayerUse& use : FindUnknownPhysicsLayers(scene, m_Project.GetConfig().Physics))
 					m_Report.Add(ValidationSeverity::Warning, file, fmt::format("'{}' uses the undefined physics layer '{}' (it plays on Default)", use.EntityName, use.Layer));
 			}
@@ -508,37 +515,39 @@ namespace Suevite {
 					m_Report.Add(ValidationSeverity::Error, Relative(path), fmt::format("invalid animation {}: {}", kind, error));
 			}
 
-			// A volume that is not baked, or not as it is now, lights its box wrongly without any other sign.
-			void CheckIrradianceVolumes(Scene& scene, const std::string& file)
+			// A volume or probe that is not baked, or not as it is now, lights its box wrongly without any other sign.
+			template<typename Component, typename Baked>
+			void CheckBakes(Scene& scene, const std::string& file, const char* name, std::string Component::* path)
 			{
-				for (const auto handle : scene.GetAllEntitiesWith<IrradianceVolumeComponent>())
+				for (const auto handle : scene.GetAllEntitiesWith<Component>())
 				{
 					const Entity entity(handle, &scene);
-					const auto& volume = entity.GetComponent<IrradianceVolumeComponent>();
-					std::optional<IrradianceProbes> probes;
-					if (!volume.Probes.empty())
+					const auto& component = entity.GetComponent<Component>();
+					std::optional<Baked> baked;
+					if (const std::string& key = component.*path; !key.empty())
 					{
 						// Files that are missing or damaged are reported on their own.
 						std::string error;
-						const auto data = FileSystem::ReadBinaryFile(m_Directory / FileSystem::PathFromUtf8(volume.Probes), &error);
+						const auto data = FileSystem::ReadBinaryFile(m_Directory / FileSystem::PathFromUtf8(key), &error);
 						if (data)
-							probes = IrradianceProbes::Parse(*data, error);
-						if (!probes)
+							baked = Baked::Parse(*data, error);
+						if (!baked)
 							continue;
 					}
-					if (const std::string problem = DescribeBakeProblem(volume, scene.GetWorldTransform(entity), probes ? &*probes : nullptr); volume.Enabled && !problem.empty())
-						m_Report.Add(ValidationSeverity::Warning, file, fmt::format("the IrradianceVolume of '{}' {}", entity.GetName(), problem));
+					if (const std::string problem = DescribeBakeProblem(component, scene.GetWorldTransform(entity), baked ? &*baked : nullptr); component.Enabled && !problem.empty())
+						m_Report.Add(ValidationSeverity::Warning, file, fmt::format("the {} of '{}' {}", name, entity.GetName(), problem));
 				}
 			}
 
-			void CheckProbes(const std::filesystem::path& path)
+			template<typename Baked>
+			void CheckBakedLight(const std::filesystem::path& path, const char* what)
 			{
 				std::string error;
 				const auto data = FileSystem::ReadBinaryFile(path, &error);
 				if (!data)
-					m_Report.Add(ValidationSeverity::Error, Relative(path), "cannot read light probes: " + error);
-				else if (!IrradianceProbes::Parse(*data, error))
-					m_Report.Add(ValidationSeverity::Error, Relative(path), "invalid light probes: " + error);
+					m_Report.Add(ValidationSeverity::Error, Relative(path), fmt::format("cannot read {}: {}", what, error));
+				else if (!Baked::Parse(*data, error))
+					m_Report.Add(ValidationSeverity::Error, Relative(path), fmt::format("invalid {}: {}", what, error));
 			}
 
 			// A material must parse (its UUIDs through this project's registry), and every texture it names must be a texture

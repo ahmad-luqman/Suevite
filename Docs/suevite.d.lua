@@ -737,6 +737,7 @@ function Scene.GetPath() end
 ---@field ShadowQuality? GraphicsQuality
 ---@field SSAOQuality? GraphicsQuality
 ---@field VolumetricFogQuality? GraphicsQuality Off draws volumetric fog as height fog
+---@field SSRQuality? GraphicsQuality screen-space reflections; Off leaves reflection probes and the sky
 ---@field OcclusionCulling? boolean
 ---@field GpuMemoryBudget? integer MiB for meshes and textures; 0 follows the driver
 ---@field DynamicResolution? boolean
@@ -1660,6 +1661,7 @@ function SueviteScript:StopAllCoroutines() end
 ---| "Networked"
 ---| "Fog"
 ---| "IrradianceVolume"
+---| "ReflectionProbe"
 
 ---Tag data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class TagComponent
@@ -1842,6 +1844,10 @@ function SueviteScript:StopAllCoroutines() end
 ---@field BloomThreshold number
 ---@field BloomIntensity number
 ---@field BloomScatter number
+---@field SSREnabled boolean
+---@field SSRMaxDistance number
+---@field SSRThickness number
+---@field SSRMaxRoughness number
 
 ---RigidBody data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class RigidBodyComponent
@@ -2182,6 +2188,16 @@ function SueviteScript:StopAllCoroutines() end
 ---@field BlendDistance number
 ---@field Probes string
 
+---ReflectionProbe data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class ReflectionProbeComponent
+---@field Enabled boolean
+---@field Priority integer
+---@field Size number[]
+---@field Offset number[]
+---@field Intensity number
+---@field BlendDistance number
+---@field Cubemap string
+
 ---An element of a component list field.
 ---@class AnimationEvent
 ---@field Clip string
@@ -2384,5 +2400,6 @@ function SueviteScript:StopAllCoroutines() end
 ---@overload fun(self: Entity, name: "Networked"): NetworkedComponent?
 ---@overload fun(self: Entity, name: "Fog"): FogComponent?
 ---@overload fun(self: Entity, name: "IrradianceVolume"): IrradianceVolumeComponent?
+---@overload fun(self: Entity, name: "ReflectionProbe"): ReflectionProbeComponent?
 function Entity:GetComponent(name) end
 -- END GENERATED: components

@@ -83,6 +83,14 @@ namespace Suevite {
 		float BloomThreshold = 1.0f;
 		float BloomIntensity = 0.1f;
 		float BloomScatter = 0.7f;
+		// Screen-space reflections: opaque surfaces reflect what the picture shows, and elsewhere their reflection probe or the sky.
+		bool SSREnabled = false;
+		// How far a reflection is searched for, in meters.
+		float SSRMaxDistance = 30.0f;
+		// How thick things are taken to be, in meters: a ray farther behind one passes it.
+		float SSRThickness = 0.3f;
+		// Rougher surfaces keep the reflection of their probe; those little smoother fade into it.
+		float SSRMaxRoughness = 0.5f;
 	};
 
 	struct CameraComponent
@@ -823,6 +831,28 @@ namespace Suevite {
 		float BlendDistance = 1.0f;
 		// The baked light (.bprobes); lighting.bake sets it. Without it the volume does nothing.
 		std::string Probes;
+	};
+
+	// What the surroundings look like from one point of the box around the entity: lighting.bake pictures it (Renderer/ProbeBaker),
+	// and surfaces inside reflect that picture instead of the sky, as if it were on the box's sides. The entity's scale stretches
+	// the box. Ranges are checked by ValidateReflectionProbe (Renderer/ReflectionProbes.h).
+	struct ReflectionProbeComponent
+	{
+		static constexpr float MaxIntensity = 100.0f;
+		static constexpr float MaxBlendDistance = 1000.0f;
+
+		bool Enabled = true;
+		// Where probes overlap, the reflection comes from the highest (lowest UUID on ties).
+		uint32_t Priority = 0;
+		// The box in meters, centered on the entity. Reflections line up where its sides are at the walls.
+		glm::vec3 Size = { 10.0f, 4.0f, 10.0f };
+		// Where the picture is taken, from the box's middle: free of furniture, and at the height of who looks.
+		glm::vec3 Offset = { 0.0f, 0.0f, 0.0f };
+		float Intensity = 1.0f;
+		// How far outside the box its reflection fades into the sky's.
+		float BlendDistance = 1.0f;
+		// The picture (.breflection); lighting.bake sets it. Without it the probe does nothing.
+		std::string Cubemap;
 	};
 
 	enum class RigidBodyType
@@ -1599,6 +1629,7 @@ namespace Suevite {
 		SkyLightComponent,
 		FogComponent,
 		IrradianceVolumeComponent,
+		ReflectionProbeComponent,
 		PostProcessComponent,
 		RigidBodyComponent,
 		BoxColliderComponent,

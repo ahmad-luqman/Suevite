@@ -184,9 +184,9 @@ namespace Suevite {
 		return saved;
 	}
 
-	std::vector<BakedIrradianceVolume> OffscreenCapture::BakeLighting(const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError)
+	std::optional<BakedLighting> OffscreenCapture::BakeLighting(const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError)
 	{
-		return EnsureInitialized(outError) ? BakeIrradianceVolumes(m_Impl->Device->GetDevice(), scene, settings, outError) : std::vector<BakedIrradianceVolume>();
+		return EnsureInitialized(outError) ? Suevite::BakeLighting(m_Impl->Device->GetDevice(), scene, settings, outError) : std::nullopt;
 	}
 
 	nlohmann::json OffscreenCapture::GetMemoryStats() const

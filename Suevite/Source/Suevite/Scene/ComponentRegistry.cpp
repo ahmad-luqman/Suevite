@@ -16,6 +16,7 @@
 #include "Suevite/Project/Project.h"
 #include "Suevite/Renderer/Fog.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/LocalShadows.h"
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/JointFields.h"
@@ -911,6 +912,10 @@ namespace Suevite {
 			r.Field("BloomThreshold", c.BloomThreshold);
 			r.Field("BloomIntensity", c.BloomIntensity);
 			r.Field("BloomScatter", c.BloomScatter);
+			r.Field("SSREnabled", c.SSREnabled);
+			r.Field("SSRMaxDistance", c.SSRMaxDistance);
+			r.Field("SSRThickness", c.SSRThickness);
+			r.Field("SSRMaxRoughness", c.SSRMaxRoughness);
 		}
 
 		void Fields(FieldReader& r, SkyLightComponent& c)
@@ -947,6 +952,17 @@ namespace Suevite {
 			r.Field("Intensity", c.Intensity);
 			r.Field("BlendDistance", c.BlendDistance);
 			r.AssetField("Probes", c.Probes);
+		}
+
+		void Fields(FieldReader& r, ReflectionProbeComponent& c)
+		{
+			r.Field("Enabled", c.Enabled);
+			r.Field("Priority", c.Priority);
+			r.Field("Size", c.Size);
+			r.Field("Offset", c.Offset);
+			r.Field("Intensity", c.Intensity);
+			r.Field("BlendDistance", c.BlendDistance);
+			r.AssetField("Cubemap", c.Cubemap);
 		}
 
 		void Fields(FieldReader& r, RigidBodyComponent& c)
@@ -1607,6 +1623,10 @@ namespace Suevite {
 				{ "BloomThreshold", c.BloomThreshold },
 				{ "BloomIntensity", c.BloomIntensity },
 				{ "BloomScatter", c.BloomScatter },
+				{ "SSREnabled", c.SSREnabled },
+				{ "SSRMaxDistance", c.SSRMaxDistance },
+				{ "SSRThickness", c.SSRThickness },
+				{ "SSRMaxRoughness", c.SSRMaxRoughness },
 			};
 		}
 
@@ -1644,6 +1664,19 @@ namespace Suevite {
 				{ "Intensity", c.Intensity },
 				{ "BlendDistance", c.BlendDistance },
 				{ "Probes", c.Probes },
+			};
+		}
+
+		json Write(const ReflectionProbeComponent& c)
+		{
+			return {
+				{ "Enabled", c.Enabled },
+				{ "Priority", c.Priority },
+				{ "Size", ToJson(c.Size) },
+				{ "Offset", ToJson(c.Offset) },
+				{ "Intensity", c.Intensity },
+				{ "BlendDistance", c.BlendDistance },
+				{ "Cubemap", c.Cubemap },
 			};
 		}
 
@@ -2071,6 +2104,11 @@ namespace Suevite {
 		std::string Validate(const IrradianceVolumeComponent& c)
 		{
 			return ValidateIrradianceVolume(c);
+		}
+
+		std::string Validate(const ReflectionProbeComponent& c)
+		{
+			return ValidateReflectionProbe(c);
 		}
 
 		std::string Validate(const PointLightComponent& light)
@@ -2655,6 +2693,7 @@ namespace Suevite {
 			// Last, as network messages and their fuzz seeds name a component by its place here.
 			infos.push_back(MakeInfo<FogComponent>("Fog"));
 			infos.push_back(MakeInfo<IrradianceVolumeComponent>("IrradianceVolume"));
+			infos.push_back(MakeInfo<ReflectionProbeComponent>("ReflectionProbe"));
 
 			// What a network session sends when it changes (ComponentInfo::ReplicatedFields). Everything else reaches a
 			// client only inside the entity's spawn. Asset fields are left out: a client would load whatever path a host

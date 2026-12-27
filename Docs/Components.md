@@ -72,7 +72,7 @@ Fields: `EnvironmentMap` (string), `Intensity` (number), `Rotation` (number), `S
 
 ## PostProcess
 
-Fields: `Enabled` (boolean), `Priority` (integer), `Tonemapper` (enum: None, Reinhard, ACES, AgX), `Exposure` (number), `AutoExposure` (boolean), `MinExposure` (number), `MaxExposure` (number), `ExposureCompensation` (number), `AdaptationSpeed` (number), `SSAOEnabled` (boolean), `SSAORadius` (number), `SSAOIntensity` (number), `SSAOBias` (number), `FXAAEnabled` (boolean), `TAAEnabled` (boolean), `BloomEnabled` (boolean), `BloomThreshold` (number), `BloomIntensity` (number), `BloomScatter` (number)
+Fields: `Enabled` (boolean), `Priority` (integer), `Tonemapper` (enum: None, Reinhard, ACES, AgX), `Exposure` (number), `AutoExposure` (boolean), `MinExposure` (number), `MaxExposure` (number), `ExposureCompensation` (number), `AdaptationSpeed` (number), `SSAOEnabled` (boolean), `SSAORadius` (number), `SSAOIntensity` (number), `SSAOBias` (number), `FXAAEnabled` (boolean), `TAAEnabled` (boolean), `BloomEnabled` (boolean), `BloomThreshold` (number), `BloomIntensity` (number), `BloomScatter` (number), `SSREnabled` (boolean), `SSRMaxDistance` (number), `SSRThickness` (number), `SSRMaxRoughness` (number)
 
 ## RigidBody
 
@@ -185,6 +185,10 @@ Fields: `Enabled` (boolean), `Priority` (integer), `Color` (number[3]), `Density
 ## IrradianceVolume
 
 Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `Spacing` (number), `Intensity` (number), `BlendDistance` (number), `Probes` (string)
+
+## ReflectionProbe
+
+Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `Offset` (number[3]), `Intensity` (number), `BlendDistance` (number), `Cubemap` (string)
 
 ## List element types
 

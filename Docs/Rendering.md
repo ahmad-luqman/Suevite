@@ -52,8 +52,10 @@ Component defaults and inclusive ranges:
 | SSAORadius / SSAOIntensity / SSAOBias | 0.5 / 1 / 0.025 | 0.0001–100 / 0–10 / 0–1 |
 | FXAAEnabled / TAAEnabled / BloomEnabled | false / false / false | boolean |
 | BloomThreshold / BloomIntensity / BloomScatter | 1 / 0.1 / 0.7 | 0–65504 / 0–10 / 0–1 |
+| SSREnabled | false | boolean |
+| SSRMaxDistance / SSRThickness / SSRMaxRoughness | 30 / 0.3 / 0.5 | 0.1–1000 / 0.001–100 / 0–1 |
 
-Project defaults include `VSync`, `RenderScale`, `ShadowQuality`, `SSAOQuality`, `VolumetricFogQuality`, `GpuMemoryBudget`, `OcclusionCulling` and the existing
+Project defaults include `VSync`, `RenderScale`, `ShadowQuality`, `SSAOQuality`, `VolumetricFogQuality`, `SSRQuality`, `GpuMemoryBudget`, `OcclusionCulling` and the existing
 dynamic resolution settings. Set them with `project.set {"graphics": {...}}`, using those PascalCase keys.
 `project.info.graphics` returns the complete defaults. Existing lower-case render-scale/dynamic-resolution
 parameters remain supported; setting the same property in both forms is rejected atomically.
@@ -166,13 +168,82 @@ four volumes in view are drawn, by priority; `render.stats` reports `irradianceV
 and shadows. From that the probe keeps the light a surface would get facing each way, and the mean distance (and its square) to
 what it sees, both as small octahedral maps. Each bounce pictures the scene again under the light of the one before. A pixel then
 blends the eight probes around it, leaving out those that by their distances cannot see it, so light stays on its side of a wall.
-Inside a volume this replaces the sky's diffuse light and `Renderer.AmbientColor`. Reflections still come from the sky: there they are dimmed
-to the probes' brightness, and rough surfaces reflect the probes' light. Lit particles use the probes too.
+Inside a volume this replaces the sky's diffuse light and `Renderer.AmbientColor`. Sharp reflections still come from the sky, dimmed to
+the probes' brightness, unless a [reflection probe](#reflection-probes) has better ones; rough surfaces reflect the probes' light. Lit particles use the probes too.
 
 Drawing with a volume over the whole picture costs about 0.3 ms of `Lighting` at 1080p, and a bake about 20 ms per probe with three
 bounces in a small scene (both on an M4 Max). Failures leave the scene as it was. An
 allocation failure while drawing fails the frame with a message. `IrradianceGPU` compares the shader with the same formulas on the CPU and
 checks the energy of each bounce in a closed room, walls, hidden skies, moving things, probes inside geometry and failures.
+
+## Reflection probes
+
+Shiny surfaces reflect the sky, indoors too. A `ReflectionProbe` is a box in which they reflect a picture of the place instead.
+
+```sh
+suevite --project MyGame --scene Assets/Scenes/Main.bscene batch - <<'JSON'
+[{"command":"entity.create","params":{"name":"Hall reflections","components":{"Transform":{"Translation":[0,2,0]},"ReflectionProbe":{"Size":[12,4,20]}}}},
+ {"command":"lighting.bake"}]
+JSON
+```
+
+In the editor: **Create > Reflection Probe**, fit the box to the room's walls, then **Bake Scene Lighting** and save the scene.
+Selecting the probe shows the box and a ball where the picture is taken, red when that was inside something.
+
+| Field | Default | Range | Meaning |
+|---|---|---|---|
+| `Enabled` / `Priority` | true / 0 | boolean / 0–4294967295 | where boxes overlap, the highest applies (the lowest ID on ties) |
+| `Size` | 10, 4, 10 | 0.01–10000 | the box in meters, centered on the entity, turned with it and stretched by its scale |
+| `Offset` | 0, 0, 0 | inside the box | where in it the picture is taken; move it out of furniture |
+| `Intensity` | 1 | 0–100 | brightness of the picture |
+| `BlendDistance` | 1 | 0–1000 | how far outside the box it fades into the sky's reflection |
+| `Cubemap` | | asset | the picture, set by `lighting.bake` |
+
+**The box matters.** A picture is only right from where it was taken. For surfaces elsewhere the renderer takes it to be on the sides
+of the box, so with a box that ends at the walls, floors and tables reflect those walls in the right place. What stands inside the
+room is reflected as if it were painted on the walls; screen-space reflections put that right where the picture on the screen
+shows it. Give each room its own probe, and open ground a large one with a low priority.
+
+**Baking** is that of indirect light, with the same rules: the same moving things are left out, and nothing notices changed lights or
+surfaces. `lighting.bake` first lights the irradiance volumes, so that the pictures show their light, then takes each picture twice, so that
+mirrors in them show reflections too. `{"only":"ReflectionProbe"}` keeps the volumes as they are, which is quick after moving a probe.
+`lighting.info` and `project.validate` name probes without a picture, with one taken elsewhere, or taken inside something. Changing the box alone needs no
+new picture. A `.breflection` holds six sides of 256×256 texels at six levels of roughness in 2 MB, on the GPU too. A scene draws at most
+64 different ones, and the first eight probes in view, by priority; `render.stats` reports `reflectionProbes` and
+`reflectionProbesSkipped`.
+
+Blended surfaces, clearcoat and surface shaders reflect probes too, and so does the light captured by other probes. `ReflectionGPU` compares the shader with the same
+formulas on the CPU and checks how each side of a bake is turned, its light, limits and failures.
+
+## Screen-space reflections
+
+`PostProcess.SSREnabled` lets smooth surfaces reflect what the picture itself shows: a crate on a wet floor, a character in a
+polished hall, moving or not. Nothing needs baking.
+
+```sh
+suevite --project MyGame --scene Assets/Scenes/Main.bscene component.set '{"entity":"PostProcessing","component":"PostProcess","data":{"SSREnabled":true}}'
+```
+
+| Field | Meaning |
+|---|---|
+| `SSRMaxDistance` | how many meters a reflection reaches; it fades over the last fifth |
+| `SSRThickness` | how deep, in meters, things are taken to be behind what the picture shows. Too little leaves holes in reflections, too much makes thin things cast wide ones |
+| `SSRMaxRoughness` | rougher surfaces keep their probe or the sky; reflections fade towards it from 0.7 of it |
+
+What is off the screen, hidden behind something or facing away cannot be reflected. There, and where a reflection fades out at the edges of the picture, the
+surface shows its reflection probe or the sky, so use both together. Only opaque and masked surfaces have these reflections: glass,
+particles and clearcoat reflect probes alone, and are not seen in reflections. They work with surface shaders, orthographic cameras and dynamic resolution, and
+apply after the background and before TAA, which smooths them. Debug views show the picture without them.
+
+**How it works.** The lighting pass also writes how much each pixel reflects and what it reflected of its probe or the sky.
+A ray from each pixel then crosses the picture's depths, in blocks of up to 64 pixels where nothing is near, and finds
+what it meets; rough surfaces take a blurrier copy of the picture there and average with their neighbors. That replaces the
+probe's reflection by as much as it can be trusted. It uses no randomness and no earlier frames, so nothing trails or flickers in still pictures and
+captures repeat exactly.
+
+The project and session setting `SSRQuality` caps it: `Low` follows rays for 40 steps instead of 128, `Off` leaves probes and the sky. The
+**Reflections** GPU timing is the cost (1.2 ms at 1080p with a mirror over half the picture, on an M4 Max); `render.stats` reports `ssrActive`. A target
+that cannot be allocated fails the frame with a message, and the next frame tries again.
 
 ## Temporal anti-aliasing
 

@@ -35,7 +35,7 @@ namespace Suevite {
 					best = i;
 			}
 			if (!best)
-				outError = "no GPU supports Vulkan 1.3 with dynamic rendering, synchronization2 and timeline semaphores";
+				outError = "no GPU supports Vulkan 1.3 with dynamic rendering, synchronization2, timeline semaphores and cube arrays";
 			return best;
 		}
 
@@ -95,7 +95,7 @@ namespace Suevite {
 
 			if (!devices[chosen].Suitable)
 			{
-				outError = "--gpu selects '" + devices[chosen].Name + "', which lacks Vulkan 1.3 dynamic rendering, synchronization2, timeline semaphores or a usable queue";
+				outError = "--gpu selects '" + devices[chosen].Name + "', which lacks Vulkan 1.3 dynamic rendering, synchronization2, timeline semaphores, cube arrays or a usable queue";
 				return std::nullopt;
 			}
 			return chosen;
