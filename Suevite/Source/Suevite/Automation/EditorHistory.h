@@ -21,6 +21,9 @@ namespace Suevite {
 		bool Reset(nlohmann::json state);
 		// Captures a standalone edit; rejects an active transaction. No-op edits preserve redo.
 		bool Commit(nlohmann::json state, const std::string& name);
+		// Takes a change that is no edit and cannot be undone (assets moved on disk) into the current state, so neither the
+		// next edit's entry nor an undo reverts it. The state must have the same entities; entries are kept.
+		bool Rebase(nlohmann::json state);
 		// Transactions retain the pre-edit baseline until End or a successful Cancel. They cannot nest.
 		bool Begin(const std::string& name);
 		bool End(nlohmann::json state);

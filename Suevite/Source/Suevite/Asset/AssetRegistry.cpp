@@ -568,6 +568,85 @@ namespace Suevite {
 		return true;
 	}
 
+	std::optional<std::string> AssetRegistry::FollowMove(const std::string& key, const std::string& from, const std::string& to) const
+	{
+		std::filesystem::path asset, source;
+		std::string ignored;
+		if (!CheckPath(std::string(GetAssetSource(key)), asset, ignored, true) || !CheckFolderPath(from, source, ignored, true))
+			return std::nullopt;
+		const std::filesystem::path inside = asset.lexically_relative(source);
+		if (inside.empty() || *inside.begin() == "..")
+			return std::nullopt;
+		std::string moved = FileSystem::NormalizeGeneric(to);
+		if (inside != ".")
+			moved += (moved.ends_with('/') ? "" : "/") + FileSystem::PathToGenericUtf8(inside);
+		moved += GetSubAssetFragment(key);
+		return moved;
+	}
+
+	bool AssetRegistry::IsAssetPath(const std::string& path, std::string& outError) const
+	{
+		std::filesystem::path absolute;
+		return CheckPath(path, absolute, outError);
+	}
+
+	bool AssetRegistry::ValidateFolderMove(const std::string& from, const std::string& to, std::string& outError) const
+	{
+		std::filesystem::path source, destination;
+		if (!CheckFolderPath(from, source, outError, true) || !CheckFolderPath(to, destination, outError, false))
+			return false;
+		std::error_code error;
+		if (!std::filesystem::is_directory(source, error))
+		{
+			outError = "not a folder: " + from;
+			return false;
+		}
+		if (const auto inside = destination.lexically_relative(source); !inside.empty() && *inside.begin() != ".." && inside != ".")
+		{
+			outError = "cannot move folder '" + from + "' into itself";
+			return false;
+		}
+		if (FileSystem::IsTaken(destination))
+		{
+			outError = "destination already exists or cannot be inspected: " + to;
+			return false;
+		}
+		return true;
+	}
+
+	bool AssetRegistry::MoveFolder(const std::string& from, const std::string& to, std::string& outError)
+	{
+		std::filesystem::path source, destination;
+		if (!ValidateFolderMove(from, to, outError) || !CheckFolderPath(from, source, outError, true) || !CheckFolderPath(to, destination, outError, false))
+			return false;
+		std::error_code error;
+		std::filesystem::create_directories(destination.parent_path(), error);
+		if (!error)
+			std::filesystem::rename(source, destination, error);
+		if (error)
+		{
+			outError = "cannot move folder '" + from + "': " + FileSystem::DescribeError(error);
+			return false;
+		}
+		// Publish the known change without a fallible scan after the commit point.
+		const std::string oldPrefix = FileSystem::PathToGenericUtf8(source.lexically_relative(m_Root)) + "/";
+		const std::string newPrefix = FileSystem::PathToGenericUtf8(destination.lexically_relative(m_Root)) + "/";
+		const auto follow = [&](const std::string& path) { return path.starts_with(oldPrefix) ? newPrefix + path.substr(oldPrefix.size()) : path; };
+		m_IDs.clear();
+		for (auto& [id, path] : m_Paths)
+		{
+			path = follow(path);
+			m_IDs.emplace(path, id);
+		}
+		std::map<std::string, std::string> problems;
+		for (auto& [path, problem] : m_Problems)
+			problems.emplace(follow(path), std::move(problem));
+		m_Problems = std::move(problems);
+		for (std::string& orphan : m_Orphans)
+			orphan = follow(orphan);
+		return true;
+	}
+
 	bool AssetRegistry::ValidateMove(const std::string& from, const std::string& to, std::string& outError) const
 	{
 		std::filesystem::path source, destination;

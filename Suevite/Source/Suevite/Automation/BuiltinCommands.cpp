@@ -1,5 +1,6 @@
 #include "Suevite/Animation/AnimatedModel.h"
 #include "Suevite/Animation/AnimationClipSet.h"
+#include "Suevite/Asset/AssetImport.h"
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/MaterialAsset.h"
@@ -35,6 +36,7 @@
 #include "Suevite/Renderer/RenderMath.h"
 #include "Suevite/Scene/ComponentRegistry.h"
 #include "Suevite/Scene/Entity.h"
+#include "Suevite/Scene/EntityClipboard.h"
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneDiff.h"
 #include "Suevite/Scene/SceneSerializer.h"
@@ -58,6 +60,7 @@
 #include <optional>
 #include <set>
 #include <system_error>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -385,6 +388,14 @@ namespace Suevite {
 				{ "parent", parent ? static_cast<uint64_t>(parent.GetUUID()) : 0 },
 				{ "components", components },
 			};
+		}
+
+		// The tree in SerializeEntityTree order: each entity before its children.
+		void CollectTree(Entity entity, std::vector<Entity>& out)
+		{
+			out.push_back(entity);
+			for (Entity child : entity.GetChildren())
+				CollectTree(child, out);
 		}
 
 		// Edits made while playing affect only the play copy; warn callers so they do not lose work.
@@ -1554,6 +1565,42 @@ namespace Suevite {
 				return EntitySummary(copy);
 			});
 
+			Add(registry, "entity.copy", "Returns entities with everything below them as one JSON document {Format, Version, Entities} for entity.paste, in this scene or another; the scene does not change. Roots carry their world transforms. The editor's Copy puts this document on the clipboard.", Schema::Object({ { "entities", Schema::Array("IDs or names", Schema::Entity("ID or name")) } }, { "entities" }), [](AutomationSession& session, const json& params) {
+				Scene& scene = RequireScene(session);
+				std::vector<Entity> entities;
+				for (const json& reference : params["entities"])
+					entities.push_back(ResolveEntity(scene, reference, "entities"));
+				if (entities.empty())
+					throw CommandError("name at least one entity to copy");
+				return EntityClipboard::Copy(scene, entities);
+			});
+
+			Add(registry, "entity.paste", "Adds the entities of an entity.copy document with new IDs, as roots or under parent, where they keep their world transforms. References among them follow the copies. 'warnings' names references to entities that are not in this scene and assets this project lacks. Returns {entities: the pasted roots}. While playing, only the running copy changes.", Schema::Object({ { "data", json{ { "type", "object" }, { "description", "the document entity.copy returned" } } }, { "parent", Schema::Nullable(Schema::Entity("ID or name, optional")) } }, { "data" }), [](AutomationSession& session, const json& params) {
+				Scene& scene = RequireScene(session);
+				Entity parent = params.contains("parent") && !params["parent"].is_null() ? ResolveEntity(scene, params["parent"], "parent") : Entity{};
+				std::string error;
+				std::vector<std::string> warnings;
+				const auto roots = EntityClipboard::Paste(scene, params["data"], parent, warnings, error);
+				if (!roots)
+					throw CommandError(error);
+				if (session.IsPlaying() && scene.GetScriptEngine())
+				{
+					std::vector<Entity> created;
+					for (Entity root : *roots)
+						CollectTree(root, created);
+					scene.GetScriptEngine()->EnsureInstances(created);
+				}
+				MarkEdited(session);
+				json entities = json::array();
+				for (Entity root : *roots)
+					if (root)
+						entities.push_back(EntitySummary(root));
+				json result = { { "entities", std::move(entities) } };
+				if (!warnings.empty())
+					result["warnings"] = std::move(warnings);
+				return result;
+			});
+
 			Add(registry, "entity.transform", "Returns local and world transforms of an entity.", Schema::Object({ { "entity", Schema::Entity("ID or name") } }, { "entity" }), [](AutomationSession& session, const json& params) {
 				Scene& scene = RequireScene(session);
 				Entity entity = RequireEntity(session, params);
@@ -1607,7 +1654,26 @@ namespace Suevite {
 			});
 		}
 
-		json MoveAsset(AutomationSession& session, const json& params)
+		// Every file in a folder, metadata included, as project-relative paths; those no key can name are left out.
+		std::vector<std::string> ListFolderFiles(const std::string& folder)
+		{
+			std::vector<std::string> files;
+			std::set<std::string> skipped;
+			std::error_code error;
+			const std::filesystem::path root = Project::ResolvePath(folder);
+			for (auto it = std::filesystem::recursive_directory_iterator(root, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+			{
+				std::error_code typeError;
+				if (!FileSystem::SkipNonUtf8Entry(it, root, skipped) && !it->is_directory(typeError))
+					files.push_back(Project::MakeRelative(it->path()));
+			}
+			if (error)
+				throw CommandError("cannot read folder '" + folder + "': " + FileSystem::DescribeError(error));
+			return files;
+		}
+
+		// asset.move and asset.move_folder: `from` is a file, or with `folder` a folder that moves with everything in it.
+		json MoveAssets(AutomationSession& session, const json& params, bool folder)
 		{
 			auto project = RequireProject();
 			if (session.IsPlaying() || session.IsSimulating())
@@ -1615,11 +1681,15 @@ namespace Suevite {
 			const auto from = ProjectRelative(RequireString(params, "from"));
 			const auto to = ProjectRelative(RequireString(params, "to"));
 			std::string error;
-			const bool movesStartScene = project->GetAssets().ReferencesSource(project->GetConfig().StartScene, from);
-			const bool movesIcon = project->GetAssets().ReferencesSource(project->GetConfig().Icon, from);
-			const bool movesOpenScene = project->GetAssets().ReferencesSource(session.GetScenePath(), from);
-			if (!project->GetAssets().ValidateMove(from, to, error) || !project->GetAssets().Ensure(from, error))
+			AssetRegistry& assets = project->GetAssets();
+			const bool ready = folder ? assets.ValidateFolderMove(from, to, error) && assets.Refresh(error) : assets.ValidateMove(from, to, error) && assets.Ensure(from, error);
+			if (!ready)
 				throw CommandError(error);
+			// Where the move takes a key, asked while `from` still exists.
+			const auto follow = [&](const std::string& key) { return assets.FollowMove(key, from, to); };
+			const std::optional<std::string> movedStartScene = follow(project->GetConfig().StartScene);
+			const std::optional<std::string> movedIcon = follow(project->GetConfig().Icon);
+			const std::optional<std::string> movedOpenScene = follow(session.GetScenePath());
 
 			struct Patch
 			{
@@ -1638,32 +1708,19 @@ namespace Suevite {
 							continue;
 						auto data = info.Serialize(entity);
 						bool changed = false;
-						for (const auto& field : info.AssetFields)
-						{
-							const bool present = ForEachFieldValue(data, field, [&](json& value, const std::string& label) {
-								if (!value.is_string())
-									throw CommandError("asset field did not serialize as a path: " + info.Name + "." + label);
-								const auto& key = value.get_ref<const std::string&>();
-								if (project->GetAssets().ReferencesSource(key, from))
-								{
-									value = to + std::string(GetSubAssetFragment(key));
-									changed = true;
-								}
-							});
-							if (!present)
-								throw CommandError("asset field did not serialize: " + info.Name + "." + field);
-						}
-						// A baseline holds the source as last merged: migrate it too, or the next merge would read the move
-						// as an instance override and keep the old path.
-						if (info.Name == "Prefab" && data.contains("Baseline"))
-							Prefab::ForEachBaselineAssetValue(data["Baseline"], [&](json& value, const json&, const std::string&) {
-								if (value.is_string() && project->GetAssets().ReferencesSource(value.get_ref<const std::string&>(), from))
-								{
-									value = to + std::string(GetSubAssetFragment(value.get_ref<const std::string&>()));
-									changed = true;
-								}
-								return true;
-							});
+						// A baseline holds the source as last merged: migrate it too, or the next merge would read the move as an
+						// instance override and keep the old path.
+						const bool complete = Prefab::ForEachAssetValue(info, data, [&](json& value, const std::string& label) {
+							if (!value.is_string())
+								throw CommandError("asset field did not serialize as a path: " + info.Name + "." + label);
+							if (auto moved = follow(value.get_ref<const std::string&>()))
+							{
+								value = std::move(*moved);
+								changed = true;
+							}
+						});
+						if (!complete)
+							throw CommandError("asset fields did not serialize: " + info.Name);
 						if (changed)
 						{
 							if (!info.Deserialize(probe, data, error))
@@ -1736,29 +1793,52 @@ namespace Suevite {
 				}
 				migrations.push_back({ path, fileText, data.dump(1, '\t') });
 			}
-			if (movesStartScene || movesIcon)
+			if (movedStartScene || movedIcon)
 			{
 				const auto text = FileSystem::ReadTextFile(project->GetProjectFilePath());
 				json data = text ? ParseJson(*text) : json();
 				if (!text || !data.is_object())
 					throw CommandError("cannot migrate the project's start scene and icon: cannot read Project.bproject");
 				// The identity of the moved file (its UUID survives the move), so the project follows it.
-				for (const auto& [key, moves] : { std::pair{ "StartScene", movesStartScene }, std::pair{ "Icon", movesIcon } })
+				for (const auto& [field, moves, key] : { std::tuple{ "StartScene", movedStartScene.has_value(), project->GetConfig().StartScene }, std::tuple{ "Icon", movedIcon.has_value(), project->GetConfig().Icon } })
 				{
 					if (!moves)
 						continue;
 					json reference;
-					if (!project->GetAssets().Encode(from, reference, error))
+					if (!assets.Encode(key, reference, error))
 						throw CommandError(error);
-					data[key] = std::move(reference);
+					data[field] = std::move(reference);
 				}
 				migrations.push_back({ Project::FileName, *text, data.dump(1, '\t') });
+			}
+			// Old and new paths of the files that move, and of everything in the folder for the file watcher.
+			std::vector<std::pair<std::string, std::string>> moved;
+			std::vector<std::string> watched;
+			if (folder)
+			{
+				for (const std::string& file : ListFolderFiles(from))
+				{
+					// FollowMove answers for assets only: a sidecar goes where its source goes.
+					const bool sidecar = FileSystem::GetLowercaseExtension(FileSystem::PathFromUtf8(file)) == ".meta";
+					const auto target = follow(sidecar ? file.substr(0, file.size() - 5) : file);
+					if (!target)
+						continue;
+					watched.push_back(file);
+					watched.push_back(sidecar ? *target + ".meta" : *target);
+					if (!sidecar)
+						moved.emplace_back(file, *target);
+				}
+			}
+			else
+			{
+				moved.emplace_back(from, to);
+				watched = { from, to, from + ".meta", to + ".meta" };
 			}
 			size_t written = 0;
 			for (; written < migrations.size(); ++written)
 				if (!FileSystem::WriteTextFile(Project::ResolvePath(migrations[written].Path), migrations[written].After, error))
 					break;
-			if (written != migrations.size() || !project->GetAssets().Move(from, to, error))
+			if (written != migrations.size() || !(folder ? assets.MoveFolder(from, to, error) : assets.Move(from, to, error)))
 			{
 				for (size_t i = 0; i < written; ++i)
 				{
@@ -1770,21 +1850,21 @@ namespace Suevite {
 			}
 
 			// Disk state is committed. Finish host bookkeeping even if a component observer rejects a patch.
-			if (movesStartScene)
-				project->SetStartScene(to);
-			if (movesIcon)
-				project->GetConfig().Icon = to;
-			if (movesOpenScene)
+			if (movedStartScene)
+				project->SetStartScene(*movedStartScene);
+			if (movedIcon)
+				project->GetConfig().Icon = *movedIcon;
+			if (movedOpenScene)
 			{
-				session.SetScenePath(to);
+				session.SetScenePath(*movedOpenScene);
 				if (session.GetEditScene())
-					session.GetEditScene()->SetPath(to);
+					session.GetEditScene()->SetPath(*movedOpenScene);
 			}
 			AssetManager::Clear();
 			for (const auto& migration : migrations)
 				// A scene/prefab can reference itself, so its migrated file may be the one just moved.
-				session.AcknowledgeFile(migration.Path == from ? to : migration.Path);
-			for (const auto& path : { from, to, from + ".meta", to + ".meta" })
+				session.AcknowledgeFile(migration.Path == Project::FileName ? migration.Path : follow(migration.Path).value_or(migration.Path));
+			for (const auto& path : watched)
 				session.AcknowledgeFile(path);
 			json warnings = skipped;
 			if (!patches.empty())
@@ -1805,8 +1885,16 @@ namespace Suevite {
 					SV_CORE_ERROR("Asset move '{}' -> '{}', entity {}: {}", from, to, static_cast<uint64_t>(patch.ID), warnings.back().get<std::string>());
 			}
 			if (session.OnAssetMoved)
-				session.OnAssetMoved(from, to);
+				for (const auto& [source, destination] : moved)
+					session.OnAssetMoved(source, destination);
 			json result = { { "from", from }, { "to", to } };
+			if (folder)
+			{
+				json files = json::array();
+				for (const auto& [source, destination] : moved)
+					files.push_back(destination);
+				result["files"] = std::move(files);
+			}
 			if (!warnings.empty())
 				result["warnings"] = std::move(warnings);
 			return result;
@@ -1893,14 +1981,6 @@ namespace Suevite {
 			return { { "path", path }, { "instances", report.PrefabInstances }, { "warnings", warnings } };
 		}
 
-		// The tree in SerializeEntityTree order: each entity before its children.
-		void CollectTree(Entity entity, std::vector<Entity>& out)
-		{
-			out.push_back(entity);
-			for (Entity child : entity.GetChildren())
-				CollectTree(child, out);
-		}
-
 		void RegisterAssets(CommandRegistry& registry)
 		{
 			Add(registry, "asset.id", "Creates or reads the stable UUID sidecar of an existing asset under Assets/.", Schema::Object({ { "path", Schema::String("asset path", true) } }, { "path" }), [](AutomationSession& session, const json& params) {
@@ -1926,10 +2006,10 @@ namespace Suevite {
 				return json{ { "uuid", std::to_string(*id) }, { "path", path } };
 			});
 
-			auto move = [](AutomationSession& session, const json& params) {
+			auto move = [](AutomationSession& session, const json& params, bool folder) {
 				try
 				{
-					auto result = MoveAsset(session, params);
+					auto result = MoveAssets(session, params, folder);
 					session.AcknowledgeAssetMetadata();
 					return result;
 				}
@@ -1940,7 +2020,9 @@ namespace Suevite {
 				}
 			};
 			for (const auto* command : { "asset.move", "asset.rename" })
-				Add(registry, command, "Moves one asset file and its .meta sidecar within Assets/. 'to' is the complete destination path. Creates metadata if needed, migrates scene, prefab and material-file references to this asset to UUIDs and updates the open edit scene and the project's start scene and icon. A scene or prefab that cannot be read stops the move (it might reference the asset); a material file that is not valid JSON, and a document or folder whose name is not valid Unicode, are skipped with a warning. Does not rewrite paths inside scripts or glTF files. Stop Play or Simulate first.", Schema::Object({ { "from", Schema::String("source path", true) }, { "to", Schema::String("destination path", true) } }, { "from", "to" }), move, CommandPolicy::EditBoundary);
+				Add(registry, command, "Moves one asset file and its .meta sidecar within Assets/. 'to' is the complete destination path. Creates metadata if needed, migrates scene, prefab and material-file references to this asset to UUIDs and updates the open edit scene and the project's start scene and icon. A scene or prefab that cannot be read stops the move (it might reference the asset); a material file that is not valid JSON, and a document or folder whose name is not valid Unicode, are skipped with a warning. Does not rewrite paths inside scripts or glTF files. Stop Play or Simulate first.", Schema::Object({ { "from", Schema::String("source path", true) }, { "to", Schema::String("destination path", true) } }, { "from", "to" }), [move](AutomationSession& session, const json& params) { return move(session, params, false); }, CommandPolicy::EditBoundary);
+
+			Add(registry, "asset.move_folder", "Moves or renames a folder within Assets/ with everything in it, sidecars included. 'to' is the folder's complete new path, which must be free. References to its files are migrated as by asset.move, and the same files stop it. Returns 'files', the assets' new paths. Stop Play or Simulate first.", Schema::Object({ { "from", Schema::String("folder path under Assets/", true) }, { "to", Schema::String("the folder's new path", true) } }, { "from", "to" }), [move](AutomationSession& session, const json& params) { return move(session, params, true); }, CommandPolicy::EditBoundary);
 
 			Add(registry, "asset.delete", "Deletes one asset file and its .meta identity. Existing UUID references become unresolved; deleting the project's start scene or icon is reported in warnings. Stop Play or Simulate first.", Schema::Object({ { "path", Schema::String("asset path", true) } }, { "path" }), [](AutomationSession& session, const json& params) {
 				auto project = RequireProject();
@@ -2010,6 +2092,64 @@ namespace Suevite {
 				if (!warnings.empty())
 					result["warnings"] = std::move(warnings);
 				return result; }, CommandPolicy::EditBoundary);
+
+			Add(registry, "asset.import", "Copies files and folders from anywhere on disk into Assets/ (dropping them on the editor does the same). A folder arrives with its name and everything in it, except hidden files and linked folders. Fails before copying anything when a file of that name exists, unless replace is true, which keeps the existing file's identity. A .meta beside a source comes along when this project does not have its UUID, so files from another Suevite project keep their references. Returns {files (their new paths), replaced, scripts}; 'warnings' lists what was left out and files a .gltf needs that are missing. With dryRun nothing is copied, and files that exist are no error: files and replaced say what would happen.", Schema::Object({ { "files", Schema::Array("paths of files or folders, best absolute (others start at the program's working folder)", Schema::String("path", true)) }, { "folder", Schema::Nullable(Schema::String("folder under Assets/, created when missing (default Assets)", true)) }, { "replace", Schema::Nullable(Schema::Boolean("bool: replace files of the same name (default false)")) }, { "dryRun", Schema::Nullable(Schema::Boolean("bool: only say what would be imported (default false)")) } }, { "files" }), [](AutomationSession& session, const json& params) {
+				auto project = RequireProject();
+				std::vector<std::filesystem::path> sources;
+				for (const json& file : params["files"])
+					sources.push_back(FileSystem::PathFromUtf8(file.get<std::string>()));
+				const std::string folder = ProjectRelative(OptionalString(params, "folder", Project::AssetDirectoryName));
+				RequireAssetsPath(*project, folder, "asset import");
+				std::string error;
+				// Which identities are free depends on the sidecars there are now.
+				if (!project->GetAssets().Refresh(error))
+					throw CommandError(error);
+				const auto plan = AssetImport::MakePlan(project->GetAssets(), sources, folder, error);
+				if (!plan)
+					throw CommandError(error);
+				std::vector<std::string> replaced;
+				for (const auto& file : plan->Files)
+					if (file.Exists)
+						replaced.push_back(file.Target);
+				if (OptionalBool(params, "dryRun", false))
+				{
+					json files = json::array();
+					for (const auto& file : plan->Files)
+						files.push_back(file.Target);
+					json result = { { "files", std::move(files) }, { "replaced", replaced } };
+					if (!plan->Skipped.empty())
+						result["warnings"] = plan->Skipped;
+					return result;
+				}
+				if (!replaced.empty() && !OptionalBool(params, "replace", false))
+				{
+					constexpr size_t Shown = 5;
+					const std::vector<std::string> shown(replaced.begin(), replaced.begin() + static_cast<ptrdiff_t>(std::min(replaced.size(), Shown)));
+					throw CommandError(fmt::format("{} file(s) exist already, so nothing was imported (pass replace: true to replace them): {}{}", replaced.size(), fmt::join(shown, ", "), replaced.size() > Shown ? ", ..." : ""));
+				}
+				std::vector<std::string> imported;
+				const bool copied = AssetImport::Copy(*plan, imported, error);
+				std::vector<FileChange> changes;
+				for (const std::string& file : imported)
+				{
+					session.AcknowledgeFile(file + ".meta");
+					changes.emplace_back(file, session.AcknowledgeFile(file).value_or(FileChangeType::Modified));
+				}
+				// Also after a failure part way: what arrived is there.
+				const AssetReloadReport report = session.ReloadAssets(changes);
+				if (!copied)
+					throw CommandError(error);
+				json warnings = plan->Skipped;
+				for (const std::string& file : imported)
+					if (FileSystem::GetLowercaseExtension(FileSystem::PathFromUtf8(file)) == ".gltf")
+						for (std::string& missing : AssetImport::FindMissingDependencies(file))
+							warnings.push_back(std::move(missing));
+				json result = { { "files", imported }, { "replaced", replaced }, { "scripts", ScriptReloadJson(report) } };
+				AddPrefabMerges(result, warnings, report);
+				if (!warnings.empty())
+					result["warnings"] = std::move(warnings);
+				return result;
+			});
 
 			Add(registry, "asset.list", "Lists project asset files, optionally filtered by extensions (e.g. ['.lua']). An incomplete scan lists what it found, with the reason in 'warnings'. Entries with names that are not valid Unicode have no key: they are left out and listed in 'warnings' (files of the requested types, and every such folder, since it may hold any type).", Schema::Object({ { "extensions", Schema::Array("array of strings", Schema::String()) } }), [](AutomationSession&, const json& params) {
 				RequireProject();

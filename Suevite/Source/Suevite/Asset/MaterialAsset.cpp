@@ -350,7 +350,7 @@ namespace Suevite::MaterialAsset {
 			if (value == data.end() || !value->is_string())
 				continue;
 			const std::string path = value->get<std::string>();
-			if (!onlyPath.empty() && !project->GetAssets().ReferencesSource(path, onlyPath))
+			if (!onlyPath.empty() && !project->GetAssets().ReferencesFolder(path, onlyPath))
 				continue;
 			json reference;
 			if (!project->GetAssets().Encode(path, reference, outError))

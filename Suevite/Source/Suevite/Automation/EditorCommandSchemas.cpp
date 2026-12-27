@@ -88,7 +88,7 @@ namespace Suevite::EditorCommandSchemas {
 		name["enum"] = nlohmann::json::array();
 		for (const PanelInfo& panel : Panels)
 			name["enum"].push_back(panel.Title);
-		return Schema::Object({ { "name", name }, { "open", Schema::Boolean("Open or close the window (only Project Settings can be closed)") }, { "focus", Schema::Boolean("Bring the window (or its tab) to the front") } }, { "name" });
+		return Schema::Object({ { "name", name }, { "open", Schema::Boolean("Open or close the window (only Project Settings can be closed)") }, { "focus", Schema::Boolean("Bring the window (or its tab) to the front") }, { "search", Schema::String("Words that names must all contain (Hierarchy, Content Browser); in the Hierarchy c:Light finds entities by component. Empty shows everything") } }, { "name" });
 	}
 
 	bool IsClosablePanel(const std::string& title)

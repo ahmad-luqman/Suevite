@@ -15,6 +15,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Rendering"))
 from LocalShadows import read_png
 from EditorUndoSelection import check_undo_selection
+from EditorWorkflow import check_editor_workflow
 from EditorPostProcess import check_post_process
 from EditorPlayControls import check_play_controls
 from EditorProjectSettings import check_project_settings
@@ -321,6 +322,7 @@ def main():
                     call("editor.window_screenshot", {"path": str(Path(output, "window.png"))})
                     call("editor.viewport")
                     check_undo_selection(call, require, output, temp)
+                    check_editor_workflow(call, require, output, temp)
                     check_post_process(call, require, output)
                     check_game_view(call, require, output)
                     check_thumbnails(call, require, output, temp)

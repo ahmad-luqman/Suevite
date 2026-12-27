@@ -641,6 +641,79 @@ Creates or reads the stable UUID sidecar of an existing asset under Assets/.
 
 </details>
 
+### `asset.import`
+
+Copies files and folders from anywhere on disk into Assets/ (dropping them on the editor does the same). A folder arrives with its name and everything in it, except hidden files and linked folders. Fails before copying anything when a file of that name exists, unless replace is true, which keeps the existing file's identity. A .meta beside a source comes along when this project does not have its UUID, so files from another Suevite project keep their references. Returns {files (their new paths), replaced, scripts}; 'warnings' lists what was left out and files a .gltf needs that are missing. With dryRun nothing is copied, and files that exist are no error: files and replaced say what would happen.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `dryRun` | bool: only say what would be imported (default false) |
+| `files` | paths of files or folders, best absolute (others start at the program's working folder) |
+| `folder` | folder under Assets/, created when missing (default Assets) |
+| `replace` | bool: replace files of the same name (default false) |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "dryRun": {
+      "anyOf": [
+        {
+          "description": "bool: only say what would be imported (default false)",
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bool: only say what would be imported (default false)"
+    },
+    "files": {
+      "description": "paths of files or folders, best absolute (others start at the program's working folder)",
+      "items": {
+        "description": "path",
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "folder": {
+      "anyOf": [
+        {
+          "description": "folder under Assets/, created when missing (default Assets)",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "folder under Assets/, created when missing (default Assets)"
+    },
+    "replace": {
+      "anyOf": [
+        {
+          "description": "bool: replace files of the same name (default false)",
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bool: replace files of the same name (default false)"
+    }
+  },
+  "required": [
+    "files"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
 ### `asset.import_model`
 
 Imports a static model as an entity hierarchy, or a skinned/animated model as one Animator root.
@@ -747,6 +820,42 @@ Moves one asset file and its .meta sidecar within Assets/. 'to' is the complete 
     },
     "to": {
       "description": "destination path",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "from",
+    "to"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+### `asset.move_folder`
+
+Moves or renames a folder within Assets/ with everything in it, sidecars included. 'to' is the folder's complete new path, which must be free. References to its files are migrated as by asset.move, and the same files stop it. Returns 'files', the assets' new paths. Stop Play or Simulate first.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `from` | folder path under Assets/ |
+| `to` | the folder's new path |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "from": {
+      "description": "folder path under Assets/",
+      "minLength": 1,
+      "type": "string"
+    },
+    "to": {
+      "description": "the folder's new path",
       "minLength": 1,
       "type": "string"
     }
@@ -1146,6 +1255,50 @@ Lists every component type with its fields (for component.set): their names in o
 
 ## entity
 
+### `entity.copy`
+
+Returns entities with everything below them as one JSON document {Format, Version, Entities} for entity.paste, in this scene or another; the scene does not change. Roots carry their world transforms. The editor's Copy puts this document on the clipboard.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `entities` | IDs or names |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "entities": {
+      "description": "IDs or names",
+      "items": {
+        "anyOf": [
+          {
+            "description": "",
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "description": "",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        ],
+        "description": "ID or name"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "entities"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
 ### `entity.create`
 
 Creates an entity, optionally with a parent and components ({"Mesh": {...}, ...}).
@@ -1385,6 +1538,59 @@ Lists entities (hierarchy order) with their components; optional name substring 
     }
   },
   "required": [],
+  "type": "object"
+}
+```
+
+</details>
+
+### `entity.paste`
+
+Adds the entities of an entity.copy document with new IDs, as roots or under parent, where they keep their world transforms. References among them follow the copies. 'warnings' names references to entities that are not in this scene and assets this project lacks. Returns {entities: the pasted roots}. While playing, only the running copy changes.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `data` | the document entity.copy returned |
+| `parent` | ID or name, optional |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "data": {
+      "description": "the document entity.copy returned",
+      "type": "object"
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "anyOf": [
+            {
+              "description": "",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "description": "",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "description": "ID or name, optional"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "ID or name, optional"
+    }
+  },
+  "required": [
+    "data"
+  ],
   "type": "object"
 }
 ```

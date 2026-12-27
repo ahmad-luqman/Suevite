@@ -536,7 +536,7 @@ namespace Suevite {
 						if (failed || !value.is_string())
 							return;
 						const auto path = value.get<std::string>();
-						if (!onlyPath.empty() && !Project::GetActive()->GetAssets().ReferencesSource(path, onlyPath))
+						if (!onlyPath.empty() && !Project::GetActive()->GetAssets().ReferencesFolder(path, onlyPath))
 							return;
 						json reference;
 						if (!Project::GetActive()->GetAssets().Encode(path, reference, outError))
@@ -629,7 +629,7 @@ namespace Suevite {
 		return entities;
 	}
 
-	Entity SceneSerializer::CreateTree(Scene& scene, const json& entities, bool remapIDs, Entity parent, std::string& outError)
+	std::optional<std::vector<Entity>> SceneSerializer::CreateAll(Scene& scene, const json& entities, bool remapIDs, Entity parent, std::string& outError)
 	{
 		std::vector<Entity> created;
 		if (!CreateEntities(scene, entities, remapIDs, parent, created, outError))
@@ -639,14 +639,27 @@ namespace Suevite {
 				if (entity.IsValid())
 					scene.DestroyEntity(entity);
 			}
-			return {};
+			return std::nullopt;
 		}
-		if (created.empty())
+		return created;
+	}
+
+	Entity SceneSerializer::CreateTree(Scene& scene, const json& entities, bool remapIDs, Entity parent, std::string& outError)
+	{
+		const auto created = CreateAll(scene, entities, remapIDs, parent, outError);
+		if (!created)
+			return {};
+		if (created->empty())
 		{
 			outError = "entity tree is empty";
 			return {};
 		}
-		return created.front();
+		return created->front();
+	}
+
+	std::optional<std::vector<Entity>> SceneSerializer::DeserializeEntities(Scene& scene, const json& entities, std::string& outError)
+	{
+		return CreateAll(scene, entities, true, {}, outError);
 	}
 
 	Entity SceneSerializer::DeserializeEntityTree(Scene& scene, const json& entities, Entity parent, std::string& outError)

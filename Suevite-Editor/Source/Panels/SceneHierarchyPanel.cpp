@@ -4,8 +4,11 @@
 #include "Suevite/Scene/Scene.h"
 
 #include <imgui.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <utility>
 
 namespace Suevite {
 
@@ -69,17 +72,17 @@ namespace Suevite {
 		}
 	}
 
-	void SceneHierarchyPanel::DrawEntityNode(Entity entity)
+	bool SceneHierarchyPanel::DrawEntityRow(Entity entity, bool flat)
 	{
 		const UUID uuid = entity.GetUUID();
-		m_Visible.push_back(uuid);
-		const std::vector<Entity> children = entity.GetChildren();
 
 		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnDoubleClick;
 		if (m_Context.Session.IsSelected(uuid))
 			flags |= ImGuiTreeNodeFlags_Selected;
-		if (children.empty())
+		if (flat || entity.GetChildren().empty())
 			flags |= ImGuiTreeNodeFlags_Leaf;
+		if (flat)
+			flags |= ImGuiTreeNodeFlags_NoTreePushOnOpen;
 
 		const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(static_cast<uint64_t>(uuid))), flags, "%s", entity.GetName().c_str());
 		if ((ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) || (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !m_Context.Session.IsSelected(uuid)))
@@ -128,6 +131,12 @@ namespace Suevite {
 				DrawCreateMenu(entity);
 				ImGui::EndMenu();
 			}
+			if (ImGui::MenuItem("Copy Selection", "Ctrl+C"))
+				m_Context.CopySelection();
+			if (ImGui::MenuItem("Paste", "Ctrl+V"))
+				m_PendingPaste = m_Context.GetPasteParent();
+			if (ImGui::MenuItem("Paste as Child"))
+				m_PendingPaste = uuid;
 			if (ImGui::MenuItem("Duplicate Selection", "Ctrl+D"))
 			{
 				m_Context.Execute("editor.duplicate");
@@ -142,13 +151,44 @@ namespace Suevite {
 				m_PendingDelete = true;
 			ImGui::EndPopup();
 		}
+		return open;
+	}
 
-		if (open)
-		{
-			for (Entity child : children)
-				DrawEntityNode(child);
-			ImGui::TreePop();
-		}
+	void SceneHierarchyPanel::DrawEntityNode(Entity entity)
+	{
+		m_Visible.push_back(entity.GetUUID());
+		if (!DrawEntityRow(entity, false))
+			return;
+		for (Entity child : entity.GetChildren())
+			DrawEntityNode(child);
+		ImGui::TreePop();
+	}
+
+	void SceneHierarchyPanel::DrawSearchResults(Scene& scene, const SearchFilter& filter)
+	{
+		// Every result, shown or scrolled away, can end a Shift+click range.
+		std::vector<Entity> found;
+		for (Entity entity : scene.GetAllEntitiesOrdered())
+			if (filter.Matches(entity))
+			{
+				found.push_back(entity);
+				m_Visible.push_back(entity.GetUUID());
+			}
+		if (found.empty())
+			ImGui::TextDisabled("No entity matches.");
+		ImGuiListClipper clipper;
+		clipper.Begin(static_cast<int>(found.size()));
+		while (clipper.Step())
+			for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+			{
+				const Entity entity = found[static_cast<size_t>(row)];
+				DrawEntityRow(entity, true);
+				if (const Entity parent = entity.GetParent())
+				{
+					ImGui::SameLine();
+					ImGui::TextDisabled("in %s", parent.GetName().c_str());
+				}
+			}
 	}
 
 	void SceneHierarchyPanel::OnImGuiRender()
@@ -157,10 +197,17 @@ namespace Suevite {
 		m_PreviousVisible = std::move(m_Visible);
 		m_Visible.clear();
 		Scene* scene = m_Context.Session.GetScene().get();
+		m_Focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
 		if (scene)
 		{
-			for (Entity root : scene->GetRootEntities())
-				DrawEntityNode(root);
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			ImGui::InputTextWithHint("##Search", "Search (c:Light for a component)", &m_Search, ImGuiInputTextFlags_EscapeClearsAll);
+			ImGui::BeginChild("Entities");
+			if (const SearchFilter filter(m_Search); filter.IsEmpty())
+				for (Entity root : scene->GetRootEntities())
+					DrawEntityNode(root);
+			else
+				DrawSearchResults(*scene, filter);
 
 			// Dropping onto empty space makes an entity a root.
 			const ImVec2 available = ImGui::GetContentRegionAvail();
@@ -181,9 +228,16 @@ namespace Suevite {
 			if (ImGui::BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 			{
 				DrawCreateMenu({});
+				ImGui::Separator();
+				if (ImGui::MenuItem("Paste", "Ctrl+V"))
+					m_PendingPaste = m_Context.GetPasteParent();
 				ImGui::EndPopup();
 			}
+			ImGui::EndChild();
 		}
+
+		if (const std::optional<UUID> parent = std::exchange(m_PendingPaste, std::nullopt))
+			m_Context.PasteEntities(*parent);
 
 		if (m_PendingDelete)
 		{

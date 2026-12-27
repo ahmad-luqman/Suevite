@@ -57,10 +57,18 @@ namespace Suevite {
 		// lists the files that are gone, also after a failure part way; outSkipped the entries no key can name, which go with
 		// the rest. Identities follow at the next Refresh.
 		bool RemoveFolder(const std::string& path, bool recursive, std::vector<std::string>& outRemoved, std::set<std::string>& outSkipped, std::string& outError);
-		// Whether an asset key names something in a folder. Ask while the folder exists: a disk that ignores case settles spellings.
+		// Whether an asset key names something in a folder, or the file `folder` itself. Ask while the folder exists: a disk that ignores case settles spellings.
 		bool ReferencesFolder(const std::string& key, const std::string& folder) const;
+		// Where a move of a file or folder takes an asset key: `to` with the rest of the key (the path inside the folder, a
+		// sub-asset fragment), or nullopt for a key it does not concern. Works before and after the move itself.
+		std::optional<std::string> FollowMove(const std::string& key, const std::string& from, const std::string& to) const;
+		// Whether a new file under Assets/ can have this path: no metadata, no '#', no linked folder on the way.
+		bool IsAssetPath(const std::string& path, std::string& outError) const;
 		bool ValidateMove(const std::string& from, const std::string& to, std::string& outError) const;
 		bool Move(const std::string& from, const std::string& to, std::string& outError);
+		// The same for a folder, which moves as a whole with the sidecars in it (none are created).
+		bool ValidateFolderMove(const std::string& from, const std::string& to, std::string& outError) const;
+		bool MoveFolder(const std::string& from, const std::string& to, std::string& outError);
 
 	private:
 		std::string DescribeUnresolved(UUID id, const std::string& hint) const;

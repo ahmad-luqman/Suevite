@@ -1,16 +1,35 @@
 #include "EditorContext.h"
 
+#include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Core/Assert.h"
+#include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/Log.h"
+#include "Suevite/Project/Project.h"
+#include "Suevite/Scene/ComponentRegistry.h"
+#include "Suevite/Scene/Entity.h"
+#include "Suevite/Scene/EntityClipboard.h"
+#include "Suevite/Scene/Prefab.h"
+#include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneSerializer.h"
 
 #include <imgui.h>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <iterator>
 #include <string_view>
+#include <utility>
 
 namespace Suevite {
+
+	namespace {
+
+		std::string CountEntities(size_t count)
+		{
+			return fmt::format("{} {}", count, count == 1 ? "entity" : "entities");
+		}
+
+	}
 
 	EditorContext::EditorContext(CommandRegistry& commands, AutomationSession& session, EditorHistory& history)
 		: Commands(commands)
@@ -44,7 +63,7 @@ namespace Suevite {
 		if (History.IsActive() && command.Policy == CommandPolicy::EditBoundary)
 			throw CommandError(TransactionError());
 		// The person at the editor may still look around while an agent's transaction is open.
-		constexpr std::string_view EditsNothing[] = { "editor.select", "editor.pick", "editor.box_select", "editor.viewport", "editor.clear_thumbnails", "render.debug_view", "asset.create_folder" };
+		constexpr std::string_view EditsNothing[] = { "editor.select", "editor.pick", "editor.box_select", "editor.viewport", "editor.clear_thumbnails", "entity.copy", "render.debug_view", "asset.create_folder" };
 		if (m_UICommand && HasAutomationTransaction() && command.Policy != CommandPolicy::HistoryControl && std::ranges::find(EditsNothing, command.Name) == std::end(EditsNothing))
 			throw CommandError(TransactionError());
 		m_CommandRevision = Session.GetEditRevision();
@@ -55,6 +74,11 @@ namespace Suevite {
 		try
 		{
 			Session.PruneSelection();
+			if (std::exchange(m_AssetsMoved, false) && !Session.IsPlaying())
+			{
+				ReportHistory(History.Rebase(SceneSerializer::SerializeScene(*Session.GetEditScene())));
+				m_CommandRevision = Session.GetEditRevision();
+			}
 			if (command.Policy != CommandPolicy::HistoryControl && Session.GetEditRevision() != m_CommandRevision)
 			{
 				m_PendingName = EditorHistory::CommandName(command.Name, params);
@@ -259,6 +283,18 @@ namespace Suevite {
 		return true;
 	}
 
+	bool EditorContext::MoveAsset(const std::string& from, const std::string& to, bool folder)
+	{
+		const auto result = Execute(folder ? "asset.move_folder" : "asset.move", { { "from", from }, { "to", to } });
+		if (!result)
+			return false;
+		const std::string warnings = JoinWarnings(*result);
+		if (!warnings.empty())
+			SV_WARN("Moved {} to {}: {}", from, to, warnings);
+		SetStatus("Moved " + from + " to " + to + (warnings.empty() ? "" : ": " + warnings), !warnings.empty());
+		return true;
+	}
+
 	std::string EditorContext::JoinWarnings(const nlohmann::json& result)
 	{
 		std::string joined;
@@ -268,6 +304,104 @@ namespace Suevite {
 		for (const auto& warning : *warnings)
 			joined += (joined.empty() ? "" : "; ") + (warning.is_string() ? warning.get<std::string>() : warning.dump());
 		return joined;
+	}
+
+	void EditorContext::OnAssetMoved(const std::string& from, const std::string& to)
+	{
+		if (m_MovedProject.lock() != Project::GetActive())
+		{
+			m_MovedAssets.clear();
+			m_MovedProject = Project::GetActive();
+		}
+		m_MovedAssets[FileSystem::NormalizeGeneric(from)] = FileSystem::NormalizeGeneric(to);
+		m_AssetsMoved = true;
+	}
+
+	void EditorContext::FollowMovedAssets(nlohmann::json& scene) const
+	{
+		if (m_MovedAssets.empty() || m_MovedProject.lock() != Project::GetActive() || !scene.contains("Entities"))
+			return;
+		const auto follow = [&](nlohmann::json& value, const std::string&) {
+			if (!value.is_string())
+				return;
+			const std::string key = value.get<std::string>();
+			std::string path = FileSystem::NormalizeGeneric(std::string(GetAssetSource(key)));
+			// A file moved more than once has a chain of moves, which one moved back closes: the file on disk ends it. A new file
+			// at the old path is what the reference names now.
+			for (size_t step = 0; step <= m_MovedAssets.size(); step++)
+			{
+				const auto moved = m_MovedAssets.find(path);
+				if (moved == m_MovedAssets.end() || FileSystem::Exists(Project::ResolvePath(path)))
+					break;
+				path = moved->second;
+				if (FileSystem::Exists(Project::ResolvePath(path)))
+				{
+					value = path + std::string(GetSubAssetFragment(key));
+					break;
+				}
+			}
+		};
+		for (nlohmann::json& entity : scene["Entities"])
+			for (auto& [name, component] : entity["Components"].items())
+				if (const ComponentInfo* info = ComponentRegistry::Find(name))
+					Prefab::ForEachAssetValue(*info, component, follow);
+	}
+
+	bool EditorContext::CopySelection()
+	{
+		Session.PruneSelection();
+		auto entities = nlohmann::json::array();
+		for (const UUID id : Session.GetSelections())
+			entities.push_back(static_cast<uint64_t>(id));
+		if (entities.empty())
+			return false;
+		const auto document = Execute("entity.copy", { { "entities", entities } });
+		if (!document)
+			return false;
+		ImGui::SetClipboardText(document->dump(1, '\t').c_str());
+		SetStatus("Copied " + CountEntities((*document)["Entities"].size()), false);
+		return true;
+	}
+
+	UUID EditorContext::GetPasteParent() const
+	{
+		Scene& scene = *Session.GetScene();
+		if (const Entity active = scene.GetEntityByUUID(Session.GetSelection()))
+			if (const Entity parent = active.GetParent())
+				return parent.GetUUID();
+		// A prefab file has one root, so nothing can be saved beside it.
+		if (Session.IsEditingPrefab())
+			if (const std::vector<Entity> roots = scene.GetRootEntities(); !roots.empty())
+				return roots.front().GetUUID();
+		return 0;
+	}
+
+	bool EditorContext::PasteEntities(UUID parent)
+	{
+		const char* text = ImGui::GetClipboardText();
+		std::string error;
+		const auto document = EntityClipboard::FromText(text ? text : "", error);
+		if (!document)
+		{
+			SetStatus("The clipboard holds no copied entities", true);
+			return false;
+		}
+		nlohmann::json params = { { "data", *document } };
+		if (parent.IsValid())
+			params["parent"] = static_cast<uint64_t>(parent);
+		const auto result = Execute("entity.paste", params);
+		if (!result)
+			return false;
+		std::vector<UUID> pasted;
+		for (const auto& entity : (*result)["entities"])
+			pasted.emplace_back(entity["id"].get<uint64_t>());
+		Session.SetSelections(pasted);
+		CommitHistory();
+		const std::string warnings = JoinWarnings(*result);
+		if (!warnings.empty())
+			SV_WARN("Paste: {}", warnings);
+		SetStatus(fmt::format("Pasted {}{}", CountEntities((*document)["Entities"].size()), warnings.empty() ? "" : " with warnings: see Console"), !warnings.empty());
+		return true;
 	}
 
 	void EditorContext::SetStatus(const std::string& message, bool isError)

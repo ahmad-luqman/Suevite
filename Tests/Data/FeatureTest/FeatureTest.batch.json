@@ -241,5 +241,12 @@
 	{ "id": "debug-view-reset", "command": "render.debug_view", "params": { "view": "None" } },
 	{ "id": "folder-create", "command": "asset.create_folder", "params": { "path": "Assets/FolderProbe/Inner" } },
 	{ "id": "folder-not-empty", "command": "asset.delete_folder", "params": { "path": "Assets/FolderProbe" }, "expectError": "not empty" },
+	{ "id": "folder-write", "command": "asset.write", "params": { "path": "Assets/FolderProbe/Inner/Probe.lua", "content": "return {}" } },
+	{ "id": "paste", "command": "entity.paste", "params": { "data": { "Format": "SueviteEntities", "Version": 4, "Entities": [{ "ID": 1, "Name": "PasteProbe", "Parent": 0, "Components": { "Script": { "Script": "Assets/FolderProbe/Inner/Probe.lua" } } }, { "ID": 2, "Name": "PasteProbeChild", "Parent": 1, "Components": {} }] } } },
+	{ "id": "copy", "command": "entity.copy", "params": { "entities": ["PasteProbe"] } },
+	{ "id": "folder-move", "command": "asset.move_folder", "params": { "from": "Assets/FolderProbe/Inner", "to": "Assets/FolderProbe/Moved" } },
+	{ "id": "folder-move-followed", "command": "assert.component", "params": { "entity": "PasteProbe", "component": "Script", "fields": { "Script": "Assets/FolderProbe/Moved/Probe.lua" } } },
+	{ "id": "paste-delete", "command": "entity.destroy", "params": { "entity": "PasteProbe" } },
+	{ "id": "import-missing", "command": "asset.import", "params": { "files": ["NoSuchFile.lua"] }, "expectError": "cannot read" },
 	{ "id": "folder-delete", "command": "asset.delete_folder", "params": { "path": "Assets/FolderProbe", "recursive": true } }
 ]

@@ -2,7 +2,7 @@
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h")
 
-add_executable(SueviteTests ${TEST_SOURCES} "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/EditorContext.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/Panels/JsonWidgets.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/MaterialAssetDraft.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/AnimationGraphDraft.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/JointAssetDraft.cpp")
+add_executable(SueviteTests ${TEST_SOURCES} "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/EditorContext.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/Panels/JsonWidgets.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/MaterialAssetDraft.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/AnimationGraphDraft.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/JointAssetDraft.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/AssetPaths.cpp" "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source/SearchFilter.cpp")
 target_include_directories(SueviteTests PRIVATE "${PROJECT_SOURCE_DIR}/Suevite-Editor/Source")
 suevite_set_warnings(SueviteTests)
 target_link_libraries(SueviteTests PRIVATE Suevite doctest::doctest SueviteStb SueviteMiniaudio)
@@ -17,7 +17,7 @@ target_compile_definitions(SueviteTests PRIVATE SUEVITE_TEST_DATA_DIR="${CMAKE_C
 # rebalance when any entry clearly outlasts the rest. SueviteTests itself fails a run whose filters select no test case
 # (TestMain.cpp), and the SueviteTestShards test checks that every test case runs exactly once.
 set(sueviteTestShards Editor Physics Animation Core)
-set(sueviteTestShard_Editor EditorHistoryTests EditorReviewTests JointAssetDraftTests)
+set(sueviteTestShard_Editor EditorHistoryTests EditorReviewTests EditorWorkflowTests JointAssetDraftTests)
 set(sueviteTestShard_Physics PhysicsTests CharacterControllerTests RagdollTests BenchmarkTests)
 set(sueviteTestShard_Animation AnimationTests SpringBoneTests MorphTargetTests InverseKinematicsTests RetargetingTests AnimationLayerTests PropertyTrackTests)
 set(sueviteTestShard_Core CoreTests ScriptingTests AudioTests AudioVoiceTests ProjectTests)

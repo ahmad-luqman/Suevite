@@ -89,7 +89,7 @@ namespace Suevite {
 		std::optional<nlohmann::json> ToJson(const MaterialData& material, bool encodeReferences, std::string& outError);
 
 		// Converts the path-string texture references of a material file's JSON to {UUID, Path} objects; only references
-		// to onlyPath (and its sub-assets) when given. Move commands migrate material files with this. Needs an active
+		// to onlyPath (with its sub-assets, or what that folder holds) when given. Move commands migrate material files with this. Needs an active
 		// project (no-op without one).
 		bool EncodeReferences(nlohmann::json& data, std::string& outError, const std::string& onlyPath = {});
 

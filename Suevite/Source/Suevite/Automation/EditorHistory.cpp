@@ -116,6 +116,20 @@ namespace Suevite {
 		}
 	}
 
+	bool EditorHistory::Rebase(nlohmann::json state)
+	{
+		m_Error.clear();
+		try
+		{
+			m_Current = Encode(std::move(state));
+			return true;
+		}
+		catch (const std::exception& error)
+		{
+			return Fail("Rebase failed", error.what());
+		}
+	}
+
 	bool EditorHistory::Begin(const std::string& name)
 	{
 		m_Error.clear();
@@ -229,7 +243,7 @@ namespace Suevite {
 			return name;
 		}
 		static const std::pair<std::string_view, std::string_view> Names[] = {
-			{ "entity.create", "Create Entity" }, { "entity.destroy", "Delete Entities" }, { "editor.delete", "Delete Entities" }, { "entity.duplicate", "Duplicate Entities" }, { "editor.duplicate", "Duplicate Entities" }, { "entity.rename", "Rename Entity" }, { "entity.set_parent", "Reparent Entity" }, { "editor.transform", "Transform Selection" }, { "editor.vertex_snap", "Vertex Snap" }
+			{ "entity.create", "Create Entity" }, { "entity.destroy", "Delete Entities" }, { "editor.delete", "Delete Entities" }, { "entity.duplicate", "Duplicate Entities" }, { "editor.duplicate", "Duplicate Entities" }, { "entity.paste", "Paste Entities" }, { "entity.rename", "Rename Entity" }, { "entity.set_parent", "Reparent Entity" }, { "editor.transform", "Transform Selection" }, { "editor.vertex_snap", "Vertex Snap" }
 		};
 		for (const auto& [key, label] : Names)
 			if (command == key)

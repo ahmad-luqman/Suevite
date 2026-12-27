@@ -67,6 +67,7 @@ namespace Suevite {
 		void OnUpdate(Timestep ts) override;
 		void OnRender() override;
 		void OnImGuiRender() override;
+		void OnEvent(Event& event) override;
 
 	private:
 		// Frame delta for exposure adaptation; captures explicitly use zero after resetting history.
