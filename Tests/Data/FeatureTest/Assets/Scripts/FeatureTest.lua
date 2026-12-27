@@ -151,7 +151,7 @@ local function TestEntities(self)
 	ExpectError("SetComponent on missing component", function() probe:SetComponent("Camera", {}) end, "no Camera")
 
 	-- Every component type round-trips through Lua.
-	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "PostProcess", "RigidBody",
+	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "PostProcess", "RigidBody",
 		"BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Joint", "CharacterController", "AudioSource", "AudioListener", "AudioReverbZone", "ParticleEmitter", "UIRect", "UIImage", "UIText", "UIButton", "UISlider", "UICheckbox", "UITextInput", "UIDropdown", "UIScrollView", "UIPanel", "UINavigation", "UIFocusRing", "Prefab", "BoneAttachment", "InverseKinematics", "SpringBone", "Ragdoll", "Networked" }) do
 		local holder = Scene.CreateEntity("Holder" .. name)
 		Expect("AddComponent " .. name, function() holder:AddComponent(name) end)
@@ -820,6 +820,13 @@ local function TestGraphics()
 	Check("Fog settings", not clear.Enabled and set.Enabled and set.Volumetric and Near(set.Density, 0.05) and set.Height == 2 and Near(set.Color[3], 0.6))
 	ExpectError("Fog invalid density", function() fog:SetComponent("Fog", { Density = -1 }) end, "Density")
 	fog:SetComponent("Fog", clear)
+	local irradiance = Scene.FindEntityByName("IrradianceProbe")
+	local unlit = irradiance:GetComponent("IrradianceVolume")
+	irradiance:SetComponent("IrradianceVolume", { Enabled = true, Size = { 6, 3, 8 }, Spacing = 1.5, Intensity = 2, BlendDistance = 0.5, Priority = 2 })
+	local volume = irradiance:GetComponent("IrradianceVolume")
+	Check("IrradianceVolume settings", not unlit.Enabled and volume.Enabled and volume.Size[3] == 8 and volume.Spacing == 1.5 and volume.Intensity == 2 and volume.BlendDistance == 0.5 and volume.Priority == 2 and volume.Probes == "")
+	ExpectError("IrradianceVolume invalid spacing", function() irradiance:SetComponent("IrradianceVolume", { Spacing = 0 }) end, "Spacing")
+	irradiance:SetComponent("IrradianceVolume", unlit)
 end
 
 function Driver:OnCreate()

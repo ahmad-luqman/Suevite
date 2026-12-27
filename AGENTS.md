@@ -99,6 +99,15 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   `Renderer/Fog.cpp` are the same formulas (the CPU's are the tests' oracle). `VolumetricFog`'s volume holds only the average light along each ray;
   opacity is always the formula's. It has no history, so captures repeat. While it is drawn, occlusion culling must not
   drop lights or shadow casters: they show in open air. The frame layout's volume is slot 15.
+- **Baked indirect light.** `lighting.bake` (`Renderer/ProbeBaker`, through the host's `AutomationSession::BakeLighting`) pictures a
+  prepared copy of the edit scene (`PrepareBakeScene` drops what moves) from each probe with a `SceneRenderer` of its own
+  (`LightCapture`: hidden skies show, and backs of opaque single-sided surfaces are black with alpha 0, which is how probes inside
+  geometry are found) and writes `.bprobes` (`Asset/IrradianceProbes`: strict binary, in the volume's own space, a probe in the
+  middle of each cell). `IrradianceVolumeAtlas` uploads every enabled volume's probes (slots 16 and 17); the view constants hold the
+  four that are drawn. `Include/IrradianceVolumes.glsl` and `Renderer/IrradianceVolumes.cpp` are the same formulas (the CPU's are the
+  tests' oracle). A new pass that adds ambient light must take `SampleIrradiance` first and give the sky and `AmbientColor` only what it
+  leaves. A component that makes entities move belongs in `ProbeBaker`'s `IsMoving`. nvrhi misplaces copies into staging
+  textures that do not start at x 0.
 - **Animation graphs and root motion.** `Animator.StateMachine` names a shared `.banimgraph` asset
   (`AnimationGraph`, cached/reloaded by `AssetManager`, authored through `asset.write/read`). Runtime
   parameters and triggers belong to each playback. Transitions use array priority, at most one per update;

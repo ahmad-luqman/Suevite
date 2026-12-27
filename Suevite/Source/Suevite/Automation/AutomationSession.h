@@ -4,6 +4,7 @@
 #include "Suevite/Core/Base.h"
 #include "Suevite/Core/FileWatcher.h"
 #include "Suevite/Core/UUID.h"
+#include "Suevite/Renderer/ProbeBaker.h"
 #include "Suevite/Scripting/ScriptReload.h"
 #include "Suevite/UI/GameUI.h"
 
@@ -306,6 +307,8 @@ namespace Suevite {
 		// The GPU memory of meshes and textures (ToJson(GpuMemoryStatistics)), or null before the GPU is used. Unset in headless
 		// hosts.
 		std::function<nlohmann::json()> GpuMemoryStats;
+		// Bakes a scene's irradiance volumes on the host's GPU (BakeIrradianceVolumes). Unset in headless hosts.
+		std::function<std::vector<BakedIrradianceVolume>(const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError)> BakeLighting;
 		// Called after the edit scene is replaced (editor resets panels, camera...).
 		std::function<void()> OnSceneChanged;
 		// Called when Play starts, before the scripts' OnCreate, so the host can give the game its view first (the

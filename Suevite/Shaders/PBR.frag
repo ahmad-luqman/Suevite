@@ -14,6 +14,7 @@ layout(set = 0, binding = 7) uniform texture2D u_BRDFLut;
 layout(set = 0, binding = 8) uniform texture2D u_SSAO;
 layout(set = 0, binding = 9) uniform sampler u_LinearSampler;
 #include "FogApply.glsl"
+#include "IrradianceVolumes.glsl"
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -57,6 +58,13 @@ void main()
 #endif
 	if (material.Params.z > 0.0 && surface.Alpha < material.Params.z)
 		discard;
+
+	// A light capture seeing the back of a single-sided surface is inside something: no light, and alpha says so.
+	if (material.NormalParams.w > 0.5 && !gl_FrontFacing)
+	{
+		o_Color = vec4(0.0);
+		return;
+	}
 
 #ifdef SUEVITE_LIGHTING_UNLIT
 	float unlitCoverage = material.Extensions.w > 0.5 ? surface.Alpha : 1.0;
@@ -124,7 +132,8 @@ void main()
 		return;
 	}
 
-	// Image-based ambient lighting (diffuse irradiance + split-sum specular), occluded by SSAO.
+	// Image-based ambient lighting (diffuse irradiance + split-sum specular), occluded by SSAO. Baked light takes the place
+	// of the sky's and of the constant ambient color where there is some.
 	float NdotV = max(dot(N, V), 1e-4);
 	vec3 F = FresnelSchlickRoughness(NdotV, F0, surface.Roughness);
 	vec3 kD = (1.0 - F) * (1.0 - surface.Metallic);
@@ -134,16 +143,20 @@ void main()
 	float maxMip = u_View.EnvironmentParams.y - 1.0;
 	vec3 prefiltered = textureLod(samplerCube(u_PrefilteredMap, u_LinearSampler), RotateY(R, -rotation), surface.Roughness * maxMip).rgb;
 	vec2 brdf = texture(sampler2D(u_BRDFLut, u_LinearSampler), vec2(NdotV, surface.Roughness)).rg;
-	vec3 ambient = (kD * irradiance * surface.Albedo * (1.0 - surface.Transmission) + prefiltered * (F * brdf.x + brdf.y)) * u_View.AmbientColor.w;
-	ambient += u_View.AmbientColor.rgb * surface.Albedo * (1.0 - surface.Transmission);
+	vec3 skyIrradiance = irradiance * u_View.AmbientColor.w;
+	vec4 baked = SampleIrradiance(v_WorldPosition, gl_FrontFacing ? geometricNormal : -geometricNormal, N);
+	vec3 diffuse = kD * (skyIrradiance * (1.0 - baked.a) + baked.rgb) + u_View.AmbientColor.rgb * (1.0 - baked.a);
+	vec3 reflection = OccludeReflection(prefiltered * u_View.AmbientColor.w, surface.Roughness, skyIrradiance, baked);
+	vec3 ambient = diffuse * surface.Albedo * (1.0 - surface.Transmission) + reflection * (F * brdf.x + brdf.y);
 	if (surface.Clearcoat > 0.0)
 	{
 		float coatNV = max(dot(surface.ClearcoatNormal, V), 1e-4);
 		float coatF = FresnelSchlick(coatNV, vec3(0.04)).r;
 		vec3 coatR = RotateY(reflect(-V, surface.ClearcoatNormal), -rotation);
 		vec3 coatEnv = textureLod(samplerCube(u_PrefilteredMap, u_LinearSampler), coatR, surface.ClearcoatRoughness * maxMip).rgb;
+		vec3 coatReflection = OccludeReflection(coatEnv * u_View.AmbientColor.w, surface.ClearcoatRoughness, skyIrradiance, baked);
 		vec2 coatBRDF = texture(sampler2D(u_BRDFLut, u_LinearSampler), vec2(coatNV, surface.ClearcoatRoughness)).rg;
-		ambient = ambient * (1.0 - surface.Clearcoat * coatF) + surface.Clearcoat * coatEnv * (0.04 * coatBRDF.x + coatBRDF.y) * u_View.AmbientColor.w;
+		ambient = ambient * (1.0 - surface.Clearcoat * coatF) + surface.Clearcoat * coatReflection * (0.04 * coatBRDF.x + coatBRDF.y);
 	}
 
 	float occlusion = surface.Occlusion;

@@ -122,6 +122,8 @@ namespace Suevite {
 		void DrawMaterialPreview(Entity entity);
 		// The inspector section of a prefab instance root: its actions and overrides.
 		void DrawPrefabInstance(Entity entity);
+		// The inspector's Bake button and what is wrong with the volume's light.
+		void DrawIrradianceVolume(Entity entity);
 		// Runs a GUI command and shows its result's warnings in the status bar.
 		std::optional<nlohmann::json> ExecuteAndWarn(const std::string& command, const nlohmann::json& params = nlohmann::json::object());
 		void DrawToolbar();

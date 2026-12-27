@@ -54,7 +54,7 @@ ready" is a claim for after P1.
 - The assessment's five verified defects were fixed in PR #74: physics reports overflows and sizes its temporary memory
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
-- The largest gaps, by the assessment: networking without scene switching, no navigation, global illumination,
+- The largest gaps, by the assessment: networking without scene switching, no navigation,
   decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
 
 ---
@@ -124,12 +124,12 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P4 — Rendering
 
-Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog) matches its peers; most of what goes above it is missing.
+Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog, baked indirect light) matches its peers; most of what goes above it is missing.
 Projects can write their own surface shaders ([CustomShaders.md](Docs/CustomShaders.md)); the passes below are to work with
 those too.
 
-- **Global illumination — L.** One technique, chosen for MoltenVK (no ray tracing): baked irradiance probes or DDGI-style
-  probes updated by compute.
+- **Baked light follow-ups — M.** Several bakes of one scene to blend between (day and night, a lamp on and off), baking in the
+  background with progress, and choosing per entity whether a bake sees it.
 - **Reflection probes and SSR — L.** Local box-projected cubemap probes captured in the editor, then screen-space
   reflections for contact detail.
 - **Custom shader follow-ups — M.** Moving vertices (wind, waves) in every pass with motion vectors, reading the scene's

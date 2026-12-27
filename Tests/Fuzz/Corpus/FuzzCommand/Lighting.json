@@ -1,0 +1,1 @@
+[{"command":"entity.create","params":{"name":"Entity"}},{"command":"component.set","params":{"entity":"Entity","component":"IrradianceVolume","data":{"Size":[4,2,4],"Spacing":1,"Probes":"Assets/A.bprobes"}}},{"command":"lighting.info"},{"command":"lighting.bake","params":{"bounces":2}}]

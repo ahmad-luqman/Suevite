@@ -10,6 +10,7 @@
 #include "Suevite/Animation/AnimationGraph.h"
 #include "Suevite/Animation/AnimationPose.h"
 #include "Suevite/Asset/AssetManager.h"
+#include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Automation/EditorCommandSchemas.h"
 #include "Suevite/Automation/EditorSelection.h"
@@ -29,7 +30,9 @@
 #include "Suevite/Physics/PhysicsWorld.h"
 #include "Suevite/Renderer/DebugDraw.h"
 #include "Suevite/Renderer/GraphicsDevice.h"
+#include "Suevite/Renderer/IrradianceVolumes.h"
 #include "Suevite/Renderer/PlayStatistics.h"
+#include "Suevite/Renderer/ProbeBaker.h"
 #include "Suevite/Renderer/RenderMath.h"
 #include "Suevite/Renderer/RenderUtils.h"
 #include "Suevite/Scene/ComponentRegistry.h"
@@ -384,6 +387,7 @@ namespace Suevite {
 			return true;
 		};
 		m_Session.GpuMemoryStats = [device] { return ToJson(device->GetMemory().GetStatistics()); };
+		m_Session.BakeLighting = [device](const Ref<Scene>& scene, const ProbeBakeSettings& settings, std::string& outError) { return BakeIrradianceVolumes(device->GetDevice(), scene, settings, outError); };
 		RegisterEditorCommands();
 		m_ContentBrowserPanel.OnOpenAsset = [this](const std::string& path) { OpenAsset(path); };
 		m_Thumbnails = CreateScope<ThumbnailManager>(device->GetDevice(), &device->GetMemory());
@@ -394,6 +398,8 @@ namespace Suevite {
 				DrawMaterialPreview(entity);
 			if (component == "Prefab")
 				DrawPrefabInstance(entity);
+			if (component == "IrradianceVolume")
+				DrawIrradianceVolume(entity);
 		};
 
 		if (!m_Options.ProjectPath.empty())
@@ -1399,6 +1405,32 @@ namespace Suevite {
 		UpdateWindowTitle();
 	}
 
+	// The box and a cross at each probe, as the next bake places them; red where the present one found itself inside geometry.
+	static void DrawIrradianceVolumeGizmo(const IrradianceVolumeComponent& volume, const glm::mat4& world)
+	{
+		const auto frame = GetVolumeFrame(world);
+		if (!frame || !ValidateIrradianceVolume(volume).empty())
+			return;
+		const ProbeGrid wanted = GetProbeGrid(volume, world);
+		IrradianceProbes grid;
+		grid.Counts = wanted.Counts;
+		grid.Size = wanted.Size;
+		DebugDraw::Box(*frame, grid.Size * 0.5f, s_LightColor);
+		if (!IrradianceProbes::ValidateGrid(grid.Counts, grid.Size).empty())
+			return;
+		const auto baked = AssetManager::GetIrradianceProbes(volume.Probes);
+		const bool current = DescribeBakeProblem(volume, world, baked.get()).empty();
+		const glm::vec3 spacing = grid.GetSpacing();
+		const float arm = std::min({ spacing.x, spacing.y, spacing.z }) * 0.06f;
+		for (uint32_t probe = 0; probe < grid.GetProbeCount(); probe++)
+		{
+			const glm::vec3 center(*frame * glm::vec4(grid.GetPosition(probe) - grid.Size * 0.5f, 1.0f));
+			const glm::vec4 color = current && baked->Valid[probe] == 0 ? glm::vec4(1.0f, 0.2f, 0.15f, 0.9f) : s_LightColor;
+			for (const glm::vec3& axis : { glm::vec3(arm, 0.0f, 0.0f), glm::vec3(0.0f, arm, 0.0f), glm::vec3(0.0f, 0.0f, arm) })
+				DebugDraw::Line(center - axis, center + axis, color);
+		}
+	}
+
 	void EditorLayer::DrawEditorOverlays()
 	{
 		Scene& scene = *m_Session.GetScene();
@@ -1434,6 +1466,8 @@ namespace Suevite {
 				}
 			if (options.LightGizmos)
 			{
+				if (const auto* volume = entity.TryGetComponent<IrradianceVolumeComponent>(); volume && selected)
+					DrawIrradianceVolumeGizmo(*volume, world);
 				if (entity.HasComponent<DirectionalLightComponent>())
 					DebugDraw::Arrow(position, position + glm::normalize(glm::vec3(world * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f))) * 1.5f, s_LightColor);
 				if (const auto* point = entity.TryGetComponent<PointLightComponent>())
@@ -2617,6 +2651,20 @@ namespace Suevite {
 		if (const std::string warnings = result ? EditorContext::JoinWarnings(*result) : std::string(); !warnings.empty())
 			m_Context.SetStatus(command + ": " + warnings, true);
 		return result;
+	}
+
+	void EditorLayer::DrawIrradianceVolume(Entity entity)
+	{
+		ImGui::BeginDisabled(m_Session.IsPlaying() || m_Session.IsEditingPrefab());
+		if (ImGui::Button("Bake Scene Lighting"))
+			ExecuteAndWarn("lighting.bake");
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Light every enabled volume of the scene from its lights, sky and static surfaces (lighting.bake). The editor waits meanwhile");
+		ImGui::EndDisabled();
+		const auto& volume = entity.GetComponent<IrradianceVolumeComponent>();
+		const auto probes = AssetManager::GetIrradianceProbes(volume.Probes);
+		if (const std::string problem = DescribeBakeProblem(volume, m_Session.GetScene()->GetWorldTransform(entity), probes.get()); !problem.empty())
+			ImGui::TextWrapped("This volume %s", problem.c_str());
 	}
 
 	void EditorLayer::DrawPrefabInstance(Entity entity)

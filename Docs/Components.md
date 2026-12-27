@@ -182,6 +182,10 @@ Fields: `Owner` (integer), `Authority` (enum: Server, Owner, Predicted), `Priori
 
 Fields: `Enabled` (boolean), `Priority` (integer), `Color` (number[3]), `Density` (number), `Height` (number), `HeightFalloff` (number), `StartDistance` (number), `MaxOpacity` (number), `SkyAmount` (number), `LightScattering` (number), `Anisotropy` (number), `Volumetric` (boolean), `VolumetricDistance` (number)
 
+## IrradianceVolume
+
+Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `Spacing` (number), `Intensity` (number), `BlendDistance` (number), `Probes` (string)
+
 ## List element types
 
 ### AnimationEvent

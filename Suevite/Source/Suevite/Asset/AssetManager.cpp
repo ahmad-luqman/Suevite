@@ -5,6 +5,7 @@
 #include "Suevite/Animation/AnimationMask.h"
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetRegistry.h"
+#include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/MeshImporter.h"
 #include "Suevite/Asset/SurfaceShader.h"
@@ -61,6 +62,7 @@ namespace Suevite {
 		std::unordered_map<std::string, CacheEntry<const AnimationGraph>> s_Graphs;
 		std::unordered_map<std::string, CacheEntry<const AnimationMask>> s_Masks;
 		std::unordered_map<std::string, CacheEntry<const AnimationJointMap>> s_JointMaps;
+		std::unordered_map<std::string, CacheEntry<const IrradianceProbes>> s_Probes;
 		// Material files and imported "<model>#material/<n>" materials (the latter alias their published model).
 		std::unordered_map<std::string, CacheEntry<const MaterialData>> s_Materials;
 
@@ -228,6 +230,33 @@ namespace Suevite {
 		return GetJsonAsset(s_Graphs, key, "graph");
 	}
 
+	Ref<const IrradianceProbes> AssetManager::GetIrradianceProbes(const std::string& key)
+	{
+		CheckProject();
+		if (key.empty())
+			return nullptr;
+		if (auto it = s_Probes.find(key); it != s_Probes.end())
+		{
+			it->second.Requested = s_RequestMark;
+			return it->second.Asset;
+		}
+		CacheEntry<const IrradianceProbes> entry;
+		entry.Requested = s_RequestMark;
+		std::string readError;
+		if (AssetRegistry::IsUnresolvedKey(key))
+			entry.Error = Project::GetActive()->GetAssets().DescribeUnresolved(key);
+		else if (const auto data = FileSystem::ReadBinaryFile(Project::ResolvePath(key), &readError))
+		{
+			if (auto probes = IrradianceProbes::Parse(*data, entry.Error))
+				entry.Asset = CreateRef<const IrradianceProbes>(std::move(*probes));
+		}
+		else
+			entry.Error = "cannot read it (" + readError + ")";
+		if (!entry.Asset)
+			SV_CORE_ERROR("Light probes '{}': {}", key, entry.Error);
+		return s_Probes.emplace(key, std::move(entry)).first->second.Asset;
+	}
+
 	Ref<const MaterialData> AssetManager::RequestMaterial(const std::string& key)
 	{
 		return ResolveMaterial(key, false);
@@ -393,6 +422,7 @@ namespace Suevite {
 				s_Graphs.clear();
 				s_Masks.clear();
 				s_JointMaps.clear();
+				s_Probes.clear();
 				s_Materials.clear();
 				s_Shaders.clear();
 				s_Project = project;
@@ -628,6 +658,8 @@ namespace Suevite {
 			return it->second.Error;
 		if (auto it = s_JointMaps.find(key); it != s_JointMaps.end())
 			return it->second.Error;
+		if (auto it = s_Probes.find(key); it != s_Probes.end())
+			return it->second.Error;
 		if (auto it = s_Materials.find(key); it != s_Materials.end())
 			return it->second.Error;
 		if (auto it = s_Shaders.find(key); it != s_Shaders.end())
@@ -641,6 +673,7 @@ namespace Suevite {
 		s_Graphs.erase(key);
 		s_Masks.erase(key);
 		s_JointMaps.erase(key);
+		s_Probes.erase(key);
 		s_Meshes.erase(key);
 		s_Textures.erase(key);
 		s_Materials.erase(key);
@@ -676,7 +709,7 @@ namespace Suevite {
 			if (changed.contains(source) || keys.contains(source))
 				keys.insert(key);
 		}
-		// JSON assets are one file each.
+		// These are one file each.
 		const auto byPath = [&](const auto& cache) {
 			for (const auto& [key, entry] : cache)
 				if (changed.contains(key))
@@ -685,6 +718,7 @@ namespace Suevite {
 		byPath(s_Graphs);
 		byPath(s_Masks);
 		byPath(s_JointMaps);
+		byPath(s_Probes);
 		// What a shader being compiled includes is not known yet.
 		const bool includeChanged = std::ranges::any_of(paths, [](const std::string& path) { return Extension(path) == SurfaceShaderCompiler::IncludeExtension; });
 		for (const auto& [key, entry] : s_Shaders)
@@ -724,6 +758,7 @@ namespace Suevite {
 		s_Graphs.clear();
 		s_Masks.clear();
 		s_JointMaps.clear();
+		s_Probes.clear();
 		s_Meshes.clear();
 		s_Textures.clear();
 		s_Materials.clear();
@@ -785,6 +820,7 @@ namespace Suevite {
 		release(s_Graphs);
 		release(s_Masks);
 		release(s_JointMaps);
+		release(s_Probes);
 		release(s_Materials);
 		release(s_Shaders);
 		std::sort(released.begin(), released.end());
@@ -795,7 +831,7 @@ namespace Suevite {
 	{
 		CheckProject();
 		std::vector<std::string> keys;
-		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Materials.size() + s_Shaders.size());
+		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Probes.size() + s_Materials.size() + s_Shaders.size());
 		for (const auto& [key, entry] : s_Meshes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Textures)
@@ -805,6 +841,8 @@ namespace Suevite {
 		for (const auto& [key, entry] : s_Masks)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_JointMaps)
+			keys.push_back(key);
+		for (const auto& [key, entry] : s_Probes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Materials)
 			keys.push_back(key);
@@ -846,6 +884,7 @@ namespace Suevite {
 		m_Graphs = SortedKeys(s_Graphs);
 		m_Masks = SortedKeys(s_Masks);
 		m_JointMaps = SortedKeys(s_JointMaps);
+		m_Probes = SortedKeys(s_Probes);
 		m_Materials = SortedKeys(s_Materials);
 		m_Shaders = SortedKeys(s_Shaders);
 	}
@@ -857,6 +896,7 @@ namespace Suevite {
 		EraseAddedSince(s_Graphs, m_Graphs);
 		EraseAddedSince(s_Masks, m_Masks);
 		EraseAddedSince(s_JointMaps, m_JointMaps);
+		EraseAddedSince(s_Probes, m_Probes);
 		EraseAddedSince(s_Materials, m_Materials);
 		EraseAddedSince(s_Shaders, m_Shaders);
 	}

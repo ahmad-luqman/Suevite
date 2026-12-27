@@ -170,6 +170,8 @@ namespace Suevite {
 			{ "taaActive", statistics.TAAActive },
 			{ "taaHistoryValid", statistics.TAAHistoryValid },
 			{ "volumetricFog", statistics.VolumetricFog },
+			{ "irradianceVolumes", statistics.IrradianceVolumes },
+			{ "irradianceVolumesSkipped", statistics.IrradianceVolumesSkipped },
 			{ "culledSubmeshes", statistics.CulledSubmeshes },
 			{ "occludedSubmeshes", statistics.OccludedSubmeshes },
 			{ "shadowCastersOccluded", statistics.ShadowCastersOccluded },

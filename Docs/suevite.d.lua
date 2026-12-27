@@ -1659,6 +1659,7 @@ function SueviteScript:StopAllCoroutines() end
 ---| "Prefab"
 ---| "Networked"
 ---| "Fog"
+---| "IrradianceVolume"
 
 ---Tag data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class TagComponent
@@ -2171,6 +2172,16 @@ function SueviteScript:StopAllCoroutines() end
 ---@field Volumetric boolean
 ---@field VolumetricDistance number
 
+---IrradianceVolume data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class IrradianceVolumeComponent
+---@field Enabled boolean
+---@field Priority integer
+---@field Size number[]
+---@field Spacing number
+---@field Intensity number
+---@field BlendDistance number
+---@field Probes string
+
 ---An element of a component list field.
 ---@class AnimationEvent
 ---@field Clip string
@@ -2372,5 +2383,6 @@ function SueviteScript:StopAllCoroutines() end
 ---@overload fun(self: Entity, name: "Prefab"): PrefabComponent?
 ---@overload fun(self: Entity, name: "Networked"): NetworkedComponent?
 ---@overload fun(self: Entity, name: "Fog"): FogComponent?
+---@overload fun(self: Entity, name: "IrradianceVolume"): IrradianceVolumeComponent?
 function Entity:GetComponent(name) end
 -- END GENERATED: components

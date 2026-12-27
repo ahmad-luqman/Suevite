@@ -161,7 +161,7 @@ are embedded as text next to their SPIR-V. `Include/Surface.glsl` is the wrapper
   parameters in the order of their declaration. That keeps the storage buffers of a stage at four and lets draws that differ
   only in parameters batch.
 - **Textures.** Set 1 gets a second layout with the shader's textures in slots 10 to 17 after the material's own; unused ones
-  hold a one-pixel default. The lighting pass then reads 25 textures, more than the 16 that Vulkan guarantees per stage; every
+  hold a one-pixel default. The lighting pass then reads 27 textures, more than the 16 that Vulkan guarantees per stage; every
   desktop driver allows far more, and the log warns where one does not.
 - **Pipelines** are made when a shader is first drawn and kept while it is in use.
 - **Occlusion culling** treats these materials like any other: only opaque ones hide things, and surface code cannot

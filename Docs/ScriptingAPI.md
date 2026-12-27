@@ -2220,6 +2220,13 @@ Fog is scene data in the same way, and the highest-priority enabled `Fog` compon
 Scene.FindEntityByName("Fog"):SetComponent("Fog", { Density = 0.05, Volumetric = true })
 ```
 
+An `IrradianceVolume`'s light is [baked](Rendering.md#baked-indirect-light) in the editor or CLI. Scripts can turn a volume off, change its
+`Intensity`, or give it another file's light through `Probes`:
+
+```lua
+Scene.FindEntityByName("Hall"):SetComponent("IrradianceVolume", { Intensity = 0.2 })
+```
+
 Explicit runtime CLI graphics flags remain host overrides above Lua preferences; `Graphics.GetSettings()`
 reports the stored session preferences. Unspecified settings remain script-controlled.
 

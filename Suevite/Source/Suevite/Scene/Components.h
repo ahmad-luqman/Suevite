@@ -801,6 +801,30 @@ namespace Suevite {
 		float VolumetricDistance = 60.0f;
 	};
 
+	// Baked indirect light for the box around the entity: a grid of probes that lighting.bake fills from the scene's lights,
+	// sky and surfaces (Renderer/ProbeBaker). Inside, it replaces the sky's ambient light, which knows no walls. The entity's
+	// scale stretches the box. Ranges are checked by ValidateIrradianceVolume (Renderer/IrradianceVolumes.h).
+	struct IrradianceVolumeComponent
+	{
+		static constexpr float MinSpacing = 0.1f;
+		static constexpr float MaxSpacing = 1000.0f;
+		static constexpr float MaxIntensity = 100.0f;
+		static constexpr float MaxBlendDistance = 1000.0f;
+
+		bool Enabled = true;
+		// Where volumes overlap, the light comes from the highest (lowest UUID on ties).
+		uint32_t Priority = 0;
+		// The box in meters, centered on the entity.
+		glm::vec3 Size = { 10.0f, 4.0f, 10.0f };
+		// The largest distance between probes, in meters: the box is cut into cells no larger, with a probe in the middle of each.
+		float Spacing = 2.0f;
+		float Intensity = 1.0f;
+		// How far outside the box its light fades into the sky's.
+		float BlendDistance = 1.0f;
+		// The baked light (.bprobes); lighting.bake sets it. Without it the volume does nothing.
+		std::string Probes;
+	};
+
 	enum class RigidBodyType
 	{
 		Static = 0,
@@ -1574,6 +1598,7 @@ namespace Suevite {
 		SpotLightComponent,
 		SkyLightComponent,
 		FogComponent,
+		IrradianceVolumeComponent,
 		PostProcessComponent,
 		RigidBodyComponent,
 		BoxColliderComponent,

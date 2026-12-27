@@ -21,6 +21,9 @@ In development.
 - **Fog:** a `Fog` component adds height fog, lit by the sun, over surfaces, the sky and particles. With `Volumetric`, shadows
   cut shafts into it and point and spot lights glow ([Rendering.md](Docs/Rendering.md#fog)). The graphics setting
   `VolumetricFogQuality` lowers its cost or turns it off.
+- **Baked indirect light:** an `IrradianceVolume` lights the inside of its box with what comes through windows and off walls,
+  instead of the sky's even light. Bake with the inspector's button or `lighting.bake`, again after changing lights or the level
+  ([Rendering.md](Docs/Rendering.md#baked-indirect-light)).
 - **Agents can do what the editor's buttons do:** `play.start {"simulate": true}`, `play.pause`, `play.resume`,
   `render.debug_view`, `asset.create_folder`, `asset.delete_folder` and `editor.clear_thumbnails`.
 - **The `suevite` CLI renders:** `render.screenshot`, `render.compare` and `render.stats` work without the editor or a
