@@ -73,6 +73,8 @@ namespace Suevite {
 		// Project-relative, normalized.
 		std::string Path;
 		nlohmann::json Data;
+		// The network session's host named it (RequestHostScene).
+		bool FromHost = false;
 	};
 
 	Scene::Scene(std::string name)
@@ -219,6 +221,14 @@ namespace Suevite {
 	{
 		m_PendingNetworkStart.reset();
 		m_PendingNetworkStop = true;
+	}
+
+	void Scene::SetNetworkTicket(const std::string& address, const NetworkTicket& ticket)
+	{
+		if (ticket.Token.IsValid())
+			m_NetworkTickets[address] = ticket;
+		else
+			m_NetworkTickets.erase(address);
 	}
 
 	const Ref<NetTransportFactory>& Scene::GetNetworkTransports()
@@ -802,6 +812,7 @@ namespace Suevite {
 		m_PendingNetworkStop = false;
 		m_AssetRelease.reset();
 		m_NetworkSystem.reset();
+		m_NetworkTickets.clear();
 		// OnDestroy callbacks may destroy entities; apply those once every system is shut down.
 		m_DeferDestruction++;
 		if (m_ScriptEngine)
@@ -967,6 +978,9 @@ namespace Suevite {
 				ReleaseUnusedAssets(mark);
 			}
 		}
+		// The host's scene is not this peer's business any more once the session has ended.
+		if (m_PendingLoad && m_PendingLoad->FromHost && !(m_NetworkSystem && m_NetworkSystem->FollowsHostScene()))
+			m_PendingLoad.reset();
 		if (m_State == SceneState::Play && m_PendingLoad)
 			ApplyPendingLoad();
 	}
@@ -1029,15 +1043,39 @@ namespace Suevite {
 			outError = "scenes can only be loaded while playing";
 			return false;
 		}
-		// A session ending at the end of this frame ends before the load applies; one starting then would see the old level
-		// change under it.
-		if ((m_NetworkSystem && !(m_PendingNetworkStop && !m_PendingNetworkStart)) || m_PendingNetworkStart)
+		// One starting at the end of this frame would see the old level change under it.
+		if (m_PendingNetworkStart)
 		{
-			// Clients would keep the old level: switching every peer's scene together is not supported yet.
-			outError = "scenes cannot be loaded during a network session";
+			outError = "a network session starts at the end of this frame; load the scene in a later one";
 			return false;
 		}
+		// A session ending at the end of this frame ends before the load applies.
+		if (m_NetworkSystem && !m_PendingNetworkStop && m_NetworkSystem->GetRole() == NetworkRole::Client && m_NetworkSystem->GetState() != NetConnectionState::Disconnected)
+		{
+			outError = "only the host loads scenes during a network session, and its clients follow (Network.Disconnect leaves it)";
+			return false;
+		}
+		// Its clients would refuse the message that names it.
+		if (m_NetworkSystem && !m_PendingNetworkStop && m_NetworkSystem->GetRole() == NetworkRole::Host && path.size() > NetProtocol::MaxScenePathLength)
+		{
+			outError = "a scene path may take at most " + std::to_string(NetProtocol::MaxScenePathLength) + " bytes during a network session";
+			return false;
+		}
+		return PrepareLoad(path, false, outError);
+	}
 
+	bool Scene::RequestHostScene(const std::string& path, std::string& outError)
+	{
+		if (m_State != SceneState::Play)
+		{
+			outError = "scenes can only be loaded while playing";
+			return false;
+		}
+		return PrepareLoad(path, true, outError);
+	}
+
+	bool Scene::PrepareLoad(const std::string& path, bool fromHost, std::string& outError)
+	{
 		// Only scenes inside the project, named relative to it (stricter than Scene.Instantiate): a scene switch replaces
 		// the whole game.
 		const std::filesystem::path relative = FileSystem::PathFromUtf8(path).lexically_normal();
@@ -1066,7 +1104,7 @@ namespace Suevite {
 
 		if (m_PendingLoad)
 			SV_CORE_WARN("Scene.Load: '{}' replaces the load of '{}' requested earlier this frame", FileSystem::PathToGenericUtf8(relative), m_PendingLoad->Path);
-		m_PendingLoad = CreateScope<PendingLoad>(PendingLoad{ SceneSerializer::ScenePathOf(Project::ResolvePath(relative)), std::move(*data) });
+		m_PendingLoad = CreateScope<PendingLoad>(PendingLoad{ SceneSerializer::ScenePathOf(Project::ResolvePath(relative)), std::move(*data), fromHost });
 		return true;
 	}
 
@@ -1110,6 +1148,9 @@ namespace Suevite {
 
 		// A game paused by its menu must not enter the next scene frozen.
 		m_TimeScale = 1.0f;
+
+		if (m_NetworkSystem)
+			m_NetworkSystem->OnSceneUnloading();
 
 		// Unload: OnDestroy may spawn entities, which a further pass destroys too.
 		const std::unordered_set<UUID> persistentBefore = m_PersistentEntities;
@@ -1159,10 +1200,13 @@ namespace Suevite {
 		// After the unload: its OnDestroy callbacks may still draw widgets or set the focus.
 		if (m_UIInteraction)
 			m_UIInteraction->OnSceneLoaded();
+		if (m_NetworkSystem)
+			m_NetworkSystem->OnSceneUnloaded(load->Path);
 
 		// An entity of the file that is already here (normally the persistent copy of a manager every level
 		// contains) is skipped together with all its descendants in the file, whether or not the kept entity has
-		// them: the kept tree stays exactly as it is.
+		// them: the kept tree stays exactly as it is. So are, on a client that follows its host, the networked ones, which the
+		// host spawns: their scripts would only be created to be destroyed.
 		nlohmann::json data = std::move(load->Data);
 		size_t skipped = 0;
 		if (auto entities = data.find("Entities"); entities != data.end() && entities->is_array())
@@ -1181,7 +1225,9 @@ namespace Suevite {
 					const uint64_t id = idOf(entity, "ID");
 					if (id == 0 || skippedIDs.contains(id))
 						continue;
-					if (m_EntityMap.contains(UUID(id)) || skippedIDs.contains(idOf(entity, "Parent")))
+					const auto components = entity.find("Components");
+					const bool networked = load->FromHost && components != entity.end() && components->contains("Networked");
+					if (networked || m_EntityMap.contains(UUID(id)) || skippedIDs.contains(idOf(entity, "Parent")))
 					{
 						skippedIDs.insert(id);
 						changed = true;
@@ -1247,7 +1293,7 @@ namespace Suevite {
 			m_AudioSystem->BeginPlayback();
 
 		if (loaded)
-			SV_CORE_INFO("Scene: loaded '{}' ({} entities; {} kept from the previous scene, {} of the file's skipped as already present)", load->Path, created.size(), existing.size(), skipped);
+			SV_CORE_INFO("Scene: loaded '{}' ({} entities; {} kept from the previous scene, {} of the file's skipped as already present or the host's)", load->Path, created.size(), existing.size(), skipped);
 	}
 
 	Entity Entity::GetParent() const

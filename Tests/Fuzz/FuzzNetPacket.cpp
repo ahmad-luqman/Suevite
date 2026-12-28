@@ -38,6 +38,10 @@ namespace {
 				return NetProtocol::EncodeState(message.Type, std::get<NetState>(message.Body));
 			case NetMessageType::Script:
 				return NetProtocol::EncodeScript(std::get<NetScriptMessage>(message.Body));
+			case NetMessageType::LoadScene:
+				return NetProtocol::EncodeLoadScene(std::get<NetLoadScene>(message.Body));
+			case NetMessageType::SceneLoaded:
+				return NetProtocol::EncodeSceneLoaded(std::get<NetSceneLoaded>(message.Body));
 		}
 		__builtin_trap();
 	}
@@ -78,6 +82,7 @@ namespace {
 			// client never sent is a reason to leave, which is not what this checks.
 			state.Sequence = ++m_Sequence;
 			state.Acknowledged = 0;
+			state.SceneEpoch = 1;
 			const std::vector<uint8_t> bytes = NetProtocol::EncodeState(NetMessageType::Snapshot, state);
 			if (bytes.empty())
 				__builtin_trap();
@@ -167,6 +172,7 @@ namespace {
 			// what this checks.
 			state.Sequence = ++m_Sequence;
 			state.Acknowledged = 0;
+			state.SceneEpoch = 1;
 			m_Client->Send(m_Peer, NetChannel::Unreliable, NetProtocol::EncodeState(NetMessageType::ClientUpdate, state));
 			Update();
 			if (m_Scene->GetNetworkSystem()->GetConnections().size() != 1)

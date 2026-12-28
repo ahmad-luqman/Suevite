@@ -130,10 +130,15 @@ namespace Suevite {
 		// direction this side applied. budget is the bytes the message may use: records beyond it wait, except that the
 		// first one goes when budget is positive (a large spawn must go some time; the caller's budget runs into debt).
 		// extras go into the message as they are (the time, predicted characters' states, inputs), outside the budget.
-		std::vector<uint8_t> Build(const ReplicationWorld& world, uint32_t acknowledged, size_t budget, const ReplicationFilter& filter = {}, const NetStateExtras& extras = {});
+		// sceneEpoch says which of the session's scenes the world is (NetState::SceneEpoch; Reset when it changes).
+		std::vector<uint8_t> Build(const ReplicationWorld& world, uint32_t acknowledged, size_t budget, const ReplicationFilter& filter = {}, const NetStateExtras& extras = {}, uint32_t sceneEpoch = 1);
 		// The receiver applied message `sequence` (and drops anything older it receives later). False, changing nothing, for
 		// a sequence this sender never built: the peer is broken or lying.
 		bool Acknowledge(uint32_t sequence);
+
+		// The receiver starts from nothing (another scene): every entity is sent again, and nothing of the old ones is taken
+		// back. Sequence numbers go on, so an acknowledgement of an older message, still on its way, means nothing.
+		void Reset();
 
 		// Entities whose spawn the receiver acknowledged and that it has not been told to despawn.
 		size_t GetKnownEntityCount() const;

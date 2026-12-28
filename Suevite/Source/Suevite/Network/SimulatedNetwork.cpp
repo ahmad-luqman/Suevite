@@ -317,6 +317,10 @@ namespace Suevite {
 
 			std::string DescribePeer(NetPeerHandle peer) const override
 			{
+				// A host is the same one however often a client connects to it, as an address and port are.
+				if (const SimulatedConnection* connection = m_State->FindConnection(m_Endpoint, peer))
+					if (const SimulatedEndpoint* remote = m_State->FindEndpoint(connection->RemoteEndpoint); remote && remote->ListenPort != 0)
+						return "simulated host:" + std::to_string(remote->ListenPort);
 				return "simulated peer " + std::to_string(m_Endpoint) + "/" + std::to_string(peer);
 			}
 

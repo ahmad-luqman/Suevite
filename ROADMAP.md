@@ -54,7 +54,7 @@ ready" is a claim for after P1.
 - The assessment's five verified defects were fixed in PR #74: physics reports overflows and sizes its temporary memory
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
-- The largest gaps, by the assessment: networking without scene switching, no decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
+- The largest gaps, by the assessment: no decals or terrain, a CPU cost that grows linearly with entity count.
 
 ---
 
@@ -70,9 +70,6 @@ driven remote characters, and the `net.*` commands with in-process clients, simu
 it: a host and in-process clients in its gameplay test, and a dedicated server and two clients over UDP in another.
 
 ### Networking session gaps — M
-- Scene loads during a session (every peer switching together; refused today).
-- Reconnecting as the same peer: a token from the Welcome that gives a returning client its old peer ID, and so what it
-  owned (today it rejoins as a new peer).
 - A client-side despawn that the host respawns (today it stays gone until the host despawns it).
 - Smoothing of prediction corrections (today a corrected character snaps).
 - The owner's own step of a predicted character clamped to `Networked.MaxInputSpeed` like its inputs (today a faster `Move`

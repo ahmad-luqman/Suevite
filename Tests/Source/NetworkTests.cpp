@@ -242,12 +242,40 @@ TEST_SUITE("Network")
 		CHECK(std::get<NetWelcome>(welcome->Body).PeerId == 7);
 		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeWelcome({ 0, 20.0f })));
 		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeWelcome({ 1, std::numeric_limits<float>::quiet_NaN() })));
+		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeWelcome({ .PeerId = 1, .TickRate = 20.0f, .SceneEpoch = 0 })));
+
+		// Scenes and reconnect tokens, in every message that carries them.
+		const NetToken token{ 0x0123456789ABCDEF, 42 };
+		const auto returning = DecodeMessage(NetProtocol::EncodeHello({ .ProtocolVersion = NetProtocol::Version, .Scene = "Assets/A.bscene", .Token = token, .SceneEpoch = 9 }));
+		REQUIRE(returning);
+		CHECK(std::get<NetHello>(returning->Body).Scene == "Assets/A.bscene");
+		CHECK(std::get<NetHello>(returning->Body).Token == token);
+		CHECK(std::get<NetHello>(returning->Body).SceneEpoch == 9);
+		const auto accepted = DecodeMessage(NetProtocol::EncodeWelcome({ .PeerId = 7, .TickRate = 20.0f, .SceneEpoch = 3, .Scene = "Assets/B.bscene", .Token = token, .Returning = true }));
+		REQUIRE(accepted);
+		CHECK(std::get<NetWelcome>(accepted->Body).SceneEpoch == 3);
+		CHECK(std::get<NetWelcome>(accepted->Body).Scene == "Assets/B.bscene");
+		CHECK(std::get<NetWelcome>(accepted->Body).Token == token);
+		CHECK(std::get<NetWelcome>(accepted->Body).Returning);
+		const auto load = DecodeMessage(NetProtocol::EncodeLoadScene({ 4, "Assets/C.bscene" }));
+		REQUIRE(load);
+		CHECK(std::get<NetLoadScene>(load->Body).SceneEpoch == 4);
+		CHECK(std::get<NetLoadScene>(load->Body).Scene == "Assets/C.bscene");
+		const auto loaded = DecodeMessage(NetProtocol::EncodeSceneLoaded({ 4 }));
+		REQUIRE(loaded);
+		CHECK(std::get<NetSceneLoaded>(loaded->Body).SceneEpoch == 4);
+		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeLoadScene({ 0, "Assets/C.bscene" })));
+		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeLoadScene({ 4, "" })));
+		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeLoadScene({ 4, std::string(NetProtocol::MaxScenePathLength + 1, 'a') })));
+		CHECK(DecodeMessage(NetProtocol::EncodeLoadScene({ 4, std::string(NetProtocol::MaxScenePathLength, 'a') })));
+		CHECK_FALSE(DecodeMessage(NetProtocol::EncodeSceneLoaded({ 0 })));
 
 		const uint32_t transform = ComponentIndex("Transform");
 		const uint32_t light = ComponentIndex("PointLight");
 		NetState state;
 		state.Sequence = 5;
 		state.Acknowledged = 3;
+		state.SceneEpoch = 6;
 		state.Spawns.push_back({ 10, 0, nlohmann::json::array({ { { "ID", 10 }, { "Name", "A" }, { "Parent", 0 }, { "Components", nlohmann::json::object() } } }) });
 		state.Updates.push_back({ 11, UUID(10), { { transform, NetComponentChange::Changed, { { 0, { 1.0, 2.0, 3.0 } } } }, { light, NetComponentChange::Removed, {} } } });
 		state.Updates.push_back({ 12, std::nullopt, { { light, NetComponentChange::Added, { { 0, { 1.0, 1.0, 1.0 } }, { 1, 4.0 } } } } });
@@ -258,6 +286,7 @@ TEST_SUITE("Network")
 		const NetState& back = std::get<NetState>(decoded->Body);
 		CHECK(back.Sequence == 5);
 		CHECK(back.Acknowledged == 3);
+		CHECK(back.SceneEpoch == 6);
 		REQUIRE(back.Spawns.size() == 1);
 		CHECK(back.Spawns[0].Entities == state.Spawns[0].Entities);
 		REQUIRE(back.Updates.size() == 2);
@@ -319,13 +348,13 @@ TEST_SUITE("Network")
 		refused({ 1, UUID(1), {} }, "an entity cannot be its own parent");
 		refused({ 0, UUID(5), {} }, "an entity ID is 0");
 		// An invalid change byte.
-		// Type, sequence, acknowledgement, spawn and update counts (11 bytes); the entity, flags, component count and index
-		// (11 more): then the change.
+		// Type, sequence, acknowledgement, scene epoch, spawn and update counts (15 bytes); the entity, flags, component count
+		// and index (11 more): then the change.
 		std::vector<uint8_t> badChange = NetProtocol::EncodeState(NetMessageType::Snapshot, withUpdate(valid));
-		REQUIRE(badChange.size() > 22);
-		REQUIRE(badChange[21] == transform);
-		REQUIRE(badChange[22] == static_cast<uint8_t>(NetComponentChange::Changed));
-		badChange[22] = 3;
+		REQUIRE(badChange.size() > 26);
+		REQUIRE(badChange[25] == transform);
+		REQUIRE(badChange[26] == static_cast<uint8_t>(NetComponentChange::Changed));
+		badChange[26] = 3;
 		CHECK_FALSE(DecodeMessage(badChange));
 		// One entity twice in a message, sequence 0, and spawns with no records or too many.
 		std::string error;
@@ -1979,7 +2008,7 @@ TEST_SUITE("Network")
 		offline.OnRuntimeStop();
 	}
 
-	TEST_CASE("Network sessions: client IDs come from their own stream, and scene loads are refused")
+	TEST_CASE("Network sessions: client IDs come from their own stream, and only the host loads scenes")
 	{
 		Session session;
 		Scene& host = session.StartHost();
@@ -1992,8 +2021,14 @@ TEST_SUITE("Network")
 		CHECK(client.CreateEntity("A").GetUUID() != hostId);
 		offline.OnRuntimeStop();
 		std::string error;
+		REQUIRE(session.RunUntil([&] { return client.GetNetworkSystem()->GetState() == NetConnectionState::Connected; }, 60));
+		CHECK_FALSE(client.RequestLoad("Assets/Scenes/Other.bscene", error));
+		CHECK(error.find("only the host loads scenes") == 0);
+		// The host may, though not this one (it is missing) or one whose name no client could read.
 		CHECK_FALSE(host.RequestLoad("Assets/Scenes/Other.bscene", error));
-		CHECK(error == "scenes cannot be loaded during a network session");
+		CHECK(error.find("cannot read") == 0);
+		CHECK_FALSE(host.RequestLoad("Assets/" + std::string(NetProtocol::MaxScenePathLength, 'a') + ".bscene", error));
+		CHECK(error.find("at most 1024 bytes") != std::string::npos);
 		// A network session runs only while playing; stopping ends it.
 		host.OnRuntimeStop();
 		CHECK_FALSE(host.GetNetworkSystem());
@@ -2008,14 +2043,14 @@ TEST_SUITE("Network")
 		CHECK(settings->TickRate == 60.0f);
 		CHECK(NetworkSettings::FromJson(settings->ToJson(), error) == settings);
 		CHECK(NetworkSettings::FromJson(nlohmann::json::object(), error) == NetworkSettings{});
-		for (const nlohmann::json& bad : { nlohmann::json{ { "Port", 0 } }, nlohmann::json{ { "Port", 65536 } }, nlohmann::json{ { "Port", 9000.5 } }, nlohmann::json{ { "MaxClients", -1 } }, nlohmann::json{ { "MaxClients", 0 } }, nlohmann::json{ { "MaxClients", 1025 } }, nlohmann::json{ { "TickRate", 0.5 } }, nlohmann::json{ { "TickRate", 240.5 } }, nlohmann::json{ { "TickRate", "fast" } }, nlohmann::json{ { "MaxBytesPerSecond", 1023 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857601 } }, nlohmann::json{ { "TimeoutSeconds", 0.5 } }, nlohmann::json{ { "TimeoutSeconds", 600.5 } }, nlohmann::json{ { "Unknown", 1 } }, nlohmann::json(3) })
+		for (const nlohmann::json& bad : { nlohmann::json{ { "Port", 0 } }, nlohmann::json{ { "Port", 65536 } }, nlohmann::json{ { "Port", 9000.5 } }, nlohmann::json{ { "MaxClients", -1 } }, nlohmann::json{ { "MaxClients", 0 } }, nlohmann::json{ { "MaxClients", 1025 } }, nlohmann::json{ { "TickRate", 0.5 } }, nlohmann::json{ { "TickRate", 240.5 } }, nlohmann::json{ { "TickRate", "fast" } }, nlohmann::json{ { "MaxBytesPerSecond", 1023 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857601 } }, nlohmann::json{ { "TimeoutSeconds", 0.5 } }, nlohmann::json{ { "TimeoutSeconds", 600.5 } }, nlohmann::json{ { "ReconnectSeconds", -1 } }, nlohmann::json{ { "ReconnectSeconds", 86401 } }, nlohmann::json{ { "Unknown", 1 } }, nlohmann::json(3) })
 		{
 			INFO(bad.dump());
 			CHECK_FALSE(NetworkSettings::FromJson(bad, error));
 			CHECK(error.find("Network") == 0);
 		}
 		// The edges themselves are fine.
-		for (const nlohmann::json& edge : { nlohmann::json{ { "Port", 1 } }, nlohmann::json{ { "Port", 65535 } }, nlohmann::json{ { "MaxClients", 1 } }, nlohmann::json{ { "MaxClients", 1024 } }, nlohmann::json{ { "TickRate", 1 } }, nlohmann::json{ { "TickRate", 240 } }, nlohmann::json{ { "MaxBytesPerSecond", 1024 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857600 } }, nlohmann::json{ { "TimeoutSeconds", 1 } }, nlohmann::json{ { "TimeoutSeconds", 600 } } })
+		for (const nlohmann::json& edge : { nlohmann::json{ { "Port", 1 } }, nlohmann::json{ { "Port", 65535 } }, nlohmann::json{ { "MaxClients", 1 } }, nlohmann::json{ { "MaxClients", 1024 } }, nlohmann::json{ { "TickRate", 1 } }, nlohmann::json{ { "TickRate", 240 } }, nlohmann::json{ { "MaxBytesPerSecond", 1024 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857600 } }, nlohmann::json{ { "TimeoutSeconds", 1 } }, nlohmann::json{ { "TimeoutSeconds", 600 } }, nlohmann::json{ { "ReconnectSeconds", 0 } }, nlohmann::json{ { "ReconnectSeconds", 86400 } } })
 		{
 			INFO(edge.dump());
 			CHECK(NetworkSettings::FromJson(edge, error));

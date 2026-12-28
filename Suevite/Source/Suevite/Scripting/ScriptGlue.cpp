@@ -2049,6 +2049,10 @@ namespace Suevite {
 				const NetworkSystem* system = FindNetwork(context);
 				return system ? sol::optional<uint32_t>(system->GetLocalPeerId()) : sol::nullopt;
 			};
+			network["GetReconnectToken"] = [&context]() -> sol::optional<std::string> {
+				const NetworkSystem* system = FindNetwork(context);
+				return system && system->GetReconnectToken().IsValid() ? sol::optional<std::string>(system->GetReconnectToken().ToText()) : sol::nullopt;
+			};
 			network["GetPeers"] = [&context](sol::this_state state) {
 				sol::state_view view(state);
 				sol::table peers = view.create_table();
@@ -2094,7 +2098,7 @@ namespace Suevite {
 
 			// Sessions change at the end of the frame; the transport is made now, so a port in use or an address that does not
 			// resolve is reported here.
-			const auto start = [&context](sol::this_state state, NetworkRole role, const std::string& address, const sol::object& port, const char* function) {
+			const auto start = [&context](sol::this_state state, NetworkRole role, const std::string& address, const sol::object& port, const NetToken& token, const char* function) {
 				sol::state_view view(state);
 				Scene& scene = RequireScene(context);
 				const NetworkSettings settings = NetworkSettings::FromActiveProject();
@@ -2105,7 +2109,7 @@ namespace Suevite {
 				if (scene.HasPendingNetworkChange())
 					return fail("a network session change is already waiting for the end of this frame; start the next one in a later frame");
 				if (scene.HasPendingLoad())
-					return fail("a scene load is waiting for the end of this frame (scenes cannot load during a session)");
+					return fail("a scene load is waiting for the end of this frame; start the session in a later frame");
 				if (NetworkSystem* current = FindNetwork(scene); current && !(current->GetRole() == NetworkRole::Client && current->GetState() == NetConnectionState::Disconnected))
 					return fail("a network session is active (Network.Disconnect ends it)");
 				std::string error;
@@ -2117,14 +2121,24 @@ namespace Suevite {
 					SV_CORE_INFO("Network: hosting on {} port {} (up to {} clients)", transports->GetName(), transport->GetListenPort(), settings.MaxClients);
 				else
 					SV_CORE_INFO("Network: connecting to {}:{} ({})", address, chosen, transports->GetName());
+				Scope<NetworkSystem> next = CreateScope<NetworkSystem>(scene, role, std::move(transport), settings, NetworkSystem::Identity::FromActiveProject());
+				next->SetReconnectToken(token);
 				// Refused only while another change waits, which was checked above.
-				[[maybe_unused]] const bool requested = scene.RequestNetworkStart(CreateScope<NetworkSystem>(scene, role, std::move(transport), settings, NetworkSystem::Identity::FromActiveProject()));
+				[[maybe_unused]] const bool requested = scene.RequestNetworkStart(std::move(next));
 				SV_CORE_ASSERT(requested, "no session change waits");
 				return std::make_tuple(true, sol::make_object(view, sol::lua_nil));
 			};
-			network["Host"] = [start](sol::this_state state, const sol::object& port) { return start(state, NetworkRole::Host, {}, port, "Network.Host"); };
-			network["Connect"] = [start](sol::this_state state, const sol::object& address, const sol::object& port) {
-				return start(state, NetworkRole::Client, RequireName(address, "Network.Connect", "the address"), port, "Network.Connect");
+			network["Host"] = [start](sol::this_state state, const sol::object& port) { return start(state, NetworkRole::Host, {}, port, {}, "Network.Host"); };
+			network["Connect"] = [start](sol::this_state state, const sol::object& address, const sol::object& port, const sol::object& token) {
+				NetToken reconnect;
+				if (!IsNil(token))
+				{
+					const std::optional<NetToken> read = NetToken::FromText(RequireName(token, "Network.Connect", "the reconnect token"));
+					if (!read)
+						throw std::runtime_error("Network.Connect: the reconnect token is not one Network.GetReconnectToken returned");
+					reconnect = *read;
+				}
+				return start(state, NetworkRole::Client, RequireName(address, "Network.Connect", "the address"), port, reconnect, "Network.Connect");
 			};
 			network["Disconnect"] = [&context]() {
 				Scene& scene = RequireScene(context);

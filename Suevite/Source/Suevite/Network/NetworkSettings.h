@@ -21,6 +21,7 @@ namespace Suevite {
 		static constexpr float MaxTimeout = 600.0f;
 		static constexpr float MaxInterpolationDelay = 1.0f;
 		static constexpr uint32_t MaxMessagesPerSecondLimit = 10000;
+		static constexpr float MaxReconnectSeconds = 86400.0f;
 
 		// The port a client connects to when --connect names none. A host listens on the port --host gives.
 		uint16_t Port = DefaultPort;
@@ -44,6 +45,9 @@ namespace Suevite {
 		// sender refuses more, and a host handles at most this many of a client's per second, ending the connection of one
 		// that keeps sending faster.
 		uint32_t MaxMessagesPerSecond = 120;
+		// How long after its connection ended a host still knows a client that comes back (its token) and gives it the peer ID
+		// it had, so that it owns what it owned. 0: every client that joins is a new peer.
+		float ReconnectSeconds = 120.0f;
 
 		bool operator==(const NetworkSettings&) const = default;
 

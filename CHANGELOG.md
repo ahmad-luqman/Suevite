@@ -12,9 +12,16 @@ In development.
 - **The editor's automation server wants an access token first.** `scripts/mcp_editor.py` sends it by itself: use the new
   version of the script. A client that connects to the port itself must send `{"auth":"<token>"}` before anything else;
   [MCP.md](Docs/MCP.md) says where the token is. `suevite mcp` and the rest of the CLI are not affected.
+- **Multiplayer clients are always in the host's scene.** A client that joins from another scene now loads the host's, where it
+  used to stay in its own; and a client that reconnects keeps its peer ID instead of getting a new one (set the project's
+  `Network.ReconnectSeconds` to 0 for the old behavior). Builds of 0.1 and 0.2 cannot play together.
 
 **New and fixed**
 
+- **Multiplayer scene changes:** `Scene.Load` on the host takes every client along, and the new `PeerReady` event says when each
+  has arrived ([Networking.md](Docs/Networking.md#changing-scenes)).
+- **Reconnecting:** a client whose connection ended comes back as the same peer and owns what it did, also after a crash
+  with `Network.GetReconnectToken()` ([Networking.md](Docs/Networking.md#coming-back)).
 - **Custom shaders:** materials can have their own GLSL surface code (a `.bshader` file), with parameters the Material Editor
   shows, textures, unlit and custom lighting, and errors with file and line in `project.validate`
   ([CustomShaders.md](Docs/CustomShaders.md)). Entities override parameters through `Material.Parameters`.

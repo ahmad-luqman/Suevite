@@ -3,6 +3,7 @@
 #include "Suevite/Core/Base.h"
 #include "Suevite/Core/UUID.h"
 #include "Suevite/Network/NetProtocol.h"
+#include "Suevite/Network/NetToken.h"
 #include "Suevite/Network/NetTransport.h"
 #include "Suevite/Network/NetworkSettings.h"
 #include "Suevite/Network/Replication.h"
@@ -79,6 +80,9 @@ namespace Suevite {
 		// client's: the entities it received from the host and still has.
 		size_t KnownEntities = 0;
 		NetTraffic Traffic;
+		// A host's connection: the client is in the host's scene (PeerReady); until then it gets no snapshots. True for a
+		// client's.
+		bool Ready = false;
 	};
 
 	// Something a session tells the scene's scripts (Lua Network.On), taken by Scene::OnUpdate after Receive and dispatched by
@@ -87,12 +91,14 @@ namespace Suevite {
 	{
 		enum class Kind : uint8_t
 		{
-			// A client: the host accepted it (Peer: its own peer ID).
+			// A client: the host accepted it (Peer: its own peer ID; Returning: the one it had before).
 			Connected,
 			// A client: its connection ended (Reason).
 			Disconnected,
-			// A host: a client joined (Peer).
+			// A host: a client joined (Peer; Returning: one that had left and came back).
 			PeerConnected,
+			// A host: a client is in the host's scene (Peer): after it joined, and after each scene the host loads.
+			PeerReady,
 			// A host: a client left (Peer, Reason).
 			PeerDisconnected,
 			// A script message (Name, Arguments) from Peer (0: the host).
@@ -103,6 +109,7 @@ namespace Suevite {
 
 		Kind Type = Kind::Message;
 		uint32_t Peer = 0;
+		bool Returning = false;
 		NetDisconnectReason Reason = NetDisconnectReason::None;
 		UUID Entity = 0;
 		std::string Name;
@@ -113,7 +120,7 @@ namespace Suevite {
 	struct NetworkStatistics
 	{
 		NetTraffic Traffic;
-		// State messages not newer than the last one applied (dropped).
+		// State messages dropped: not newer than the last one applied, or about a scene the receiver is not in.
 		uint64_t StaleMessages = 0;
 		uint64_t SpawnsApplied = 0;
 		uint64_t DespawnsApplied = 0;
@@ -160,6 +167,12 @@ namespace Suevite {
 	// character's state, from which the client replays; and a host keeps a second of networked bodies' poses for
 	// lag-compensated raycasts (RaycastAt).
 	//
+	// The host's scene is every peer's: Scene.Load on the host makes each client load the same one (LoadScene, by its path),
+	// as does joining from another scene. Snapshots and updates carry the scene's epoch, so those of the scene before are
+	// dropped however late they arrive, and a client gets snapshots again once it says it has loaded the scene. Clients keep
+	// what is not networked and persistent; networked entities, persistent ones included, are spawned again. A client whose
+	// connection ended comes back as the same peer with the token its Welcome gave it (NetworkSettings::ReconnectSeconds).
+	//
 	// Receive runs before the frame's scripts and Send after its last system, both on the main thread; time comes only
 	// from the frame steps they are given, so a fixed timestep over a SimulatedNetwork replays exactly. A client removes
 	// the networked entities of its own copy of the scene when the host accepts it (the host spawns its own), and takes a
@@ -200,6 +213,8 @@ namespace Suevite {
 		static constexpr size_t MaxUnacknowledgedInputs = 256;
 		// A correction moving a predicted character less than this (meters) is not counted in NetworkStatistics.
 		static constexpr float PredictionTolerance = 0.01f;
+		// Clients that left whose tokens a host remembers at most (the oldest go first).
+		static constexpr size_t MaxDepartedPeers = 1024;
 
 		// What a client must match to join: the game and its version (the project's Name and Version).
 		struct Identity
@@ -219,6 +234,21 @@ namespace Suevite {
 
 		NetworkSystem(const NetworkSystem&) = delete;
 		NetworkSystem& operator=(const NetworkSystem&) = delete;
+
+		// A client: the token to come back with, for one kept outside the scene (a game that was closed meanwhile). Set it
+		// before the first Receive. Otherwise the client sends what its scene remembers of the host's address
+		// (Scene::GetNetworkTickets).
+		void SetReconnectToken(const NetToken& token) { m_ReconnectToken = token; }
+		// A client's token from its Welcome; not valid before it, on a host, or when the host gives none.
+		const NetToken& GetReconnectToken() const { return m_Token; }
+
+		// Whether this is a client whose scene is its host's: from the Welcome until the connection ends.
+		bool FollowsHostScene() const { return m_Role == NetworkRole::Client && m_State == NetConnectionState::Connected; }
+		// Called by Scene around a scene load at the end of a frame: before the old scene's entities go (a connected client
+		// removes the host's, persistent ones included), and once they are gone, before the new scene's exist (a host tells
+		// its clients to load it; a client tells its host that it is there).
+		void OnSceneUnloading();
+		void OnSceneUnloaded(const std::string& path);
 
 		// Receives and applies what arrived (a host applies clients' inputs to the characters they predict, a client
 		// corrects its predicted characters), ends handshakes that took too long, hands queued script messages on as events
@@ -285,22 +315,28 @@ namespace Suevite {
 		// they are released at MaxMessagesPerSecond, so a flood costs no more memory than its bytes).
 		struct Inbox
 		{
-			std::deque<std::vector<uint8_t>> Messages;
+			struct Message
+			{
+				std::vector<uint8_t> Bytes;
+				// The scene its sender was in: an RPC from another one than the host's names an entity of that scene.
+				uint32_t SceneEpoch = 0;
+			};
+			std::deque<Message> Messages;
 			// The sum of their sizes: change Messages only through Push and Pop.
 			size_t Bytes = 0;
 			double ReleaseCredit = 0.0;
 
-			void Push(std::vector<uint8_t> bytes)
+			void Push(std::vector<uint8_t> bytes, uint32_t sceneEpoch)
 			{
 				Bytes += bytes.size();
-				Messages.push_back(std::move(bytes));
+				Messages.push_back({ std::move(bytes), sceneEpoch });
 			}
-			std::vector<uint8_t> Pop()
+			Message Pop()
 			{
-				std::vector<uint8_t> bytes = std::move(Messages.front());
+				Message message = std::move(Messages.front());
 				Messages.pop_front();
-				Bytes -= bytes.size();
-				return bytes;
+				Bytes -= message.Bytes.size();
+				return message;
 			}
 		};
 
@@ -312,6 +348,10 @@ namespace Suevite {
 			// 0 until its Hello is accepted.
 			uint32_t PeerId = 0;
 			double ConnectedAt = 0.0;
+			// What lets it come back as this peer (not valid: ReconnectSeconds is 0).
+			NetToken Token;
+			// The scene epoch it said it is in (0: none yet): snapshots go to it, and its updates count, only in the host's.
+			uint32_t SceneEpoch = 0;
 			ReplicationSender Sender = ReplicationSender(ReplicationSenderOptions{ .Direction = ReplicationDirection::HostToClient, .MaxMessageBytes = MaxHostMessageBytes });
 			// The newest ClientUpdate applied, which snapshots acknowledge.
 			uint32_t LastApplied = 0;
@@ -325,6 +365,14 @@ namespace Suevite {
 			Inbox Received;
 
 			bool IsAdmitted() const { return PeerId != 0; }
+		};
+
+		// A client that left, which its token brings back.
+		struct DepartedPeer
+		{
+			uint32_t PeerId = 0;
+			NetToken Token;
+			double LeftAt = 0.0;
 		};
 
 		// An entity waiting for its parent to arrive, or to be a place it can go (ResolvePendingParents retries each Receive).
@@ -450,6 +498,17 @@ namespace Suevite {
 		// Ends a client's connection to its host.
 		void LeaveHost(NetDisconnectReason reason, bool tellHost);
 		void AcceptHello(Connection& connection, const NetHello& hello);
+		void AcceptWelcome(const NetWelcome& welcome);
+		// A client: asks its scene to load what the host plays. False when it cannot (the client left the host).
+		bool FollowHost(uint32_t epoch, const std::string& scene);
+		// A client's place in the session (its token, and the scene it has loaded), kept by its scene for the next connection.
+		void RememberTicket();
+		// A host: that a client is gone, for its scripts and for ReconnectSeconds.
+		void ReportDeparture(const Connection& connection, NetDisconnectReason reason);
+		void ForgetExpiredPeers();
+		// The path peers know this scene by: empty for one that is no file of the project.
+		std::string GetScenePath() const;
+		bool IsInScene(const Connection& connection) const { return connection.IsAdmitted() && connection.SceneEpoch == m_SceneEpoch; }
 		void ApplyClientUpdate(Connection& connection, const NetState& state);
 		void ApplySnapshot(const NetState& state);
 		void ApplySpawn(const NetEntitySpawn& spawn);
@@ -498,12 +557,21 @@ namespace Suevite {
 		// Host: connections by transport handle (admitted or waiting for their Hello), and the next peer ID.
 		std::map<NetPeerHandle, Connection> m_Connections;
 		uint32_t m_NextPeerId = 1;
+		std::deque<DepartedPeer> m_Departed;
+		// The scene this peer is in, counted by the host from 1 (a client's: 0 before it is accepted).
+		uint32_t m_SceneEpoch = 0;
 
 		// Client: the host's connection (set once the transport connects, when the Hello goes), the newest snapshot applied,
 		// what goes back, and what the host spawned here.
 		std::optional<NetPeerHandle> m_HostHandle;
 		std::string m_HostAddress;
 		double m_HelloSentAt = 0.0;
+		NetToken m_ReconnectToken;
+		NetToken m_Token;
+		// The epoch of the scene that loads at the end of this frame (none: none does), and what arrived after the message that asked for it: it is about
+		// that scene, so it waits for the next Receive.
+		std::optional<uint32_t> m_NextSceneEpoch;
+		std::vector<NetTransportEvent> m_HeldEvents;
 		uint32_t m_LastSnapshot = 0;
 		ReplicationSender m_ClientSender;
 		double m_ClientTokens = 0.0;

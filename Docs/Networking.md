@@ -40,6 +40,7 @@ The project file's `Network` object (also `project.set {"network": {...}}`) hold
 | `MaxBytesPerSecond` | 65536 | Each connection's budget per direction. What does not fit waits. |
 | `TimeoutSeconds` | 10 | A connection that hears nothing for this long ends (`Timeout`); a handshake not finished by then ends with `HandshakeTimeout`. |
 | `InterpolationDelay` | 0.1 | Seconds (0 to 1) a client shows the entities it does not decide behind its estimate of the host's clock (`Network.GetTime`; the moment it shows is `Network.GetViewTime`), moving them smoothly between snapshots; 0 shows each snapshot as it arrives. A client uses its own project's. |
+| `ReconnectSeconds` | 120 | Seconds (0 to 86,400) after its connection ended that a client may come back as the same peer (see Coming back); 0: never. |
 | `MaxMessagesPerSecond` | 120 | Script messages and RPCs each connection may send per second and direction; a host hands a client's to scripts at this rate and disconnects a client that keeps sending faster. |
 
 ## Connections
@@ -47,7 +48,7 @@ The project file's `Network` object (also `project.set {"network": {...}}`) hold
 A client connects, then introduces itself with a `Hello`: the protocol version (`NetProtocol::Version`), the hash of the
 component registry (`ReplicationSchema`: every component, field and JSON type, the enums' options and the replicated
 fields, which is what spawns and updates depend on), and the game (the project's `Name` and `Version`). The host answers
-`Welcome` with the client's peer ID, or ends the connection with a reason, which reaches the client with the disconnect
+`Welcome` with the client's peer ID (and the scene to load, when the client is in another one), or ends the connection with a reason, which reaches the client with the disconnect
 (a lost datagram leaves it a `Timeout`).
 
 | Reason | When |
@@ -60,11 +61,29 @@ fields, which is what spawns and updates depend on), and the game (the project's
 | `InvalidPacket` | A message did not decode, a peer sent one only the other side sends (a client's over 64 KiB among them, or one that changes a parent, components or ownership), or it acknowledged a message never sent. |
 | `Timeout` | Nothing arrived for `TimeoutSeconds`. |
 | `ConnectionFailed` | The host never answered. |
+| `SceneUnavailable` | The client could not load the scene the host plays: its copy of the game lacks the file, or it is invalid. |
+| `Replaced` | The same client connected again while this connection still stood. |
 | `ClientQuit`, `ServerShutdown` | The client left, or the host stopped. |
 
-Peer IDs start at 1 and are never reused in a session; the host is 0. Scripts hear of connections through `Network.On`:
-`PeerConnected` and `PeerDisconnected` (with the reason) on the host, `Connected` and `Disconnected` on a client. A client
-whose session ended may connect again (it joins as a new peer, so entities its old peer ID owned are not its own).
+Peer IDs start at 1, and no other client gets one that was used in a session; the host is 0. Scripts hear of connections
+through `Network.On`: `PeerConnected`, `PeerReady` (the client is in the host's scene) and `PeerDisconnected` (with the
+reason) on the host, `Connected` and `Disconnected` on a client.
+
+### Coming back
+
+The `Welcome` gives each client a token of 128 random bits. A client whose connection ended (it left, timed out, or the
+game crashed) and that sends its token within `ReconnectSeconds` gets the peer ID it had, so it owns, and predicts, whatever
+entities still name that ID; `PeerConnected` and `Connected` then pass `true` as their second argument. What happens to a
+player's entities in the meantime is the game's choice: destroy them in `PeerDisconnected`, or keep them and let the owner
+take over again. When the host has not noticed yet that the old connection is dead, the new one replaces it at once
+(`PeerDisconnected` with `Replaced`, then `PeerConnected`), even on a full host. While a client is away its place is not
+reserved: a host that filled up meanwhile refuses it (`ServerFull`), and it may try again.
+
+A scene remembers the token of each host address it was connected to until play stops, and `Network.Connect` sends it by
+itself. For a game that was closed in between, save `Network.GetReconnectToken()` (in `Storage`, with the address) and pass it
+as `Network.Connect`'s third argument. A host remembers the last 1,024 clients that left; one it ended with `InvalidPacket` comes
+back as a new peer, as does every client once the host's own session has ended. Whoever has the token can take the client's
+place, and traffic is not encrypted, so someone who can read it can read the token too.
 
 ## Replication
 
@@ -144,14 +163,38 @@ entity to whichever client joins in that place. Usually the host's scripts set i
 
 ## What clients do with the scene
 
-A client loads the same scene as the host, keeps everything that is not networked (level geometry, cameras, UI), and
-removes its own copies of networked entities when the host accepts it, with their descendants: the host spawns the real
-ones, descendants included. Scripts run on
+Every peer is in the host's scene. A client that joins from another one (a menu, say) loads the host's first, by its
+project-relative path; a host whose scene is no file of the project (one never saved) leaves clients in theirs. A client
+keeps everything that is not networked (level geometry, cameras, UI), and removes its own copies of networked entities
+when the host accepts it, with their descendants: the host spawns the real ones, descendants included. Scripts run on
 every peer, so a script on a networked entity runs on clients too: `Network.IsHost`, `Network.IsOwner` and
-`Network.HasAuthority` tell it which peer it is on and what it decides. Its `Network.On` handlers end with the local copy
-the client removes, so a script that must hear `Connected` belongs on an entity that is not networked. A client's runtime entity UUIDs come from a stream of their own (the session seed mixed with a constant):
-two independent 64-bit streams practically never meet, and a spawn whose ID a client's own runtime entity happens to hold
-takes that entity over.
+`Network.HasAuthority` tell it which peer it is on and what it decides. Its `Network.On` handlers end with the local
+copy the client removes, so a script that must hear `Connected` belongs on an entity that is not networked. A client's
+runtime entity UUIDs come from a stream of their own (the session seed mixed with a constant): two independent 64-bit
+streams practically never meet, and a spawn whose ID a client's own runtime entity happens to hold takes that entity
+over.
+
+### Changing scenes
+
+`Scene.Load` on the host takes every client along. The host switches at the end of the frame, as without a session, and
+tells its clients, which load the same file at the end of the frame they hear of it. Peer IDs, the session clock and the
+connections go on. On a client:
+
+- Entities made persistent (`Scene.DontDestroyOnLoad`) stay, unless they are networked: all networked entities are the host's,
+  which spawns its own again (those that persisted there included). Networked entities in the file are skipped, with what is
+  under them.
+- `Scene.Load` is an error while connecting or connected: a client's scene is its host's. After `Network.Disconnect` (in the
+  same frame, too) it loads what it likes.
+- A client that cannot load the scene leaves the session (`SceneUnavailable`) and stays where it is.
+
+The host sends a client no snapshots until it has loaded the scene; then scripts on the host hear `PeerReady` with its peer
+ID, as they do after a client joined. That is the moment to send a client what it needs to know about the level: messages
+sent earlier arrive once it is loaded, too, but the level's scripts that subscribe only in a later frame would miss them. Every
+snapshot and client update says which of the session's scenes it is about (its epoch), and both sides drop those of another
+one, so nothing of the old level appears in the new one, even when a level restarts and its entities have the same IDs.
+A client's RPCs that were sent from the old scene are dropped, reliable ones too; its messages are delivered.
+
+### What a client refuses
 
 What a client refuses (a spawn naming a file outside the project, records a scene file would not pass, a value a component
 refuses) is logged once per entity and cause (a component, for values), and at most 256 problems per peer; the host counts
@@ -160,10 +203,8 @@ and the summary a `--frames` run logs) count rejected values and records separat
 
 Current limits, each planned for a later session:
 
-- Scene loads are refused during a session (`Scene.Load` fails with an error); every peer would have to switch together.
 - A client should not destroy networked entities: one a client destroys stays gone until the host despawns and spawns it
   again (an acknowledged spawn is never resent).
-- A client that reconnects is a new peer: there is no way yet to take back the old peer ID and what it owned.
 - No protection against connection floods: connections that never finish the handshake hold transport slots until
   `TimeoutSeconds`.
 - IPv4 only.
@@ -174,7 +215,7 @@ Scripts send named messages (`Network.Send`) and call methods of other peers' sc
 (`Docs/ScriptingAPI.md`). They travel as their own `Script` messages, apart from snapshots: a client's go to the host only,
 which knows the sender from the connection, never from the message. An RPC names a method the entity's script lists in
 its `Rpcs` table with who may call it (`Host`, `Owner` or `Any`); anything else is dropped. A message may not be named like a
-connection event (`Connected`, `Disconnected`, `PeerConnected`, `PeerDisconnected`): the decoder refuses one, so a peer
+connection event (`Connected`, `Disconnected`, `PeerConnected`, `PeerReady`, `PeerDisconnected`): the decoder refuses one, so a peer
 cannot fake them. Limits: a name of 1 to 64 bytes, 32 arguments, 32 KiB in all. Each connection sends at most
 `MaxMessagesPerSecond` a second, and they share its `MaxBytesPerSecond` with snapshots (one message may run the budget into
 debt, as a record may). A host keeps a client's messages in a queue, as they arrived, and decodes and hands them to scripts at
@@ -285,13 +326,14 @@ predicted velocities at most 1,000 m/s and positions within 10,000 km of the ori
 wrapping), and each character appears at most once. The `FuzzNetPacket` target fuzzes the
 decoder, its re-encoding, a live client applying whatever snapshot or script message decodes and a live host applying
 whatever client update or script message decodes, inputs to a predicted character included (`Tests/Fuzz`). The protocol is
-version 2 (`NetProtocol::Version`): Networking I's peers are refused with `ProtocolMismatch`.
+version 3 (`NetProtocol::Version`): older builds' peers are refused with `ProtocolMismatch`.
 
 ## Testing
 
 `SimulatedNetwork` is an in-process transport with latency, jitter, loss and timeouts, driven by `Advance` rather than
 the wall clock and seeded, so a fixed-timestep test replays exactly. `Tests/Source/NetworkTests.cpp` runs a host and
 several clients in one process over it, covering spawns, updates, despawns, ownership, refusals, timeouts, a lossy
-reordering link, the bandwidth budget and kinematic driving; `NetworkGameplayTests.cpp` covers script messages and RPCs,
+reordering link, the bandwidth budget and kinematic driving; `NetworkSceneTests.cpp` covers scene changes and clients that
+come back; `NetworkGameplayTests.cpp` covers script messages and RPCs,
 connection events, interpolation, prediction, lag compensation, the Lua API and the `net.*` commands. The `NetworkSession` ctest runs two `SueviteRuntime`
 processes over real UDP on a port the system picks.

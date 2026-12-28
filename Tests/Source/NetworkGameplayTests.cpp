@@ -25,6 +25,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
@@ -883,9 +884,10 @@ TEST_SUITE("Network")
 			local Events = {}
 			function Events:OnCreate()
 				Log = ""
-				Network.On("Connected", function(peer) Log = Log .. "C" .. peer end)
+				Network.On("Connected", function(peer, returning) Log = Log .. (returning and "R" or "C") .. peer end)
 				Network.On("Disconnected", function(reason) Log = Log .. "D" .. reason end)
-				Network.On("PeerConnected", function(peer) Log = Log .. "P" .. peer end)
+				Network.On("PeerConnected", function(peer, returning) Log = Log .. (returning and "B" or "P") .. peer end)
+				Network.On("PeerReady", function(peer) Log = Log .. "S" .. peer end)
 				Network.On("PeerDisconnected", function(peer, reason) Log = Log .. "L" .. peer .. reason end)
 			end
 			return Events
@@ -924,23 +926,44 @@ TEST_SUITE("Network")
 		run(30);
 		CHECK(SueviteTest::Eval(*client, "return Network.GetState()") == "Connected");
 		CHECK(SueviteTest::Eval(*client, "return Log") == "C1");
-		CHECK(SueviteTest::Eval(*host, "return Log") == "P1");
+		CHECK(SueviteTest::Eval(*host, "return Log") == "P1S1");
+		const std::string token = SueviteTest::Eval(*client, "return Network.GetReconnectToken()");
+		CHECK(NetToken::FromText(token));
+		CHECK(SueviteTest::Eval(*host, "return tostring(Network.GetReconnectToken())") == "nil");
 
-		// Disconnect ends it at the end of the frame; Connect again joins as a new peer.
+		// Disconnect ends it at the end of the frame; Connect again comes back as the same peer.
 		// A load in the frame that ends the session is not refused for the session (this file is missing).
 		CHECK(SueviteTest::Eval(*client, "Network.Disconnect() local ok, err = pcall(Scene.Load, 'Assets/Scenes/Missing.bscene') return tostring(Network.IsActive()) .. ' ' .. tostring(string.find(err, 'network session') ~= nil)") == "false false");
 		CHECK(client->GetNetworkSystem());
 		run(5);
 		CHECK_FALSE(client->GetNetworkSystem());
-		CHECK(SueviteTest::Eval(*host, "return Log") == "P1L1ClientQuit");
+		CHECK(SueviteTest::Eval(*host, "return Log") == "P1S1L1ClientQuit");
 		CHECK(SueviteTest::Eval(*client, "return Network.Connect('localhost', " + port + ")") == "true");
 		run(30);
-		CHECK(SueviteTest::Eval(*client, "return Network.GetPeerId()") == "2");
-		CHECK(SueviteTest::Eval(*client, "return Log") == "C1C2");
+		CHECK(SueviteTest::Eval(*client, "return Network.GetPeerId()") == "1");
+		CHECK(SueviteTest::Eval(*client, "return Log") == "C1R1");
+		CHECK(SueviteTest::Eval(*host, "return Log") == "P1S1L1ClientQuitB1S1");
+		// Another scene knows nothing of that session: it comes back only with the token it was given.
+		Ref<Scene> restarted = makePeer("Restarted");
+		restarted->OnRuntimeStart();
+		CHECK(SueviteTest::Eval(*restarted, "local ok, err = pcall(Network.Connect, 'localhost', 1, 'nonsense') return err").find("reconnect token") != std::string::npos);
+		CHECK(SueviteTest::Eval(*restarted, fmt::format("return Network.Connect('localhost', {}, '{}')", port, token)) == "true");
+		for (int i = 0; i < 30; i++)
+		{
+			restarted->OnUpdate(Step);
+			run(1);
+		}
+		CHECK(SueviteTest::Eval(*restarted, "return Log") == "R1");
+		CHECK(SueviteTest::Eval(*client, "return Log") == "C1R1DReplaced");
+		restarted->OnRuntimeStop();
+		run(10);
+		CHECK(SueviteTest::Eval(*client, "return Network.Connect('localhost', " + port + ")") == "true");
+		run(30);
+		CHECK(SueviteTest::Eval(*client, "return Log") == "C1R1DReplacedR1");
 		// The host stops: the client hears it, and may reconnect over its ended session.
 		CHECK(SueviteTest::Eval(*host, "Network.Disconnect() return true") == "true");
 		run(10);
-		CHECK(SueviteTest::Eval(*client, "return Log") == "C1C2DServerShutdown");
+		CHECK(SueviteTest::Eval(*client, "return Log") == "C1R1DReplacedR1DServerShutdown");
 		CHECK(SueviteTest::Eval(*client, "return Network.GetDisconnectReason()") == "ServerShutdown");
 		CHECK(SueviteTest::Eval(*host, "return Network.Host(" + port + ")") == "true");
 		run(1);
@@ -1537,7 +1560,7 @@ TEST_SUITE("Network")
 		// One change a frame: a second start, or a scene load, waits for the next frame.
 		CHECK(SueviteTest::Eval(*host, "return Network.Host(0)") == "true");
 		CHECK(SueviteTest::Eval(*host, "local ok, err = Network.Host(0) return err").find("already waiting") != std::string::npos);
-		CHECK(SueviteTest::Eval(*host, "local ok, err = pcall(Scene.Load, 'Assets/Scenes/Empty.bscene') return err").find("during a network session") != std::string::npos);
+		CHECK(SueviteTest::Eval(*host, "local ok, err = pcall(Scene.Load, 'Assets/Scenes/Empty.bscene') return err").find("a network session starts at the end of this frame") != std::string::npos);
 		run(1);
 		CHECK(SueviteTest::Eval(*client, "Scene.Load('Assets/Scenes/Empty.bscene') local ok, err = Network.Connect('localhost', 1) return err").find("scene load") != std::string::npos);
 		run(1);

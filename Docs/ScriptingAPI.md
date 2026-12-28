@@ -923,7 +923,7 @@ a script asks the `Network` table which peer it is on and what it may decide.
 ```lua
 -- A game manager on a non-networked entity: it starts the session and hears who comes and goes.
 function Manager:OnCreate()
-    Network.On("PeerConnected", function(peer) self:SpawnPlayerFor(peer) end)
+    Network.On("PeerReady", function(peer) self:SpawnPlayerFor(peer) end)   -- it is in this scene now
     Network.On("PeerDisconnected", function(peer, reason) Log.Info("client " .. peer .. " left: " .. reason) end)
     Network.On("Chat", function(sender, text) self:Show(sender, text) end)
     if self.Hosting then Network.Host(7777) else Network.Connect(self.Address, 7777) end
@@ -955,12 +955,14 @@ function Player:Fire(sender, direction, time)   -- runs on the host; sender is t
 end
 ```
 
-**Sessions.** `Network.Host(port)` listens (0 picks a free port), and `Network.Connect(address, port)` joins a host; the
+**Sessions.** `Network.Host(port)` listens (0 picks a free port), and `Network.Connect(address, port, token)` joins a host; the
 port defaults to the project's `Network.Port`. Both return `true`, or `false` and the reason: the port or address cannot be
 used, a session is active, or a session change or scene load already waits for the end of the frame (one change a frame).
 The session starts at the end of the frame, and `Network.Disconnect()` ends one at the end of the frame (peers are told).
-From such a call until then, `Network.*` acts as if there were no session. A client whose session ended may connect again:
-it rejoins as a new peer. A game started by the runtime uses UDP, and so does the editor's Play; under the `suevite` CLI,
+From such a call until then, `Network.*` acts as if there were no session. A client whose session ended may connect again,
+and is the same peer as before (its peer ID, and so what it owns) when it comes back within the host's
+`Network.ReconnectSeconds`. `Connect` sends the token this needs by itself until play stops; a game that may be closed in
+between saves `Network.GetReconnectToken()` and passes it as `token`. A game started by the runtime uses UDP, and so does the editor's Play; under the `suevite` CLI,
 scripts' sessions run on the automation session's in-process network, so a test can add clients with `net.connect`.
 
 **Queries.** Without a session every entity is the peer's own and the role is `nil`.
@@ -973,6 +975,7 @@ scripts' sessions run on the automation session's in-process network, so a test 
 | `Network.GetState()` | `"Connecting"`, `"Connected"`, `"Disconnected"` or `nil` (a host is always `Connected`) |
 | `Network.GetDisconnectReason()` | why a client's connection ended (`"ClientQuit"`, `"ServerShutdown"`, `"Timeout"`, `"ServerFull"`, ...), or `nil` |
 | `Network.GetPeerId()` | 0 on the host; a client's ID once accepted (0 before); `nil` without a session |
+| `Network.GetReconnectToken()` | a client's token to come back with (text), or `nil`: on a host, before it is accepted, or when the host gives none. Keep it secret: whoever has it can take the client's place |
 | `Network.GetPeers()` | a host's connected clients, in join order; a client's `{ 0 }` once connected |
 | `Network.GetPort()` | the port a host listens on, or `nil` |
 | `Network.GetRoundTripTime(peer?)` | seconds to a peer (a client's host by default; 0 while unmeasured), or `nil` for a peer it has no connection to |
@@ -1007,11 +1010,17 @@ declare, or a peer may not make, are dropped and logged once. An RPC that reache
 for it (up to 2 seconds), and the reliable messages that came after it wait behind it, so a client's scripts see them in
 order; one for an entity the client just saw despawned, or whose spawn it refused, is dropped at once.
 
-**Connection events.** `Network.On` also delivers `"Connected"` (on a client, with its peer ID), `"Disconnected"` (on a
-client, with the reason), `"PeerConnected"` and `"PeerDisconnected"` (on the host, with the client's peer ID, and the reason
-for a disconnect). Messages cannot use these names. Events and messages run before `OnUpdate`. A client replaces its own
+**Changing scenes.** `Scene.Load` on the host takes every client along: each loads the same scene file and gets the host's
+networked entities there, and the session goes on. A client that joins from another scene (a menu) loads the host's first.
+On a client that is connecting or connected `Scene.Load` is an error. Persistent entities stay on every peer, but networked
+ones are the host's: a client gets them again, as new entities. (`Docs/Networking.md`, Changing scenes.)
+
+**Connection events.** `Network.On` also delivers `"Connected"` (on a client, with its peer ID, and `true` when it came back as
+the peer it was), `"Disconnected"` (on a client, with the reason), and on the host, with the client's peer ID first:
+`"PeerConnected"` (and `true` for one that came back), `"PeerReady"` (it is in the host's scene: after it joined, and after
+each scene the host loads) and `"PeerDisconnected"` (and the reason). Messages cannot use these names. Events and messages run before `OnUpdate`. A client replaces its own
 copies of networked entities with the host's when it is accepted, so subscribe to `"Connected"` from a script on an entity
-that is not networked.
+that is not networked, and persistent if the client joins from another scene; the host's scene can ask `Network.GetPeerId()`.
 
 **Lag compensation.** `Network.Raycast(origin, direction, maxDistance, time, options)` is `Physics.Raycast` (closest hit,
 the same options except `All`, which is an error) on the host as the networked bodies that move stood at `time`: pass the
@@ -1035,8 +1044,7 @@ The `Networked` component is replicated like any other: `Owner` (a peer ID: 0 is
 order they join), `Authority` (`"Server"`, `"Owner"` or `"Predicted"`), `Priority` (above 0, at most 100) and
 `MaxInputSpeed` (m/s, above 0, at most 1000, the default); after the spawn only `Owner` and `Authority` are sent when they
 change. A host's script
-hands an entity to a client with `e:SetComponent("Networked", { Owner = 2, Authority = "Owner" })`. `Scene.Load` fails
-while a session runs.
+hands an entity to a client with `e:SetComponent("Networked", { Owner = 2, Authority = "Owner" })`.
 
 ## Screen UI
 

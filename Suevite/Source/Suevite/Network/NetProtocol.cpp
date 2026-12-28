@@ -41,6 +41,10 @@ namespace Suevite {
 				return "a peer sent an invalid message";
 			case NetDisconnectReason::ConnectionFailed:
 				return "the connection could not be made";
+			case NetDisconnectReason::SceneUnavailable:
+				return "the client could not load the host's scene";
+			case NetDisconnectReason::Replaced:
+				return "the same client connected again";
 			case NetDisconnectReason::Unknown:
 			case NetDisconnectReason::Count:
 				break;
@@ -74,6 +78,10 @@ namespace Suevite {
 				return "InvalidPacket";
 			case NetDisconnectReason::ConnectionFailed:
 				return "ConnectionFailed";
+			case NetDisconnectReason::SceneUnavailable:
+				return "SceneUnavailable";
+			case NetDisconnectReason::Replaced:
+				return "Replaced";
 			case NetDisconnectReason::Unknown:
 			case NetDisconnectReason::Count:
 				break;
@@ -101,13 +109,30 @@ namespace Suevite {
 				return false;
 			}
 
-			bool ReadText(NetReader& reader, std::string& text, std::string& outError, const char* what)
+			bool ReadText(NetReader& reader, std::string& text, std::string& outError, const char* what, size_t maxLength = MaxTextLength)
 			{
-				if (!reader.ReadString(text, MaxTextLength))
+				if (!reader.ReadString(text, maxLength))
 					return Fail(reader, outError, std::string(what) + " is truncated or too long");
 				if (!TextEncoding::IsValidUtf8(text))
 					return Fail(reader, outError, std::string(what) + " is not UTF-8");
 				return true;
+			}
+
+			bool ReadToken(NetReader& reader, NetToken& token, std::string& outError)
+			{
+				return (reader.ReadU64(token.High) && reader.ReadU64(token.Low)) || Fail(reader, outError, "a reconnect token is truncated");
+			}
+
+			void WriteToken(NetWriter& writer, const NetToken& token)
+			{
+				writer.WriteU64(token.High);
+				writer.WriteU64(token.Low);
+			}
+
+			// The epoch of a scene the host is in: they count from 1.
+			bool ReadSceneEpoch(NetReader& reader, uint32_t& epoch, std::string& outError)
+			{
+				return (reader.ReadU32(epoch) && epoch != 0) || Fail(reader, outError, "a scene epoch is truncated or 0");
 			}
 
 			bool ReadUuid(NetReader& reader, UUID& uuid, std::string& outError)
@@ -313,6 +338,8 @@ namespace Suevite {
 					return Fail(reader, outError, "the message header is truncated");
 				if (state.Sequence == 0)
 					return Fail(reader, outError, "sequence numbers start at 1");
+				if (!ReadSceneEpoch(reader, state.SceneEpoch, outError))
+					return false;
 				std::unordered_set<UUID> entities;
 				const auto unique = [&](UUID uuid) {
 					return entities.insert(uuid).second || Fail(reader, outError, "an entity appears twice in one message");
@@ -461,7 +488,7 @@ namespace Suevite {
 
 		bool IsReservedScriptName(std::string_view name)
 		{
-			return name == ConnectedEvent || name == DisconnectedEvent || name == PeerConnectedEvent || name == PeerDisconnectedEvent;
+			return name == ConnectedEvent || name == DisconnectedEvent || name == PeerConnectedEvent || name == PeerDisconnectedEvent || name == PeerReadyEvent;
 		}
 
 		std::string CheckPrediction(const NetPrediction& prediction)
@@ -523,6 +550,9 @@ namespace Suevite {
 			writer.WriteU64(hello.SchemaHash);
 			writer.WriteString(hello.Game);
 			writer.WriteString(hello.GameVersion);
+			writer.WriteString(hello.Scene);
+			WriteToken(writer, hello.Token);
+			writer.WriteU32(hello.SceneEpoch);
 			return writer.TakeBytes();
 		}
 
@@ -532,6 +562,27 @@ namespace Suevite {
 			writer.WriteU8(static_cast<uint8_t>(NetMessageType::Welcome));
 			writer.WriteVarUInt(welcome.PeerId);
 			writer.WriteFloat(welcome.TickRate);
+			writer.WriteU32(welcome.SceneEpoch);
+			writer.WriteString(welcome.Scene);
+			WriteToken(writer, welcome.Token);
+			writer.WriteU8(welcome.Returning ? 1 : 0);
+			return writer.TakeBytes();
+		}
+
+		std::vector<uint8_t> EncodeLoadScene(const NetLoadScene& load)
+		{
+			NetWriter writer;
+			writer.WriteU8(static_cast<uint8_t>(NetMessageType::LoadScene));
+			writer.WriteU32(load.SceneEpoch);
+			writer.WriteString(load.Scene);
+			return writer.TakeBytes();
+		}
+
+		std::vector<uint8_t> EncodeSceneLoaded(const NetSceneLoaded& loaded)
+		{
+			NetWriter writer;
+			writer.WriteU8(static_cast<uint8_t>(NetMessageType::SceneLoaded));
+			writer.WriteU32(loaded.SceneEpoch);
 			return writer.TakeBytes();
 		}
 
@@ -564,12 +615,13 @@ namespace Suevite {
 			return true;
 		}
 
-		std::vector<uint8_t> AssembleState(NetMessageType type, uint32_t sequence, uint32_t acknowledged, std::span<const std::vector<uint8_t>> spawns, std::span<const std::vector<uint8_t>> updates, std::span<const UUID> despawns, const NetStateExtras& extras)
+		std::vector<uint8_t> AssembleState(NetMessageType type, uint32_t sequence, uint32_t acknowledged, uint32_t sceneEpoch, std::span<const std::vector<uint8_t>> spawns, std::span<const std::vector<uint8_t>> updates, std::span<const UUID> despawns, const NetStateExtras& extras)
 		{
 			NetWriter writer;
 			writer.WriteU8(static_cast<uint8_t>(type));
 			writer.WriteU32(sequence);
 			writer.WriteU32(acknowledged);
+			writer.WriteU32(sceneEpoch);
 			writer.WriteVarUInt(spawns.size());
 			for (const std::vector<uint8_t>& spawn : spawns)
 				writer.WriteBytes(spawn);
@@ -603,7 +655,7 @@ namespace Suevite {
 					return {};
 				updates.push_back(writer.TakeBytes());
 			}
-			return AssembleState(type, state.Sequence, state.Acknowledged, spawns, updates, state.Despawns, state.Extras);
+			return AssembleState(type, state.Sequence, state.Acknowledged, state.SceneEpoch, spawns, updates, state.Despawns, state.Extras);
 		}
 
 		std::optional<NetMessage> Decode(std::span<const uint8_t> bytes, const ReplicationSchema& schema, std::string& outError)
@@ -637,7 +689,7 @@ namespace Suevite {
 					// Another version's Hello may continue differently: report the version alone.
 					if (hello.ProtocolVersion != Version)
 						return NetMessage{ message.Type, std::move(hello) };
-					if (!reader.ReadU64(hello.SchemaHash) || !ReadText(reader, hello.Game, outError, "the game name") || !ReadText(reader, hello.GameVersion, outError, "the game version"))
+					if (!reader.ReadU64(hello.SchemaHash) || !ReadText(reader, hello.Game, outError, "the game name") || !ReadText(reader, hello.GameVersion, outError, "the game version") || !ReadText(reader, hello.Scene, outError, "the client's scene", MaxScenePathLength) || !ReadToken(reader, hello.Token, outError) || !reader.ReadU32(hello.SceneEpoch))
 					{
 						if (outError.empty())
 							outError = "the Hello is truncated";
@@ -659,7 +711,37 @@ namespace Suevite {
 						outError = "the Welcome holds an invalid peer ID or tick rate";
 						return std::nullopt;
 					}
-					message.Body = welcome;
+					uint8_t returning = 0;
+					if (!ReadSceneEpoch(reader, welcome.SceneEpoch, outError) || !ReadText(reader, welcome.Scene, outError, "the host's scene", MaxScenePathLength) || !ReadToken(reader, welcome.Token, outError))
+						return std::nullopt;
+					if (!reader.ReadU8(returning) || returning > 1)
+					{
+						outError = "the Welcome's returning flag is truncated or out of range";
+						return std::nullopt;
+					}
+					welcome.Returning = returning != 0;
+					message.Body = std::move(welcome);
+					break;
+				}
+				case NetMessageType::LoadScene:
+				{
+					NetLoadScene load;
+					if (!ReadSceneEpoch(reader, load.SceneEpoch, outError) || !ReadText(reader, load.Scene, outError, "the host's scene", MaxScenePathLength))
+						return std::nullopt;
+					if (load.Scene.empty())
+					{
+						outError = "the host names no scene to load";
+						return std::nullopt;
+					}
+					message.Body = std::move(load);
+					break;
+				}
+				case NetMessageType::SceneLoaded:
+				{
+					NetSceneLoaded loaded;
+					if (!ReadSceneEpoch(reader, loaded.SceneEpoch, outError))
+						return std::nullopt;
+					message.Body = loaded;
 					break;
 				}
 				case NetMessageType::Snapshot:
