@@ -382,7 +382,11 @@ namespace Suevite {
 		// Updates of it still in flight may be acknowledged later: the spawn, sent after them, is acknowledged after them too
 		// and replaces every value they left in the new track.
 		if (const auto it = m_Entities.find(entity); it != m_Entities.end() && it->second.Known && it->second.DespawnSent == 0)
-			m_Entities.erase(it);
+		{
+			// That a spawn was sent stays known: if the entity goes before the next one, the receiver, which waits for it, is
+			// told by a despawn.
+			it->second = EntityTrack{ .SpawnSent = it->second.SpawnSent };
+		}
 	}
 
 	size_t ReplicationSender::GetKnownEntityCount() const
