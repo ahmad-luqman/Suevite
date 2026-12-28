@@ -9,6 +9,8 @@
 #include "Suevite/Animation/AnimatedModel.h"
 #include "Suevite/Animation/AnimationGraph.h"
 #include "Suevite/Animation/AnimationPose.h"
+#include "Suevite/Animation/AnimationSystem.h"
+#include "Suevite/Animation/SkeletonShapes.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Asset/ReflectionCubemap.h"
@@ -720,7 +722,7 @@ namespace Suevite {
 								 return nlohmann::json{ { "open", !draft.Path.empty() }, { "path", draft.Path }, { "dirty", m_AnimationGraphPanel.IsDirty() }, { "valid", valid }, { "problem", error }, { "externalChange", draft.ExternalChange }, { "error", m_AnimationGraphPanel.GetError() } };
 							 } });
 
-		m_Commands.Register({ "editor.animation_mask", "Opens a .banimmask in the Animation Mask window (as double-clicking it in the Content Browser does), on a model given by model or else the one an Animator or the selection uses for it; with close, first closes the window, discarding unsaved edits (all may be given). Opening another file with unsaved edits fails. Returns {open, path, dirty, valid, problem, externalChange, error, joints, model, modelError, missing}: valid says whether the edits form a file (problem says why not), externalChange that the file changed on disk under unsaved edits, joints how many it lists, and missing those the model does not have. Mask files are authored with asset.write.", EditorCommandSchemas::AnimationMask(), [this](AutomationSession&, const nlohmann::json& params) {
+		m_Commands.Register({ "editor.animation_mask", "Opens a .banimmask in the Animation Mask window (as double-clicking it in the Content Browser does), on a model given by model or else the one an Animator or the selection uses for it; select marks a joint of the model in the window's picture and list (empty: none); with close, first closes the window, discarding unsaved edits (all may be given). Opening another file with unsaved edits fails. Returns {open, path, dirty, valid, problem, externalChange, error, joints, model, modelError, missing, selected}: valid says whether the edits form a file (problem says why not), externalChange that the file changed on disk under unsaved edits, joints how many it lists, and missing those the model does not have. Mask files are authored with asset.write.", EditorCommandSchemas::AnimationMask(), [this](AutomationSession&, const nlohmann::json& params) {
 								 if (params.value("close", false))
 									 m_AnimationMaskPanel.Reset();
 								 std::string error;
@@ -728,10 +730,12 @@ namespace Suevite {
 									 throw CommandError(error);
 								 if (const auto model = params.find("model"); model != params.end())
 									 m_AnimationMaskPanel.GetModel().Set(model->get<std::string>());
+								 if (const auto joint = params.find("select"); joint != params.end() && !m_AnimationMaskPanel.Select(joint->get<std::string>()))
+									 throw CommandError("select: the window's model has no joint '" + joint->get<std::string>() + "'");
 								 return m_AnimationMaskPanel.Describe();
 							 } });
 
-		m_Commands.Register({ "editor.joint_map", "Opens a .bjointmap in the Joint Map window (as double-clicking it in the Content Browser does), between the models given by source and target or else those an Animator or the selection uses for it; listMatches adds the automatic matches to the unsaved draft, and close first closes the window, discarding unsaved edits. Opening another file with unsaved edits fails. Returns {open, path, dirty, valid, problem, externalChange, error, joints (how many pairs), source, target, sourceError, targetError}; with both models {mapped, unmatchedHumanoidBones, warnings}, read from the unsaved pairs; and after listMatches {listed: {added, pairedElsewhere, overLimit, sharedNames}}, what it added and why it left others out. Joint maps are authored with asset.write; animator.match_joints reads the same matching from saved files without the editor.", EditorCommandSchemas::JointMap(), [this](AutomationSession&, const nlohmann::json& params) {
+		m_Commands.Register({ "editor.joint_map", "Opens a .bjointmap in the Joint Map window (as double-clicking it in the Content Browser does), between the models given by source and target or else those an Animator or the selection uses for it; clip plays a clip of the source on both skeletons in the window, the target's as retargeted by the unsaved pairs (empty: their rest poses, the source's with its offsets); listMatches adds the automatic matches to the unsaved draft, and close first closes the window, discarding unsaved edits. Opening another file with unsaved edits fails. Returns {open, path, dirty, valid, problem, externalChange, error, joints (how many pairs), source, target, sourceError, targetError}; with both models {mapped, unmatchedHumanoidBones, warnings, clip, clipError}, read from the unsaved pairs; and after listMatches {listed: {added, pairedElsewhere, overLimit, sharedNames}}, what it added and why it left others out. Joint maps are authored with asset.write; animator.match_joints reads the same matching from saved files without the editor.", EditorCommandSchemas::JointMap(), [this](AutomationSession&, const nlohmann::json& params) {
 								 if (params.value("close", false))
 									 m_AnimationJointMapPanel.Reset();
 								 std::string error;
@@ -741,6 +745,8 @@ namespace Suevite {
 									 m_AnimationJointMapPanel.GetSourceModel().Set(source->get<std::string>());
 								 if (const auto target = params.find("target"); target != params.end())
 									 m_AnimationJointMapPanel.GetTargetModel().Set(target->get<std::string>());
+								 if (const auto clip = params.find("clip"); clip != params.end() && !m_AnimationJointMapPanel.SetClip(clip->get<std::string>()))
+									 throw CommandError("clip: the source model has no clip '" + clip->get<std::string>() + "'");
 								 if (!params.value("listMatches", false))
 									 return m_AnimationJointMapPanel.Describe();
 								 const auto matched = m_AnimationJointMapPanel.ListMatches();
@@ -1486,6 +1492,43 @@ namespace Suevite {
 			DrawNavPath(navigation->GetMeshes(), navigation->GetStatus(entity).Path);
 	}
 
+	// The cone each limited joint of the entity's IK chains may swing its bone in and the arc it may twist by, on the pose that
+	// shows; red where the joint is outside.
+	static void DrawIKLimitGizmos(Scene& scene, Entity entity, const glm::mat4& world)
+	{
+		const auto* animator = entity.TryGetComponent<AnimatorComponent>();
+		const Ref<MeshSource> source = animator ? AssetManager::GetMesh(animator->Mesh) : nullptr;
+		if (!source)
+			return;
+		std::vector<glm::mat4> rest;
+		std::span<const glm::mat4> globals;
+		AnimationSystem* animations = scene.GetAnimationSystem();
+		if (const auto view = animations ? animations->GetPoseView(entity) : std::nullopt; view && view->Source == source)
+			globals = view->Globals;
+		else if (EvaluateAnimation(*source, nullptr, 0, rest))
+			globals = rest;
+		const auto strip = [&](const std::vector<glm::vec3>& points, const glm::vec4& color) {
+			for (size_t i = 1; i < points.size(); i++)
+				DebugDraw::Line(glm::vec3(world * glm::vec4(points[i - 1], 1.0f)), glm::vec3(world * glm::vec4(points[i], 1.0f)), color);
+		};
+		const glm::vec4 outside(1.0f, 0.2f, 0.15f, 1.0f), twist(0.3f, 0.7f, 1.0f, 0.9f), bone(1.0f, 1.0f, 1.0f, 0.9f);
+		for (const IKChain& chain : entity.GetComponent<InverseKinematicsComponent>().Chains)
+			for (const JointLimitShape& shape : SkeletonShapes::IKLimits(*source, chain, globals))
+			{
+				const glm::vec4 cone = shape.SwingInside ? s_JointColor : outside;
+				strip(shape.Cone, cone);
+				for (size_t i = 0; i + 1 < shape.Cone.size(); i += 4)
+					strip({ shape.Origin, shape.Cone[i] }, cone);
+				strip({ shape.Origin, shape.BoneEnd }, shape.SwingInside ? bone : outside);
+				if (shape.Twist.empty())
+					continue;
+				const glm::vec4 arc = shape.TwistInside ? twist : outside;
+				strip(shape.Twist, arc);
+				strip({ shape.Twist.front(), shape.TwistCenter, shape.Twist.back() }, arc);
+				strip({ shape.TwistCenter, shape.TwistNow }, shape.TwistInside ? bone : outside);
+			}
+	}
+
 	void EditorLayer::DrawEditorOverlays()
 	{
 		Scene& scene = *m_Session.GetScene();
@@ -1535,6 +1578,8 @@ namespace Suevite {
 					DebugDraw::Arrow(position, position + direction * (selected ? spot->Range : 1.0f), s_LightColor);
 				}
 			}
+			if (selected && options.AnimationGizmos && entity.HasComponent<InverseKinematicsComponent>())
+				DrawIKLimitGizmos(scene, entity, world);
 			if (selected && options.NavigationGizmos)
 			{
 				if (const auto* mesh = entity.TryGetComponent<NavMeshComponent>())
@@ -2196,7 +2241,7 @@ namespace Suevite {
 	{
 		const auto& options = m_ViewportSettings.Get();
 		for (const auto& [key, label] : std::initializer_list<std::pair<const char*, const char*>>{
-				 { "grid", "Grid" }, { "colliders", "Colliders" }, { "lightGizmos", "Light Gizmos" }, { "cameraGizmos", "Camera Gizmos" }, { "audioGizmos", "Audio Gizmos" }, { "particleGizmos", "Particle Gizmos" }, { "navigationGizmos", "Navigation Gizmos" }, { "selectionBounds", "Selection Bounds" }, { "uiBounds", "UI Bounds" }, { "debugLines", "Debug Lines" }, { "selectionOutline", "Selection Outline" } })
+				 { "grid", "Grid" }, { "colliders", "Colliders" }, { "lightGizmos", "Light Gizmos" }, { "cameraGizmos", "Camera Gizmos" }, { "audioGizmos", "Audio Gizmos" }, { "particleGizmos", "Particle Gizmos" }, { "navigationGizmos", "Navigation Gizmos" }, { "animationGizmos", "Animation Gizmos" }, { "selectionBounds", "Selection Bounds" }, { "uiBounds", "UI Bounds" }, { "debugLines", "Debug Lines" }, { "selectionOutline", "Selection Outline" } })
 		{
 			bool enabled = options[key].get<bool>();
 			if (ImGui::MenuItem(label, nullptr, &enabled))

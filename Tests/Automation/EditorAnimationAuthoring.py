@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import shutil
 
+from LocalShadows import read_png
+
 
 def check_animation_authoring(call, require, output):
     graph = {
@@ -67,6 +69,35 @@ def check_animation_authoring(call, require, output):
     call("editor.window_screenshot", {"path": str(Path(output, "property-animation.png"))})
     call("editor.animation_graph", {"close": True})
     check_joint_assets(call, require, output)
+    check_limit_gizmos(call, require, output)
+
+
+def check_limit_gizmos(call, require, output):
+    """The cones and arcs of an IK chain's limits show for the selected entity, and only with their switch on."""
+    project = Path(call("project.info")["directory"])
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "Data/Animation/Biped.gltf", project / "Assets/Limits.gltf")
+    call("asset.refresh", {"paths": ["Assets/Limits.gltf"]})
+    call("scene.new", {"empty": True})
+    chain = {"Name": "Arm", "Type": "TwoBone", "Joint": "LeftHand",
+             "JointLimits": [{"Joint": "LeftForeArm", "SwingAngle": 35, "TwistMin": -30, "TwistMax": 60}, {"Joint": "LeftHand", "SwingAngle": 25}]}
+    rig = call("entity.create", {"name": "Limited", "components": {
+        "Animator": {"Mesh": "Assets/Limits.gltf"}, "InverseKinematics": {"Chains": [chain]}}})["id"]
+    other = call("entity.create", {"name": "Other"})["id"]
+    call("editor.select", {"entity": rig})
+    call("editor.camera", {"position": [0, 1.2, 3], "target": [0, 1.2, 0]})
+    before = call("editor.viewport")
+    call("editor.viewport", {"operation": "None", "grid": False, "selectionOutline": False, "animationGizmos": False})
+    pictures = []
+    for name in ("off", "on", "unselected"):
+        path = Path(output, f"ik-limits-{name}.png")
+        call("editor.screenshot", {"path": str(path), "width": 640, "height": 480})
+        pictures.append(read_png(path)[2])
+        call("editor.viewport", {"animationGizmos": True})
+        if name == "on":
+            call("editor.select", {"entity": other})
+    require(sum(a != b for a, b in zip(pictures[0], pictures[1])) > 300, "The IK limits did not show")
+    require(pictures[0] == pictures[2], "The IK limits show without a selection")
+    call("editor.viewport", {key: before[key] for key in ("operation", "grid", "selectionOutline", "animationGizmos")})
 
 
 def check_joint_assets(call, require, output):
@@ -86,7 +117,11 @@ def check_joint_assets(call, require, output):
     state = call("editor.animation_mask", {"path": mask})
     require(state["open"] and state["valid"] and not state["dirty"] and state["joints"] == 2 and state["model"] == "Assets/Biped.gltf", f"Mask did not open: {state}")
     require(state["missing"] == ["Gone"], f"A joint the model lacks was not reported: {state}")
+    marked = call("editor.animation_mask", {"select": "LeftForeArm"})
+    require(marked["selected"] == "LeftForeArm", f"The joint was not marked: {marked}")
+    call("editor.animation_mask", {"select": "Gone"}, error="has no joint 'Gone'")
     call("editor.window_screenshot", {"path": str(Path(output, "animation-mask.png"))})
+    require(not call("editor.animation_mask", {"select": ""})["selected"], "The mark did not clear")
     call("editor.animation_mask", {"path": "../Upper.banimmask"}, error="is not a .banimmask file under Assets/")
     call("editor.animation_mask", {"path": "Assets/Upper.bjointmap"}, error="is not a .banimmask file under Assets/")
     require(not call("editor.animation_mask", {"model": ""})["model"], "The model did not clear")
@@ -120,6 +155,12 @@ def check_joint_assets(call, require, output):
     require(listed["dirty"] and listed["joints"] == listed["mapped"], f"Automatic matches were not listed: {listed}")
     require(listed["listed"]["added"] == listed["joints"] - 1 and not listed["listed"]["sharedNames"], f"listMatches did not say what it did: {listed}")
     call("editor.window_screenshot", {"path": str(Path(output, "joint-map.png"))})
+    clip = json.loads((data / "MixamoRig.gltf").read_text(encoding="utf-8"))["animations"][0]["name"]
+    playing = call("editor.joint_map", {"clip": clip})
+    require(playing["clip"] == clip and not playing["clipError"], f"The preview clip did not play: {playing}")
+    call("editor.window_screenshot", {"path": str(Path(output, "joint-map-clip.png"))})
+    call("editor.joint_map", {"clip": "Gone"}, error="has no clip 'Gone'")
+    require(not call("editor.joint_map", {"clip": ""})["clip"], "The preview clip did not clear")
     call("editor.joint_map", {"path": "Assets/Other.bjointmap"}, error="Save or Revert")
     call("editor.joint_map", {"close": True, "path": path})
     cleared = call("editor.joint_map", {"source": ""})

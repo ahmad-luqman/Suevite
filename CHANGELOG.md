@@ -32,6 +32,14 @@ In development.
 - **Navigation:** a `NavAgent` finds its way around walls and other agents, with or without a `CharacterController`, on a `NavMesh`
   baked from the level's static colliders with the inspector's button, `navigation.bake`, or from Lua for levels that scripts
   build. Lua can also ask for paths, the nearest ground and random places ([Navigation.md](Docs/Navigation.md)).
+- **IK joint limits for arms and legs:** `SwingAngle`, `TwistMin`, `TwistMax` and `JointLimits` now hold `TwoBone` chains too, and an
+  entry for the chain's own joint bounds its target rotation. The scene view draws the limits of the selected entity.
+- **Skeleton pictures** in the Animation Mask and Joint Map windows: joints colored by weight, and both rigs side by side at rest
+  or playing a retargeted clip.
+- **Spring chains collide with whole bones** (`WholeBones`), so a railing or a pole no longer slips between two joints. The
+  edit preview also collides with kinematic bodies that nothing moves.
+- **Balancing ragdolls step:** with `Ragdoll.StepDistance` and `Foot` on two bones, a pushed character puts its feet back under itself
+  (`IsRagdollStepping`). `Kinematic` on a bone lets more joints than the root follow the animation.
 - **Agents can do what the editor's buttons do:** `play.start {"simulate": true}`, `play.pause`, `play.resume`,
   `render.debug_view`, `asset.create_folder`, `asset.delete_folder` and `editor.clear_thumbnails`.
 - **The `suevite` CLI renders:** `render.screenshot`, `render.compare` and `render.stats` work without the editor or a

@@ -2,6 +2,7 @@
 
 #include "EditorColors.h"
 
+#include "Suevite/Animation/AnimationPose.h"
 #include "Suevite/Asset/MeshSource.h"
 #include "Suevite/Automation/AutomationSession.h"
 
@@ -10,6 +11,7 @@
 #include <spdlog/fmt/ranges.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Suevite {
 
@@ -31,13 +33,33 @@ namespace Suevite {
 			return nullptr;
 		}
 		const auto& pairs = m_Draft.GetAsset().Joints;
-		if (m_Report && source == m_Report->Source.lock() && target == m_Report->Target.lock() && pairs == m_Report->Pairs)
+		if (m_Report && source == m_Report->Source.lock() && target == m_Report->Target.lock() && pairs == m_Report->Pairs && m_Clip == m_Report->ClipName)
 			return &*m_Report;
 		Report report{ .Pairs = pairs, .Source = source, .Target = target };
 		report.Map = Retargeting::BuildMap(*target, *source, pairs, report.Warnings);
 		report.UnmatchedBones = Retargeting::UnmatchedHumanoidBones(*target, report.Map);
+		report.ClipName = m_Clip;
+		if (!m_Clip.empty())
+		{
+			// What baking has to say besides its error is about morph targets, which a skeleton does not show.
+			std::vector<std::string> ignored;
+			AnimationClip baked;
+			if (const auto clip = std::ranges::find(source->Animations, m_Clip, &AnimationClip::Name); clip == source->Animations.end())
+				report.ClipError = "The source has no clip '" + m_Clip + "'";
+			else if (Retargeting::CheckBakeBudget(*target, *source, report.Map, *clip, report.ClipError) && Retargeting::BakeClip(*target, *source, report.Map, *clip, baked, ignored, report.ClipError))
+				report.Baked = std::move(baked);
+		}
 		m_Report = std::move(report);
 		return &*m_Report;
+	}
+
+	bool AnimationJointMapPanel::SetClip(const std::string& clip)
+	{
+		const Ref<MeshSource>& source = m_Source.GetSource();
+		if (!clip.empty() && (!source || std::ranges::find(source->Animations, clip, &AnimationClip::Name) == source->Animations.end()))
+			return false;
+		m_Clip = clip;
+		return true;
 	}
 
 	std::optional<JointAssetEdit::MatchedPairs> AnimationJointMapPanel::ListMatches()
@@ -54,7 +76,7 @@ namespace Suevite {
 	{
 		nlohmann::json state = { { "source", m_Source.GetPath() }, { "target", m_Target.GetPath() }, { "sourceError", m_Source.GetError() }, { "targetError", m_Target.GetError() } };
 		if (const Report* report = GetReport())
-			state.update({ { "mapped", report->Map.MappedCount() }, { "unmatchedHumanoidBones", report->UnmatchedBones }, { "warnings", report->Warnings } });
+			state.update({ { "mapped", report->Map.MappedCount() }, { "unmatchedHumanoidBones", report->UnmatchedBones }, { "warnings", report->Warnings }, { "clip", m_Clip }, { "clipError", report->ClipError } });
 		return state;
 	}
 
@@ -74,8 +96,85 @@ namespace Suevite {
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 			ImGui::SetTooltip("Adds a pair for every joint the name and humanoid matching finds, so the map says them outright");
+		DrawSkeletons();
 		DrawPairs();
 		DrawReport();
+	}
+
+	void AnimationJointMapPanel::DrawSkeletons()
+	{
+		const Report* report = GetReport();
+		if (!report)
+			return;
+		const Ref<MeshSource>& source = m_Source.GetSource();
+		const Ref<MeshSource>& target = m_Target.GetSource();
+		ImGui::SetNextItemWidth(220.0f);
+		if (ImGui::BeginCombo("Preview Clip", m_Clip.empty() ? "(rest poses)" : m_Clip.c_str()))
+		{
+			if (ImGui::Selectable("(rest poses)", m_Clip.empty()))
+				m_Clip.clear();
+			for (const AnimationClip& clip : source->Animations)
+				if (!clip.Name.empty() && ImGui::Selectable(clip.Name.c_str(), clip.Name == m_Clip))
+					m_Clip = clip.Name;
+			ImGui::EndCombo();
+		}
+		// The combo may have changed the clip.
+		report = GetReport();
+		if (!report->ClipError.empty())
+			ImGui::TextColored(EditorColors::Warning(), "%s", report->ClipError.c_str());
+
+		std::vector<glm::vec3> sourceAt, targetAt = m_TargetSkeleton.GetRest(target);
+		const auto play = [](const MeshSource& model, const AnimationClip& clip, std::vector<glm::vec3>& positions) {
+			std::vector<glm::mat4> globals;
+			const float time = clip.Duration > 0 ? static_cast<float>(std::fmod(ImGui::GetTime(), static_cast<double>(clip.Duration))) : 0.0f;
+			if (!EvaluateAnimation(model, &clip, time, globals))
+				return;
+			positions.clear();
+			for (const glm::mat4& node : globals)
+				positions.emplace_back(node[3]);
+		};
+		if (report->Baked)
+		{
+			if (const auto clip = std::ranges::find(source->Animations, m_Clip, &AnimationClip::Name); clip != source->Animations.end())
+				play(*source, *clip, sourceAt);
+			play(*target, *report->Baked, targetAt);
+		}
+		else
+			sourceAt = SkeletonShapes::TurnedPositions(*source, report->Map.SourceRest.Rotations);
+
+		const EditorColors::Palette& colors = EditorColors::Current();
+		std::vector<bool> drives(source->Nodes.size());
+		for (const int32_t node : report->Map.SourceOf)
+			if (node >= 0)
+				drives[static_cast<size_t>(node)] = true;
+		// A reload can have taken the marked nodes away.
+		if (m_SelectedSource >= static_cast<int32_t>(source->Nodes.size()) || m_SelectedTarget >= static_cast<int32_t>(target->Nodes.size()))
+			m_SelectedSource = m_SelectedTarget = -1;
+		const ImVec2 size((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f, ImGui::GetContentRegionAvail().y * 0.4f);
+		const int32_t clickedSource = m_SourceSkeleton.Draw("##SourceSkeleton", source, sourceAt, m_SelectedSource, size, [&](uint32_t node) { return drives[node] ? colors.Success : colors.Muted; });
+		ImGui::SameLine();
+		const int32_t clickedTarget = m_TargetSkeleton.Draw("##TargetSkeleton", target, targetAt, m_SelectedTarget, size, [&](uint32_t node) {
+			if (report->Map.SourceOf[node] >= 0)
+				return colors.Success;
+			return std::ranges::find(report->UnmatchedBones, target->Nodes[node].Name) != report->UnmatchedBones.end() ? colors.Warning : colors.Muted;
+		});
+		// A joint and the one it is paired with are marked together.
+		if (clickedSource >= 0)
+		{
+			m_SelectedSource = clickedSource;
+			const auto driven = std::ranges::find(report->Map.SourceOf, clickedSource);
+			m_SelectedTarget = driven != report->Map.SourceOf.end() ? static_cast<int32_t>(driven - report->Map.SourceOf.begin()) : -1;
+		}
+		else if (clickedTarget >= 0)
+		{
+			m_SelectedTarget = clickedTarget;
+			m_SelectedSource = report->Map.SourceOf[static_cast<size_t>(clickedTarget)];
+		}
+		const auto name = [](const MeshSource& model, int32_t node) { return node >= 0 ? model.Nodes[static_cast<size_t>(node)].Name.c_str() : "(no match)"; };
+		if (m_SelectedSource >= 0 || m_SelectedTarget >= 0)
+			ImGui::Text("%s drives %s", name(*source, m_SelectedSource), name(*target, m_SelectedTarget));
+		else
+			ImGui::TextDisabled("Drag to turn, wheel to zoom, click a joint to see what it is matched with.");
 	}
 
 	void AnimationJointMapPanel::DrawJointField(const char* id, std::string& joint, const MeshSource* model)

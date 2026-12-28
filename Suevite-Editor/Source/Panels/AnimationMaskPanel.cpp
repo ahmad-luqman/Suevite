@@ -10,6 +10,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace Suevite {
 
@@ -19,12 +20,21 @@ namespace Suevite {
 		m_Model.Set(scene ? JointAssetEdit::FindMaskModel(*scene, m_Draft.GetPath(), m_Context.Session.GetSelection()) : std::string());
 	}
 
+	bool AnimationMaskPanel::Select(const std::string& joint)
+	{
+		if (!joint.empty() && (!m_Model.GetSource() || FindNode(*m_Model.GetSource(), joint) < 0))
+			return false;
+		m_Selected = joint;
+		m_ScrollToSelected = !joint.empty();
+		return true;
+	}
+
 	nlohmann::json AnimationMaskPanel::DescribeBody() const
 	{
 		std::vector<std::string> missing;
 		if (const auto& source = m_Model.GetSource())
 			AnimationMaskWeights(*source, m_Draft.GetAsset().Joints, missing);
-		return { { "model", m_Model.GetPath() }, { "modelError", m_Model.GetError() }, { "missing", std::move(missing) } };
+		return { { "model", m_Model.GetPath() }, { "modelError", m_Model.GetError() }, { "missing", std::move(missing) }, { "selected", m_Selected } };
 	}
 
 	void AnimationMaskPanel::DrawBody()
@@ -36,6 +46,20 @@ namespace Suevite {
 			DrawTree();
 		else
 			DrawEntries();
+	}
+
+	void AnimationMaskPanel::DrawSkeleton(const std::vector<float>& weights)
+	{
+		const Ref<MeshSource>& source = m_Model.GetSource();
+		const EditorColors::Palette& colors = EditorColors::Current();
+		const std::vector<glm::vec3>& rest = m_Skeleton.GetRest(source);
+		const int32_t clicked = m_Skeleton.Draw("##Skeleton", source, rest, m_Selected.empty() ? -1 : FindNode(*source, m_Selected), ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y * 0.45f), [&](uint32_t node) {
+			const float weight = weights[node];
+			const auto mix = [weight](float from, float to) { return from + (to - from) * weight; };
+			return ImVec4(mix(colors.Muted.x, colors.Success.x), mix(colors.Muted.y, colors.Success.y), mix(colors.Muted.z, colors.Success.z), 1.0f);
+		});
+		if (clicked >= 0)
+			Select(source->Nodes[static_cast<size_t>(clicked)].Name);
 	}
 
 	void AnimationMaskPanel::DrawTree()
@@ -50,6 +74,7 @@ namespace Suevite {
 		}
 		std::vector<std::string> missing;
 		const std::vector<float> weights = AnimationMaskWeights(source, m_Draft.GetAsset().Joints, missing);
+		DrawSkeleton(weights);
 		if (ImGui::BeginTable("Joints", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, missing.empty() ? 0.0f : -ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>(missing.size()) + 2.0f))))
 		{
 			ImGui::TableSetupScrollFreeze(0, 1);
@@ -89,7 +114,14 @@ namespace Suevite {
 		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth;
 		if (children[node].empty())
 			flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+		const bool marked = !m_Selected.empty() && name == m_Selected;
+		if (marked)
+			flags |= ImGuiTreeNodeFlags_Selected;
 		const bool open = ImGui::TreeNodeEx(name.empty() ? "(unnamed)" : name.c_str(), flags);
+		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+			m_Selected = name;
+		if (marked && std::exchange(m_ScrollToSelected, false))
+			ImGui::SetScrollHereY();
 
 		const auto entry = std::ranges::find(joints, name, &AnimationMaskJoint::Joint);
 		const bool wasListed = entry != joints.end();

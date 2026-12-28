@@ -238,7 +238,7 @@ are available through `help` / `tools/list`; they are editor-only and are not pa
   `height`, logical `logicalWidth`/`logicalHeight`, plus active `renderWidth`/`renderHeight` (which can shrink with dynamic resolution). A patch can set `operation` (`None`, `Translate`, `Rotate`, `Scale`), `space` (`Local`,
   `World`), `snap`, `translationStep` (0.0001–10000 units), `rotationStep` (0.0001–360 degrees),
   `scaleStep` (0.0001–100), or `vertexSnap`. Independent overlay switches are `grid`, `colliders`,
-  `lightGizmos`, `cameraGizmos`, `audioGizmos`, `particleGizmos`, `navigationGizmos`, `uiBounds`, `debugLines`,
+  `lightGizmos`, `cameraGizmos`, `audioGizmos`, `particleGizmos`, `navigationGizmos`, `animationGizmos` (the IK joint limits of the selected entity), `uiBounds`, `debugLines`,
   `selectionOutline`, and `selectionBounds`. Selection bounds are off by default; enable them for
   mesh AABB feedback alongside or instead of the visible-surface outline. Collider visibility applies
   to selected entities too; particle emitter shapes have their own switch. Invalid patches are
@@ -335,9 +335,9 @@ costs one view.
   Animation Mask window, and `editor.joint_map {"path":"Assets/Rigs/Mixamo.bjointmap","source":"Assets/Models/Mixamo.gltf","target":"Assets/Models/Hero.gltf"}`
   a joint map in the Joint Map window. Without a model they take those of the first Animator using the file, else the
   selection's. Both return `{open, path, dirty, valid, problem, externalChange, error, joints}` (`joints` is how many entries the
-  draft lists, unsaved edits included); the first adds `{model, modelError, missing}` (listed joints the model lacks), the second
-  `{source, target, sourceError, targetError}` and, with both models, `{mapped, unmatchedHumanoidBones, warnings}` read from the
-  unsaved pairs. `{"listMatches":true}` adds the automatic matches to the draft and returns
+  draft lists, unsaved edits included); the first adds `{model, modelError, missing, selected}` (`missing`: listed joints the model lacks; `"select":"Spine"` marks a joint in the window), the second
+  `{source, target, sourceError, targetError}` and, with both models, `{mapped, unmatchedHumanoidBones, warnings, clip, clipError}` read from the
+  unsaved pairs. `"clip":"Walk"` plays a clip of the source on both skeletons, retargeted by those pairs. `{"listMatches":true}` adds the automatic matches to the draft and returns
   `listed: {added, pairedElsewhere, overLimit, sharedNames}`. `{"close":true}` discards the draft. Agents edit these files with `asset.write`; a clean draft
   follows reloads and moves. Without the editor, `animator.match_joints {"source":...,"target":...,"jointMap":...}` reads the
   same matching from saved files.

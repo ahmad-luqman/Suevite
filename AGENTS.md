@@ -138,7 +138,8 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   references on rename and prunes dependent edges on deletion. `.banimmask` and `.bjointmap` files share one headless
   `JointAssetDraft<Asset>` (typed, validated by the parser that loads the file) and one `JointAssetPanel<Asset>` (windows that
   show only with a file open, saved through `asset.write`); a preview model belongs to the window, never the file, and defaults
-  to an Animator using the asset. `PropertyAnimationComponent` stores
+  to an Animator using the asset. The skeletons they draw (`SkeletonPreview`) and the scene view's IK limit gizmos share the headless
+  geometry of `Animation/SkeletonShapes`. `PropertyAnimationComponent` stores
   registry-field tracks with normalized keys, each on its entity or a `Target` (`PropertyAnimation::ResolveTarget`): numbers
   (registry-tagged quaternion rotations use slerp) and always-stepped integers, booleans, strings, enums (`Text` keys) and
   asset references (`Asset` keys, which the system's clocks request on creation), top-level or through list elements picked
@@ -162,7 +163,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   the record names the layer. `InverseKinematicsComponent` chains solve in
   `AnimationSystem::LateUpdate` (after physics and OnLateUpdate, before attachments) from `Pose`, never from the last
   solution; the solved joints' local transforms are kept as an overlay so a pose evaluated again that frame (Play in a
-  callback) keeps the IK. Fabrik limits (`ResolveFabrikLimits`, in radians, empty when nothing limits, so a free chain takes the
+  callback) keeps the IK. TwoBone and Fabrik limits (`ResolveIKLimits`, in radians, `Turned` empty when nothing limits, so a free chain takes the
   plain solver) are swing-twist about each joint's rest bone in its own space, measured from its rest rotation, not the
   animation (the solver's shortest-arc turns add no twist, so only a rest frame gives a twist range meaning). `LimitedFabrik`
   places bones backward against the next joint's cone and forward in rotations, limiting each joint; coordinate-descent sweeps
@@ -183,7 +184,8 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   nearest 32, the character's own bodies skipped through `FindCharacter`, as for IK foot rays, seen through the chain's
   `Layer` and the collision matrix) gathered; `Continuous` chains then sweep each point's move (`PhysicsShapeSnapshot::Sweep`, a Jolt
   shape cast, against bodies; sphere tracing, `SweepShape`, against colliders). The edit preview swings springs too, with
-  `CollidePhysics` against the scene's static bodies:
+  `CollidePhysics` against the scene's static bodies and the kinematic ones nothing moves (`StaysInPlace`; what makes entities
+  move belongs there too, as in `ProbeBaker`'s `IsMoving`):
   `StaticPhysicsShapes` builds them from the components (`BuildColliderShape`) with no world, which would write `BodyRecord`s
   into the edit registry, and yields the same snapshots (`PhysicsShapeSnapshot::FromCandidates`). Ground chains stand on the same
   bodies in the preview through its `RaycastAll` (the one refresh per update lives in `LateUpdate`).
@@ -198,8 +200,8 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   decomposition, from clips sampled with the portable `Math::Slerp`; a `Bones` entry's `MotorStrength` scales its joint's
   limit); a rig never powered never touches its motors, and motor and balance settings never rebuild
   (`RagdollNeedsRebuild`). A `KinematicRoot` rig keeps the entity's body or character, root motion and IK: `RagdollOwnsRoot`, not
-  `HasRagdollPose`, is what makes animation yield. Its root part is a kinematic body moved each fixed step
-  (`FollowRagdollRoot`, after characters move, dividing the frame's animated move among its steps) and a jump faster than
+  `HasRagdollPose`, is what makes animation yield. Its root part, and those of `Bones` entries with `Kinematic`, are kinematic bodies moved each fixed step
+  (`FollowRagdollParts`, after characters move, dividing the frame's animated move among its steps) and a jump faster than
   `RagdollRootMaxSpeed`, whatever made it, carries the whole rig (`IsRagdollTeleport`). The overlay leaves the root to the
   animation and places limbs relative to the root body, so a frame without a fixed step does not tear them. The passes
   solve IK, ragdoll, springs, with `Finish` still applying IK, springs, ragdoll: a chain on the rig's joints below its root
@@ -212,7 +214,9 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   about the center of mass, a capped upward push toward the animated `StandHeight`, and a brake, relative to the supporting
   body, for the grip the lift took off the feet, gated on `FindRagdollSupport` (a rig's parts report their contact normals every step,
   `BodyMaterial::TracksContacts`: a wall is no support, nor ground that tilted past 60 degrees) and `BalanceMaxTilt`. It uses no angles, so it needs no libm: only Jolt's math and `DecomposeRagdollTransform`, as
-  its forces reach the determinism hashes. Recovery
+  its forces reach the determinism hashes. Stepping (`StepRagdollFoot`, `StepDistance`) moves no foot by force: the leg's own motors are
+  aimed with a two-bone solve (`AimRagdollLeg`, square roots only) at a point on the way to under where the center of mass comes to
+  rest, while the other legs hold their feet, and the lift is capped below the rig's weight so that it cannot leave the ground. Recovery
   removes the bodies, optionally starts a get-up clip, and blends local transforms from the frozen pose; gameplay
   supplies the height when recovering onto a different ground level, and a `KinematicRoot` entity stays where it is. Positive uniform transforms are required.
   `scene.hash` includes physical joints and recovery weight; saves/copies contain configuration only. Ragdoll TRS
