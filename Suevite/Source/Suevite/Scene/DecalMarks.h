@@ -36,8 +36,12 @@ namespace Suevite {
 		// Whether a mark on this entity must be its child to stay in place on it.
 		static bool Moves(Entity entity);
 
-		// Takes over an entity with a Decal component.
-		void Add(Scene& scene, Entity decal, Settings settings);
+		// Makes a mark without a parent move with `target`, keeping its place, turn and size. Below an uneven scale, which would shear
+		// a turned child, an entity between the two undoes the scale: that is returned, for Add. Does nothing on a scale of 0.
+		static Entity Attach(Scene& scene, Entity decal, Entity target);
+
+		// Takes over an entity with a Decal component, and the mount that Attach returned for it.
+		void Add(Scene& scene, Entity decal, Settings settings, Entity mount = {});
 		void Update(Scene& scene, float deltaTime);
 		void Clear() { m_Marks.clear(); }
 
@@ -47,11 +51,17 @@ namespace Suevite {
 		struct Mark
 		{
 			UUID Entity = 0;
+			// 0: none.
+			UUID Mount = 0;
 			Settings Options;
 			float Age = 0.0f;
 			// When the fade began.
 			float Opacity = -1.0f;
 		};
+		static void Destroy(Scene& scene, const Mark& mark);
+		// Whether it is no longer a mark: destroyed, with what it was on or by a script, or made something else, which is left alone.
+		static bool IsReleased(Scene& scene, const Mark& mark);
+
 		// Oldest first.
 		std::vector<Mark> m_Marks;
 	};

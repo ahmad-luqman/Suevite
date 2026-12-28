@@ -1319,10 +1319,11 @@ namespace Suevite {
 					activeScene.DestroyEntity(decal);
 					throw std::runtime_error("Scene.AddDecal: " + error);
 				}
+				Entity mount;
 				// One whose entity is gone since the hit stays where it is.
 				if (const Entity parent = request.Target.Resolve(); parent && request.Attach.value_or(DecalMarks::Moves(parent)))
-					activeScene.SetParent(decal, parent, true);
-				context.Host->GetMarks().Add(activeScene, decal, request.Settings);
+					mount = DecalMarks::Attach(activeScene, decal, parent);
+				context.Host->GetMarks().Add(activeScene, decal, request.Settings, mount);
 				return MakeEntity(state, context, decal);
 			};
 			scene["Destroy"] = [&context](const ScriptEntity& entity) {
