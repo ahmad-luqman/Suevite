@@ -365,6 +365,55 @@ TEST_SUITE("Network corrections")
 		CHECK(DecodeState(sender.Build(ReplicationWorld{}, 0, 100000)).Despawns.size() == 1);
 	}
 
+	TEST_CASE("ReplicationSender::Forget still tells the receiver when the entity goes before it is spawned again")
+	{
+		ReplicationSender sender;
+		const auto build = [&](const ReplicationWorld& world) { return DecodeState(sender.Build(world, 0, 100000)); };
+		REQUIRE(build(SpawnWorld({ TransformEntity(100, 1) })).Spawns.size() == 1);
+		REQUIRE(sender.Acknowledge(1));
+		sender.Forget(100);
+		// Until it is acknowledged, as any despawn.
+		REQUIRE(build(ReplicationWorld{}).Despawns == std::vector<UUID>{ 100 });
+		const NetState again = build(ReplicationWorld{});
+		CHECK(again.Despawns == std::vector<UUID>{ 100 });
+		REQUIRE(sender.Acknowledge(again.Sequence));
+		CHECK(build(ReplicationWorld{}).Despawns.empty());
+		// Then a new entity may have the ID.
+		CHECK(build(SpawnWorld({ TransformEntity(100, 2) })).Spawns.size() == 1);
+	}
+
+	TEST_CASE("Entities that the host removes just as they are asked for do not stay on the client's list")
+	{
+		Session session({ .Latency = 0.05f }, { .MaxBytesPerSecond = 1024 * 1024 });
+		// Enough to fill the list if each round left its share, with one more entity behind them all.
+		constexpr uint64_t Rounds = 32;
+		constexpr uint64_t Share = NetProtocol::MaxMissingEntities / Rounds;
+		constexpr uint64_t Door = 1000 + Rounds * Share;
+		Scene& host = session.StartHost([](Scene& scene) {
+			for (uint64_t id = 1000; id <= Door; id++)
+				CreateNetworked(scene, "Coin", id);
+		});
+		Scene& client = session.AddClient();
+		REQUIRE(session.RunUntil([&] { return session.ClientNetwork(0).GetRemoteEntityCount() == Door - 999; }, 200));
+		session.Run(20);
+		for (uint64_t id = 1000; id < Door; id++)
+			client.DestroyEntity(client.GetEntityByUUID(id));
+		// The requests reach the host around here: a share goes in each frame before, while and after they do.
+		session.Run(static_cast<int>(NetworkSystem::MissingEntitySeconds / Step) - 8);
+		for (uint64_t id = 1000; id < Door; id++)
+		{
+			host.DestroyEntity(host.GetEntityByUUID(id));
+			if ((id - 999) % Share == 0)
+				session.Run(1);
+		}
+		session.Run(60);
+		CHECK(session.ClientNetwork(0).GetRemoteEntityCount() == 1);
+		client.DestroyEntity(client.GetEntityByUUID(Door));
+		session.Run(5);
+		REQUIRE_FALSE(Has(client, Door));
+		CHECK(session.RunUntil([&] { return Has(client, Door); }, 150));
+	}
+
 	TEST_CASE("NetProtocol: missing entities and predicted scales, and their bounds")
 	{
 		std::string error;
