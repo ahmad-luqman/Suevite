@@ -127,9 +127,10 @@ namespace Suevite {
 			if (!component.Enabled || component.Opacity <= 0.0f || !ValidateDecal(component).empty())
 				continue;
 			const glm::mat4 world = scene.GetWorldTransform(entity);
-			const auto frame = GetVolumeFrame(world);
-			if (!frame)
+			const auto placement = GetVolumeFrame(world);
+			if (!placement)
 				continue;
+			const glm::mat4& frame = *placement;
 			const auto map = [&](const std::string& key) { return key.empty() ? nullptr : resolve(key); };
 			PlacedDecal decal;
 			decal.Albedo = map(component.AlbedoMap);
@@ -142,14 +143,14 @@ namespace Suevite {
 			decal.Priority = component.Priority;
 			decal.DrawDistance = component.DrawDistance;
 			GpuDecal& data = decal.Data;
-			data.Center = (*frame)[3];
+			data.Center = frame[3];
 			bool degenerate = false;
 			for (glm::length_t axis = 0; axis < 3; axis++)
 			{
 				const float half = component.Size[axis] * glm::length(glm::vec3(world[axis])) * 0.5f;
 				const float inverse = 1.0f / (half * half);
 				degenerate |= !std::isfinite(half) || !std::isfinite(inverse) || inverse <= 0.0f;
-				data.Axes[static_cast<size_t>(axis)] = glm::vec4(glm::vec3((*frame)[axis]) * half, inverse);
+				data.Axes[static_cast<size_t>(axis)] = glm::vec4(glm::vec3(frame[axis]) * half, inverse);
 			}
 			if (degenerate)
 				continue;
