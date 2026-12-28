@@ -5,6 +5,7 @@
 #include "Suevite/Math/Math.h"
 #include "Suevite/Physics/ColliderShapes.h"
 #include "Suevite/Physics/JoltUtils.h"
+#include "Suevite/Physics/MeshShapeCache.h"
 #include "Suevite/Physics/PhysicsShapeSnapshotImpl.h"
 #include "Suevite/Physics/WarningLog.h"
 #include "Suevite/Scene/Components.h"
@@ -44,6 +45,7 @@ namespace Suevite {
 			// The mesh's asset: a reloaded one cooks a new shape, and one that went away fails to.
 			std::weak_ptr<MeshSource> MeshAsset;
 			bool HasMeshAsset = false;
+			uint64_t MeshHash = 0;
 			// The layer's name, and what the project's layers make of it.
 			std::string Layer;
 			std::optional<uint32_t> LayerIndex;
@@ -77,9 +79,6 @@ namespace Suevite {
 			{
 				const uint32_t index = built.BorrowedMesh ? built.BorrowedMesh->second : built.MeshCollider->MeshIndex;
 				add({ 4.0f, static_cast<float>(index), built.MeshCollider->Convex ? 1.0f : 0.0f });
-				// Not the mesh's name, which a move changes.
-				if (const Ref<MeshSource> mesh = built.MeshAsset.lock())
-					add({ static_cast<float>(mesh->Vertices.size()), static_cast<float>(mesh->Indices.size()) });
 			}
 			add({ built.Scale.x, built.Scale.y, built.Scale.z });
 			return values;
@@ -238,6 +237,8 @@ namespace Suevite {
 				body.Built = { .Box = Copy(box), .Sphere = Copy(sphere), .Capsule = Copy(capsule), .MeshCollider = Copy(mesh), .BorrowedMesh = borrowed, .MeshAsset = asset, .HasMeshAsset = asset != nullptr, .Layer = rigidBody.Layer, .LayerIndex = layer, .Scale = scale };
 				std::vector<std::string> warnings;
 				body.Shape = BuildColliderShape(entity, scale, 1.0f, nullptr, false, true, warnings).Shape;
+				if (mesh)
+					body.Built.MeshHash = GetMeshShapeHash(meshKey, borrowed ? borrowed->second : mesh->MeshIndex, mesh->Convex);
 				// An unknown layer plays on Default, as a body's does.
 				if (!layer)
 					warnings.push_back("unknown physics layer '" + rigidBody.Layer + "', using Default");
@@ -322,6 +323,10 @@ namespace Suevite {
 			const auto hash = [&](float value, float steps) { hashed.push_back(static_cast<int32_t>(std::lround(std::clamp(value * steps, -2.0e9f, 2.0e9f)))); };
 			for (const float value : DescribeColliders(body.Built))
 				hash(value, 256.0f);
+			// Not the mesh's name, which a move changes.
+			if (body.Built.MeshCollider)
+				for (const int shift : { 0, 32 })
+					hashed.push_back(static_cast<int32_t>(static_cast<uint32_t>(body.Built.MeshHash >> shift)));
 			const JPH::RMat44 placed = body.Placed.GetWorldTransform();
 			const glm::mat4 local = toFrame * glm::mat4(glm::vec4(FromJolt(placed.GetAxisX()), 0.0f), glm::vec4(FromJolt(placed.GetAxisY()), 0.0f), glm::vec4(FromJolt(placed.GetAxisZ()), 0.0f), glm::vec4(FromJolt(placed.GetTranslation()), 1.0f));
 			for (glm::length_t axis = 0; axis < 3; axis++)

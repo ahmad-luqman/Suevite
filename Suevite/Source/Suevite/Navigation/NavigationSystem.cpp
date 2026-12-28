@@ -154,9 +154,33 @@ namespace Suevite {
 	NavigationSystem::NavigationSystem(Scene& scene)
 		: m_Scene(scene)
 	{
+		m_Scene.GetRegistry().on_destroy<NavAgentComponent>().connect<&NavigationSystem::OnAgentDestroy>(*this);
+		m_Scene.GetRegistry().on_destroy<NavMeshComponent>().connect<&NavigationSystem::OnMeshDestroy>(*this);
 	}
 
-	NavigationSystem::~NavigationSystem() = default;
+	NavigationSystem::~NavigationSystem()
+	{
+		m_Scene.GetRegistry().on_destroy<NavAgentComponent>().disconnect<&NavigationSystem::OnAgentDestroy>(*this);
+		m_Scene.GetRegistry().on_destroy<NavMeshComponent>().disconnect<&NavigationSystem::OnMeshDestroy>(*this);
+	}
+
+	// At once rather than in the next update: a reloaded scene has the same UUIDs by then.
+	void NavigationSystem::OnAgentDestroy(entt::registry& registry, entt::entity handle)
+	{
+		const auto* id = registry.try_get<IDComponent>(handle);
+		const auto found = id ? m_Agents.find(id->ID) : m_Agents.end();
+		if (found == m_Agents.end())
+			return;
+		Halt(Entity(handle, &m_Scene), *found->second);
+		Remove(*found->second);
+		m_Agents.erase(found);
+	}
+
+	void NavigationSystem::OnMeshDestroy(entt::registry& registry, entt::entity handle)
+	{
+		if (const auto* id = registry.try_get<IDComponent>(handle))
+			m_Meshes.ClearMesh(id->ID);
+	}
 
 	NavigationSystem::Agent& NavigationSystem::GetAgent(Entity entity)
 	{

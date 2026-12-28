@@ -5,6 +5,7 @@
 #include "Suevite/Core/Base.h"
 #include "Suevite/Core/UUID.h"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <map>
@@ -69,7 +70,7 @@ namespace Suevite {
 
 		// The meshes as of now, for queries of scripts, which may just have made or moved one.
 		const NavMeshSet& GetMeshes();
-		// Bakes the entity's NavMesh from the colliders as they are now and uses it until the scene stops. Waits for it.
+		// Bakes the entity's NavMesh from the colliders as they are now and uses it as long as the component lives. Waits for it.
 		bool Bake(Entity entity, std::string& outError);
 		// Draws the meshes and the agents' ways this frame.
 		void DrawDebug();
@@ -84,6 +85,8 @@ namespace Suevite {
 		// Puts the agent on the mesh it stands on, or finds that there is none.
 		bool Place(Entity entity, Agent& agent, const glm::vec3& feet);
 		void Remove(Agent& agent);
+		void OnAgentDestroy(entt::registry& registry, entt::entity handle);
+		void OnMeshDestroy(entt::registry& registry, entt::entity handle);
 		void RequestDestination(Agent& agent);
 		void UpdateState(Agent& agent, float deltaTime);
 		void Halt(Entity entity, Agent& agent);

@@ -55,6 +55,8 @@ namespace Suevite {
 		void Refresh(Scene& scene);
 		// Uses this mesh for the entity instead of the one its component names, from the next Refresh.
 		void SetMesh(UUID entity, Ref<const NavMeshData> mesh);
+		// Goes back to the one its component names.
+		void ClearMesh(UUID entity);
 		// By UUID.
 		const std::vector<Mesh>& GetMeshes() const { return m_Meshes; }
 

@@ -16,9 +16,12 @@
 #include <Suevite/Scene/Components.h>
 #include <Suevite/Scene/Entity.h>
 #include <Suevite/Scene/Scene.h>
+#include <Suevite/Scene/SceneSerializer.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -295,6 +298,53 @@ TEST_SUITE("NavMeshBaker")
 		CHECK(mesh->Size == glm::vec3(10.0f, 2.0f, 5.0f));
 		// The ground goes on past the box, so no edge is kept clear of.
 		CHECK(mesh->GetArea() == doctest::Approx(50.0f).epsilon(0.05));
+	}
+
+	TEST_CASE("Editing a collision mesh makes the bake out of date")
+	{
+		TempProject project("NavigationMeshEdit");
+		// A square of ground whose last corner is at this height.
+		const auto write = [&](const std::string& path, float height, std::array<uint16_t, 6> indices) {
+			const float positions[12] = { -5, 0, -5, -5, 0, 5, 5, 0, 5, 5, height, -5 };
+			std::string buffer(reinterpret_cast<const char*>(positions), sizeof(positions));
+			buffer.append(reinterpret_cast<const char*>(indices.data()), sizeof(indices));
+			const nlohmann::json gltf = {
+				{ "asset", { { "version", "2.0" } } },
+				{ "buffers", { { { "byteLength", buffer.size() }, { "uri", "data:application/octet-stream;base64," + SueviteTest::Base64(buffer.data(), buffer.size()) } } } },
+				{ "bufferViews", { { { "buffer", 0 }, { "byteOffset", 0 }, { "byteLength", 48 } }, { { "buffer", 0 }, { "byteOffset", 48 }, { "byteLength", 12 } } } },
+				{ "accessors", { { { "bufferView", 0 }, { "componentType", 5126 }, { "count", 4 }, { "type", "VEC3" }, { "min", { -5, 0, -5 } }, { "max", { 5, height, 5 } } }, { { "bufferView", 1 }, { "componentType", 5123 }, { "count", 6 }, { "type", "SCALAR" } } } },
+				{ "meshes", { { { "primitives", { { { "attributes", { { "POSITION", 0 } } }, { "indices", 1 } } } } } } },
+				{ "nodes", { { { "mesh", 0 } } } },
+				{ "scenes", { { { "nodes", { 0 } } } } },
+				{ "scene", 0 },
+			};
+			project.WriteFile(path, gltf.dump());
+			AssetManager::Reload(path);
+		};
+		const std::string path = "Assets/Models/Ground.gltf";
+		write(path, 0.0f, { 0, 1, 2, 0, 2, 3 });
+		Scene scene;
+		Entity ground = scene.CreateEntity("Ground");
+		ground.AddComponent<RigidBodyComponent>();
+		auto& collider = ground.AddComponent<MeshColliderComponent>();
+		collider.Mesh = path;
+		Entity entity = scene.CreateEntity("Mesh");
+		entity.AddComponent<NavMeshComponent>().Size = { 20.0f, 6.0f, 20.0f };
+		std::string error;
+		const auto mesh = BakeNavMesh(scene, entity, error);
+		REQUIRE_MESSAGE(mesh, error);
+		const auto problem = [&]() {
+			StaticPhysicsShapes shapes(scene);
+			shapes.Refresh();
+			return DescribeNavMeshProblem(entity, mesh.get(), &shapes);
+		};
+		CHECK(problem() == "");
+		write(path, 2.0f, { 0, 1, 2, 0, 2, 3 });
+		CHECK(Contains(problem(), "out of date"));
+		// Neither the name nor the order of triangles and corners is a change.
+		collider.Mesh = "Assets/Models/Moved.gltf";
+		write(collider.Mesh, 0.0f, { 2, 3, 0, 1, 2, 0 });
+		CHECK(problem() == "");
 	}
 
 	TEST_CASE("What cannot be baked says why")
@@ -1022,6 +1072,43 @@ TEST_SUITE("NavigationSystem")
 			level.Run(6.0f, step);
 			CHECK(level.StateOf(agent) == NavAgentState::Arrived);
 		}
+	}
+
+	TEST_CASE("An agent and a baked mesh end with their components")
+	{
+		TempProject project("NavigationReload");
+		Level level;
+		level.AddAgent("Agent", { -5.0f, 0.0f, 0.0f });
+		const std::string path = "Assets/Scenes/Level.bscene";
+		project.WriteFile(path, SceneSerializer::SerializeScene(level.World).dump());
+		level.World.OnRuntimeStart();
+		NavigationSystem& navigation = *level.World.GetNavigationSystem();
+		std::string error;
+		REQUIRE_MESSAGE(navigation.Bake(level.Mesh, error), error);
+		Entity agent = level.World.FindEntityByName("Agent");
+		navigation.SetDestination(agent, { 5.0f, 0.0f, 0.0f });
+		level.Run(0.5f);
+		REQUIRE(navigation.GetStatus(agent).State == NavAgentState::Moving);
+
+		// Taken off and put back between two updates.
+		agent.RemoveComponent<NavAgentComponent>();
+		agent.AddComponent<NavAgentComponent>();
+		CHECK(navigation.GetStatus(agent).State == NavAgentState::Idle);
+		const glm::vec3 stopped = agent.GetTransform().Translation;
+		level.Run(0.5f);
+		CHECK(LevelDistance(agent.GetTransform().Translation, stopped) < 0.01f);
+
+		// The same scene again has the same UUIDs.
+		navigation.SetDestination(agent, { 5.0f, 0.0f, 0.0f });
+		level.Run(0.5f);
+		REQUIRE_MESSAGE(level.World.RequestLoad(path, error), error);
+		level.Run(0.5f);
+		agent = level.World.FindEntityByName("Agent");
+		REQUIRE(agent);
+		CHECK_FALSE(navigation.GetStatus(agent).Destination);
+		CHECK(LevelDistance(agent.GetTransform().Translation, { -5.0f, 0.0f, 0.0f }) < 0.01f);
+		CHECK(navigation.GetMeshes().GetMeshes().empty());
+		level.World.OnRuntimeStop();
 	}
 
 	TEST_CASE("A script can tear a wall down and bake in the same frame")

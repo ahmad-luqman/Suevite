@@ -20,6 +20,9 @@ namespace Suevite::PhysicsInternal {
 	JPH::Ref<JPH::Shape> GetMeshShape(const std::string& key, uint32_t meshIndex, bool convex, std::string& outError);
 	// How many shapes have been cooked so far (tests use it to check the cache).
 	uint64_t GetMeshShapeCookCount();
+	// What the triangles of a shape that GetMeshShape made are, whatever their order and the asset's name; 0 without one. The same
+	// on every platform.
+	uint64_t GetMeshShapeHash(const std::string& key, uint32_t meshIndex, bool convex);
 	// Drops every cached shape; shapes still used by a body stay alive through that body.
 	void ClearMeshShapeCache();
 
