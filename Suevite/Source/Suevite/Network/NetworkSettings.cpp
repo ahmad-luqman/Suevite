@@ -71,7 +71,7 @@ namespace Suevite {
 
 	nlohmann::json NetworkSettings::ToJson() const
 	{
-		return { { "Port", Port }, { "MaxClients", MaxClients }, { "TickRate", TickRate }, { "MaxBytesPerSecond", MaxBytesPerSecond }, { "TimeoutSeconds", TimeoutSeconds }, { "InterpolationDelay", InterpolationDelay }, { "MaxMessagesPerSecond", MaxMessagesPerSecond }, { "ReconnectSeconds", ReconnectSeconds } };
+		return { { "Port", Port }, { "MaxClients", MaxClients }, { "TickRate", TickRate }, { "MaxBytesPerSecond", MaxBytesPerSecond }, { "TimeoutSeconds", TimeoutSeconds }, { "InterpolationDelay", InterpolationDelay }, { "MaxMessagesPerSecond", MaxMessagesPerSecond }, { "ReconnectSeconds", ReconnectSeconds }, { "CorrectionSmoothing", CorrectionSmoothing } };
 	}
 
 	std::string NetworkSettings::Validate() const
@@ -93,6 +93,8 @@ namespace Suevite {
 			return fmt::format("Network.MaxMessagesPerSecond must be an integer in [1, {}]", MaxMessagesPerSecondLimit);
 		if (!(ReconnectSeconds >= 0.0f && ReconnectSeconds <= MaxReconnectSeconds))
 			return fmt::format("Network.ReconnectSeconds must be a number in [0, {}]", MaxReconnectSeconds);
+		if (!(CorrectionSmoothing >= 0.0f && CorrectionSmoothing <= MaxCorrectionSmoothing))
+			return fmt::format("Network.CorrectionSmoothing must be a number in [0, {}]", MaxCorrectionSmoothing);
 		return {};
 	}
 
@@ -103,11 +105,11 @@ namespace Suevite {
 			outError = "Network must be an object";
 			return std::nullopt;
 		}
-		if (!RejectUnknownKeys(data, { "Port", "MaxClients", "TickRate", "MaxBytesPerSecond", "TimeoutSeconds", "InterpolationDelay", "MaxMessagesPerSecond", "ReconnectSeconds" }, "Network", outError))
+		if (!RejectUnknownKeys(data, { "Port", "MaxClients", "TickRate", "MaxBytesPerSecond", "TimeoutSeconds", "InterpolationDelay", "MaxMessagesPerSecond", "ReconnectSeconds", "CorrectionSmoothing" }, "Network", outError))
 			return std::nullopt;
 		NetworkSettings settings;
 		uint32_t port = settings.Port;
-		if (!ReadInteger(data, "Port", port, outError) || !ReadInteger(data, "MaxClients", settings.MaxClients, outError) || !ReadInteger(data, "MaxBytesPerSecond", settings.MaxBytesPerSecond, outError) || !ReadNumber(data, "TickRate", settings.TickRate, outError) || !ReadNumber(data, "TimeoutSeconds", settings.TimeoutSeconds, outError) || !ReadNumber(data, "InterpolationDelay", settings.InterpolationDelay, outError) || !ReadInteger(data, "MaxMessagesPerSecond", settings.MaxMessagesPerSecond, outError) || !ReadNumber(data, "ReconnectSeconds", settings.ReconnectSeconds, outError))
+		if (!ReadInteger(data, "Port", port, outError) || !ReadInteger(data, "MaxClients", settings.MaxClients, outError) || !ReadInteger(data, "MaxBytesPerSecond", settings.MaxBytesPerSecond, outError) || !ReadNumber(data, "TickRate", settings.TickRate, outError) || !ReadNumber(data, "TimeoutSeconds", settings.TimeoutSeconds, outError) || !ReadNumber(data, "InterpolationDelay", settings.InterpolationDelay, outError) || !ReadInteger(data, "MaxMessagesPerSecond", settings.MaxMessagesPerSecond, outError) || !ReadNumber(data, "ReconnectSeconds", settings.ReconnectSeconds, outError) || !ReadNumber(data, "CorrectionSmoothing", settings.CorrectionSmoothing, outError))
 			return std::nullopt;
 		if (port > 65535)
 		{

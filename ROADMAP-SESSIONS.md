@@ -56,6 +56,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 43 | **Reflection probes and SSR** ✅ | Box-projected cubemap probes captured in the editor, then screen-space reflections (L) | Shipped in [PR #125](https://github.com/ahmad-luqman/Suevite/pull/125): `ReflectionProbe`s pictured by `lighting.bake` with the baked indirect light, and `PostProcess.SSREnabled` tracing the picture's depths without history, falling back to them ([Docs/Rendering.md](Docs/Rendering.md#reflection-probes)). |
 | 44 | **Navigation** ✅ | Recast/Detour behind a component: navmesh baking in the editor and through automation, agents with avoidance, Lua path queries, debug drawing (L) | Shipped in [PR #126](https://github.com/ahmad-luqman/Suevite/pull/126): `NavMesh`es baked from static colliders (`navigation.bake`, or Lua for built levels) into a checked file, and `NavAgent`s walking on them through characters or by themselves ([Docs/Navigation.md](Docs/Navigation.md)). |
 | 45 | **Character follow-ups** ✅ | IK and retargeting follow-ups III (S); spring bone follow-ups III (S); powered ragdoll follow-ups II (M) | Shipped in [PR #127](https://github.com/ahmad-luqman/Suevite/pull/127): joint limits for `TwoBone` chains and end joints with viewport gizmos, skeleton pictures in the mask and joint map windows, `WholeBones` springs, still kinematic bodies in the edit preview, ragdolls that step to keep their balance and several kinematic joints. |
+| 46 | **Networking session gaps** ✅ | Scene changes with every client and reconnecting as the same peer (M); smooth corrections, entities a client destroyed, the owner's speed limit and scale (S) | Shipped in two PRs, [PR #128](https://github.com/ahmad-luqman/Suevite/pull/128) and [PR #129](https://github.com/ahmad-luqman/Suevite/pull/129): `Scene.Load` on the host takes the clients along, a token brings a client back as the peer it was, and corrected characters glide ([Docs/Networking.md](Docs/Networking.md)). |
 
 ## Status (28 December 2026)
 
@@ -73,7 +74,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
   the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** the networking session gaps, or a session from the list below.
+- **Next:** a session from the list below.
 
 ## Later (one session each)
 

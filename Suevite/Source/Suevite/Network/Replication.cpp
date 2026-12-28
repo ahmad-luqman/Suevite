@@ -377,6 +377,14 @@ namespace Suevite {
 		m_Deferred = 0;
 	}
 
+	void ReplicationSender::Forget(UUID entity)
+	{
+		// Updates of it still in flight may be acknowledged later: the spawn, sent after them, is acknowledged after them too
+		// and replaces every value they left in the new track.
+		if (const auto it = m_Entities.find(entity); it != m_Entities.end() && it->second.Known && it->second.DespawnSent == 0)
+			m_Entities.erase(it);
+	}
+
 	size_t ReplicationSender::GetKnownEntityCount() const
 	{
 		return static_cast<size_t>(std::ranges::count_if(m_Entities, [](const auto& entry) { return entry.second.Known && entry.second.DespawnSent == 0; }));

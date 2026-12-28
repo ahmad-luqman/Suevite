@@ -1010,13 +1010,19 @@ namespace Suevite {
 
 	Scene::ShownPoses::ShownPoses(Scene& scene)
 		: m_Physics(scene.m_InterpolatePhysics ? scene.m_PhysicsWorld.get() : nullptr)
+		, m_Network(scene.m_NetworkSystem.get())
 	{
 		if (m_Physics)
 			m_Physics->ShowInterpolatedPoses();
+		if (m_Network)
+			m_Network->ShowCorrections();
 	}
 
 	Scene::ShownPoses::~ShownPoses()
 	{
+		// The other way around: each puts back what it found.
+		if (m_Network)
+			m_Network->HideCorrections();
 		if (m_Physics)
 			m_Physics->HideInterpolatedPoses();
 	}

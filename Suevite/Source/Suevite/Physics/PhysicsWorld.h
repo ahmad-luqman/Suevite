@@ -10,6 +10,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -304,9 +305,10 @@ namespace Suevite {
 		uint32_t GetCharacterCount() const;
 		// Network prediction. While recording, every fixed step a character takes in Step appends what it walked with
 		// (CharacterInput) until TakeCharacterInputs drains them; a driven character records nothing. Turning it off drops
-		// what was not taken.
-		void SetCharacterInputRecording(Entity entity, bool recording);
-		std::vector<CharacterInput> TakeCharacterInputs(Entity entity);
+		// what was not taken. While it is on, Step moves the character no faster than maxSpeed (the length of the velocity it
+		// walks with, vertical included), as the host will: `fastest` is the highest speed asked for since the last take.
+		void SetCharacterInputRecording(Entity entity, bool recording, float maxSpeed = std::numeric_limits<float>::infinity());
+		std::vector<CharacterInput> TakeCharacterInputs(Entity entity, float* fastest = nullptr);
 		// Moves the character one fixed step now, as Step would with that Move velocity and no root motion, turned to the
 		// input's rotation, and writes its pose: the host applying a client's inputs, a client replaying its own after a
 		// correction. Works on driven characters too. False, doing nothing, without a character, for a non-finite input or a

@@ -373,8 +373,11 @@ peer ID (`Network.ReconnectSeconds`), so nothing may assume that a peer ID appea
   `MaxMessagesPerSecond`, and a client keeps them in order behind an RPC waiting for its entity. A client shows remote transforms `InterpolationDelay`
   behind the snapshots' host clock (absent fields are held as of the previous snapshot; a local edit stops a track). A
   `Predicted` character moves on its owning client from recorded `CharacterInput`s (`PhysicsWorld` input recording), which
-  the host applies with `StepCharacter` (credited by its own fixed steps, clamped to `Networked.MaxInputSpeed`; a silent
-  owner's character is stepped without inputs) and the client replays from the host's `CharacterState` in each snapshot. A host records networked bodies' poses per tick for `RaycastAt` (lag compensation,
+  the host applies with `StepCharacter` (credited by its own fixed steps, clamped to `Networked.MaxInputSpeed`, as the owner's own
+  recorded steps are; a silent owner's character is stepped without inputs) and the client replays from the host's
+  `CharacterState` in each snapshot. A correction moves the simulation at once; its fading rest (`PredictedCharacter::Offset`) is
+  added only inside `Scene::ShownPoses`, which on a client therefore matters without `InterpolatePhysics`, too. What a client's
+  script destroyed goes into its updates (`NetStateExtras::Missing`), and `ReplicationSender::Forget` makes the host spawn it again. A host records networked bodies' poses per tick for `RaycastAt` (lag compensation,
   `PhysicsWorld::RaycastWithPoses`, which casts against stored poses rather than moving bodies). `AutomationSession` hosts
   in-process clients (`net.*`), stepped before the play scene, with game input muted for all but `net.focus`'s peer
   (`Input::SetGameMuted`, which, unlike focus, blocks nothing). See `Docs/Networking.md`.

@@ -41,6 +41,7 @@ The project file's `Network` object (also `project.set {"network": {...}}`) hold
 | `TimeoutSeconds` | 10 | A connection that hears nothing for this long ends (`Timeout`); a handshake not finished by then ends with `HandshakeTimeout`. |
 | `InterpolationDelay` | 0.1 | Seconds (0 to 1) a client shows the entities it does not decide behind its estimate of the host's clock (`Network.GetTime`; the moment it shows is `Network.GetViewTime`), moving them smoothly between snapshots; 0 shows each snapshot as it arrives. A client uses its own project's. |
 | `ReconnectSeconds` | 120 | Seconds (0 to 86,400) after its connection ended that a client may come back as the same peer (see Coming back); 0: never. |
+| `CorrectionSmoothing` | 0.1 | Seconds (0 to 1) a client shows a corrected predicted character on its way to the right place (see Prediction); 0 shows it there at once. A client uses its own project's. |
 | `MaxMessagesPerSecond` | 120 | Script messages and RPCs each connection may send per second and direction; a host hands a client's to scripts at this rate and disconnects a client that keeps sending faster. |
 
 ## Connections
@@ -174,6 +175,11 @@ runtime entity UUIDs come from a stream of their own (the session seed mixed wit
 streams practically never meet, and a spawn whose ID a client's own runtime entity happens to hold takes that entity
 over.
 
+What exists is the host's to decide: a networked entity that a client's script destroys, one the client owns included, comes
+back. After a second without it the client asks the host, which spawns it again as it is then, with what is under it. A
+client may therefore remove a pickup at once when its player takes it: when the host does the same within that second, it
+stays gone. Descendants that are not networked belong to the spawn, so one of those destroyed alone does not come back.
+
 ### Changing scenes
 
 `Scene.Load` on the host takes every client along. The host switches at the end of the frame, as without a session, and
@@ -204,8 +210,6 @@ and the summary a `--frames` run logs) count rejected values and records separat
 
 Current limits, each planned for a later session:
 
-- A client should not destroy networked entities: one a client destroys stays gone until the host despawns and spawns it
-  again (an acknowledged spawn is never resent).
 - No protection against connection floods: connections that never finish the handshake hold transport slots until
   `TimeoutSeconds`.
 - IPv4 only.
@@ -254,8 +258,8 @@ The host trusts what an input asks for only so far:
   sending inputs faster than real time waits and moves no faster.
 - No faster than `Networked.MaxInputSpeed`, the length of the whole velocity, vertical included: set it to the fastest
   velocity a step asks for (`sqrt(run^2 + jump^2)` when the character can jump while running), and a modified client runs
-  and jumps no faster. The owner sends and replays its inputs with the same clamp (only its own step of a faster `Move`
-  is corrected), from the value its spawn carried: the field is not replicated afterwards, so set it before the entity is
+  and jumps no faster. The owner's own steps keep to the same limit, so a faster `Move` needs no correction (it is logged
+  once), from the value its spawn carried: the field is not replicated afterwards, so set it before the entity is
   networked. A velocity above 1,000 m/s is invalid on the wire.
 - An owner that falls silent for a quarter of a second (half the input room) has its character stepped without inputs
   (gravity still pulls), at most 8 steps a frame, so it does not hang in mid-jump; its inputs, when they come again, follow,
@@ -265,8 +269,13 @@ The host trusts what an input asks for only so far:
 
 Each snapshot to the owner carries the character's state after the newest input the host applied; the client puts the
 character there and replays the inputs since, which leaves it where it already was when nothing disagreed. Where something
-did (a door the host closed, a respawn), the character snaps to the corrected place; `NetworkStatistics::Corrections` counts
-those of more than a centimetre. The host's other clients see the character like any remote entity.
+did (a door the host closed, a push), the simulation is in the corrected place at once, and `NetworkStatistics::Corrections`
+counts those of more than a centimetre. What is drawn follows within `CorrectionSmoothing`: rendering, `OnLateUpdate` and
+everything after it see the character on its way there, while `OnUpdate`, physics and messages to the host see where it is, as with
+`InterpolatePhysics`. A camera that follows the character therefore belongs in `OnLateUpdate` or under the character. A correction of more
+than 3 m is a respawn or a teleport and is shown at once. A new scale of the character on the host reaches its owner with these
+states, too; a scale the owner's scripts gave it stays until the host's changes.
+ The host's other clients see the character like any remote entity.
 
 ## Lag compensation
 
@@ -327,7 +336,7 @@ predicted velocities at most 1,000 m/s and positions within 10,000 km of the ori
 wrapping), and each character appears at most once. The `FuzzNetPacket` target fuzzes the
 decoder, its re-encoding, a live client applying whatever snapshot or script message decodes and a live host applying
 whatever client update or script message decodes, inputs to a predicted character included (`Tests/Fuzz`). The protocol is
-version 3 (`NetProtocol::Version`): older builds' peers are refused with `ProtocolMismatch`.
+version 4 (`NetProtocol::Version`): older builds' peers are refused with `ProtocolMismatch`.
 
 ## Testing
 
@@ -335,6 +344,6 @@ version 3 (`NetProtocol::Version`): older builds' peers are refused with `Protoc
 the wall clock and seeded, so a fixed-timestep test replays exactly. `Tests/Source/NetworkTests.cpp` runs a host and
 several clients in one process over it, covering spawns, updates, despawns, ownership, refusals, timeouts, a lossy
 reordering link, the bandwidth budget and kinematic driving; `NetworkSceneTests.cpp` covers scene changes and clients that
-come back; `NetworkGameplayTests.cpp` covers script messages and RPCs,
+come back, and `NetworkCorrectionTests.cpp` shown corrections and entities sent again; `NetworkGameplayTests.cpp` covers script messages and RPCs,
 connection events, interpolation, prediction, lag compensation, the Lua API and the `net.*` commands. The `NetworkSession` ctest runs two `SueviteRuntime`
 processes over real UDP on a port the system picks.
