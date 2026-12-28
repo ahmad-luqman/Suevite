@@ -78,6 +78,59 @@ TEST_SUITE("DecalMarks")
 		CHECK(scene.GetEntityByUUID(last));
 		CHECK(scene.GetEntityByUUID(other));
 		CHECK(marks.GetCount("Other") == 1);
+
+		// One that a script made something else is neither counted nor destroyed.
+		scene.GetEntityByUUID(last).RemoveComponent<DecalComponent>();
+		const UUID next = add("", 1);
+		CHECK(marks.GetCount("") == 1);
+		CHECK(scene.GetEntityByUUID(last));
+		CHECK(scene.GetEntityByUUID(next));
+	}
+
+	TEST_CASE("Marks keep their turn and size on what is scaled unevenly or mirrored, and move with it")
+	{
+		for (const glm::vec3 scale : { glm::vec3(2, 1, 1), { 0.5f, 3, 1 }, { -2, 1, 4 }, { 2, 2, 2 } })
+		{
+			CAPTURE(scale.x);
+			Scene scene;
+			Entity parent = scene.CreateEntity("Parent"), crate = scene.CreateEntity("Crate"), decal = scene.CreateEntity("Decal");
+			parent.GetTransform().Translation = { 1, 2, 3 };
+			scene.SetParent(crate, parent, false);
+			crate.GetTransform().Rotation = DecalMarks::GetRotation({ 1, 2, 0.5f }, 0.3f);
+			crate.GetTransform().Scale = scale;
+			decal.AddComponent<DecalComponent>();
+			decal.GetTransform().Translation = { 2, 2.5f, 3 };
+			decal.GetTransform().Rotation = DecalMarks::GetRotation({ 0, 0.2f, 1 }, glm::radians(45.0f));
+			const glm::mat4 placed = scene.GetWorldTransform(decal);
+			const auto same = [](const glm::mat4& a, const glm::mat4& b) { return Near(a[0], b[0]) && Near(a[1], b[1]) && Near(a[2], b[2]) && Near(a[3], b[3]); };
+
+			const Entity mount = DecalMarks::Attach(scene, decal, crate);
+			const bool mounted = bool(mount);
+			CHECK(mounted == (scale.x != scale.y));
+			CHECK(same(scene.GetWorldTransform(decal), placed));
+			// Turning what it is on turns it as a rigid body.
+			const glm::mat4 turn = glm::mat4_cast(DecalMarks::GetRotation({ -1, 0.5f, 0 }, 1.0f));
+			parent.GetTransform().Rotation = glm::quat_cast(turn);
+			glm::mat4 around = turn;
+			around[3] = glm::vec4(glm::vec3(1, 2, 3) - glm::vec3(turn * glm::vec4(1, 2, 3, 0)), 1.0f);
+			CHECK(same(scene.GetWorldTransform(decal), around * placed));
+
+			// The mount goes with the mark, whoever destroys that.
+			DecalMarks marks;
+			marks.Add(scene, decal, { .Lifetime = 1.0f }, mount);
+			const size_t count = scene.GetEntityCount();
+			if (scale.x > 1.0f)
+				scene.DestroyEntity(decal);
+			marks.Update(scene, 1.0f);
+			CHECK(scene.GetEntityCount() == 2);
+			CHECK(count == (mounted ? 4 : 3));
+		}
+		// Nothing can be placed on what has no size.
+		Scene scene;
+		Entity flat = scene.CreateEntity("Flat"), decal = scene.CreateEntity("Decal");
+		flat.GetTransform().Scale = { 1, 0, 1 };
+		CHECK_FALSE(DecalMarks::Attach(scene, decal, flat));
+		CHECK_FALSE(decal.GetParent());
 	}
 
 	TEST_CASE("Marks fade from the opacity they have and then are gone")

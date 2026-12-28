@@ -28,11 +28,54 @@ namespace Suevite {
 		return (body && body->Type != RigidBodyType::Static) || entity.HasComponent<CharacterControllerComponent>();
 	}
 
-	void DecalMarks::Add(Scene& scene, Entity decal, Settings settings)
+	Entity DecalMarks::Attach(Scene& scene, Entity decal, Entity target)
+	{
+		const glm::mat4 world = scene.GetWorldTransform(target);
+		glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+		const float smallest = std::min({ scale.x, scale.y, scale.z }), largest = std::max({ scale.x, scale.y, scale.z });
+		if (!(smallest > 1e-6f) || !std::isfinite(largest))
+			return {};
+		if (largest - smallest <= largest * 1e-4f)
+		{
+			scene.SetParent(decal, target, true);
+			return {};
+		}
+		glm::mat3 axes(world);
+		if (glm::determinant(axes) < 0.0f)
+			scale.x = -scale.x;
+		for (glm::length_t axis = 0; axis < 3; axis++)
+			axes[axis] /= scale[axis];
+		const TransformComponent placed = decal.GetTransform();
+		Entity mount = scene.CreateEntity("Decal Mount");
+		scene.SetParent(mount, target, false);
+		scene.SetParent(decal, mount, false);
+		mount.GetTransform().Translation = glm::vec3(glm::inverse(world) * glm::vec4(placed.Translation, 1.0f));
+		mount.GetTransform().Scale = 1.0f / scale;
+		decal.GetTransform().Translation = glm::vec3(0.0f);
+		decal.GetTransform().Rotation = glm::normalize(glm::conjugate(glm::quat_cast(axes)) * placed.Rotation);
+		return mount;
+	}
+
+	void DecalMarks::Destroy(Scene& scene, const Mark& mark)
+	{
+		for (const UUID id : { mark.Entity, mark.Mount })
+			if (const Entity entity = scene.GetEntityByUUID(id))
+				scene.DestroyEntity(entity);
+	}
+
+	bool DecalMarks::IsReleased(Scene& scene, const Mark& mark)
+	{
+		const Entity entity = scene.GetEntityByUUID(mark.Entity);
+		if (!entity)
+			// A script may have destroyed the decal alone.
+			Destroy(scene, mark);
+		return !entity || !entity.HasComponent<DecalComponent>();
+	}
+
+	void DecalMarks::Add(Scene& scene, Entity decal, Settings settings, Entity mount)
 	{
 		SV_CORE_ASSERT(decal.HasComponent<DecalComponent>(), "a mark is a decal");
-		// Those that went with what they were on no longer count.
-		std::erase_if(m_Marks, [&](const Mark& mark) { return !scene.GetEntityByUUID(mark.Entity); });
+		std::erase_if(m_Marks, [&](const Mark& mark) { return IsReleased(scene, mark); });
 		size_t count = GetCount(settings.Group) + 1;
 		for (auto mark = m_Marks.begin(); mark != m_Marks.end() && count > settings.Limit;)
 		{
@@ -41,19 +84,17 @@ namespace Suevite {
 				++mark;
 				continue;
 			}
-			scene.DestroyEntity(scene.GetEntityByUUID(mark->Entity));
+			Destroy(scene, *mark);
 			mark = m_Marks.erase(mark);
 			count--;
 		}
-		m_Marks.push_back({ .Entity = decal.GetUUID(), .Options = std::move(settings) });
+		m_Marks.push_back({ .Entity = decal.GetUUID(), .Mount = mount ? mount.GetUUID() : UUID(0), .Options = std::move(settings) });
 	}
 
 	void DecalMarks::Update(Scene& scene, float deltaTime)
 	{
 		std::erase_if(m_Marks, [&](Mark& mark) {
-			const Entity entity = scene.GetEntityByUUID(mark.Entity);
-			auto* decal = entity ? entity.TryGetComponent<DecalComponent>() : nullptr;
-			if (!decal)
+			if (IsReleased(scene, mark))
 				return true;
 			if (mark.Options.Lifetime <= 0.0f)
 				return false;
@@ -61,14 +102,15 @@ namespace Suevite {
 			const float left = mark.Options.Lifetime - mark.Age;
 			if (left <= 0.0f)
 			{
-				scene.DestroyEntity(entity);
+				Destroy(scene, mark);
 				return true;
 			}
 			if (left < mark.Options.FadeTime)
 			{
+				auto& decal = scene.GetEntityByUUID(mark.Entity).GetComponent<DecalComponent>();
 				if (mark.Opacity < 0.0f)
-					mark.Opacity = decal->Opacity;
-				decal->Opacity = mark.Opacity * left / mark.Options.FadeTime;
+					mark.Opacity = decal.Opacity;
+				decal.Opacity = mark.Opacity * left / mark.Options.FadeTime;
 			}
 			return false;
 		});

@@ -331,7 +331,7 @@ end
 | `Angle` | 0 | degrees counterclockwise. At 0 the picture is upright on walls, and its top points to -Z on floors |
 | `Lifetime`, `FadeTime` | 0, 1 | seconds of game time until it is gone, and how many of them, at the end, it fades; a lifetime of 0 stays |
 | `Limit`, `Group` | 64, "" | how many marks the group may have (1 to 4096); the oldest goes when another would be too many |
-| `Attach` | automatic | whether it becomes a child of `hit.Entity` and moves with it: by default if that has a body that is not static, or a character controller. A door that only its transform moves needs `true` |
+| `Attach` | automatic | whether it becomes a child of `hit.Entity` and moves with it: by default if that has a body that is not static, or a character controller. A door that only its transform moves needs `true`. Below an uneven scale its parent is an entity named `Decal Mount`, which keeps the mark from being distorted |
 
 Marks outlive the script that placed them, and end with the scene. They are not networked: call this on every peer, for example
 when a `Network.Send("Clients", ...)` arrives. The first use of a picture prepares it for the GPU; to have that done while loading, put a decal
