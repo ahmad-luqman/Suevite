@@ -36,6 +36,7 @@
 #include "Suevite/Navigation/NavMeshBaker.h"
 #include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/Decals.h"
 #include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/PlayStatistics.h"
 #include "Suevite/Renderer/ProbeBaker.h"
@@ -1459,6 +1460,18 @@ namespace Suevite {
 		DebugDraw::Sphere(glm::vec3(*frame * glm::vec4(position, 1.0f)), std::min({ halfSize.x, halfSize.y, halfSize.z, 1.0f }) * 0.2f, inside ? glm::vec4(1.0f, 0.2f, 0.15f, 0.9f) : s_LightColor);
 	}
 
+	// The box, and which way it projects from the middle of its back.
+	static void DrawDecalGizmo(const DecalComponent& decal, const glm::mat4& world)
+	{
+		const auto frame = GetVolumeFrame(world);
+		if (!frame || !ValidateDecal(decal).empty())
+			return;
+		const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+		const glm::vec3 halfSize = decal.Size * scale * 0.5f;
+		DebugDraw::Box(*frame, halfSize, s_SelectionColor);
+		DebugDraw::Arrow(glm::vec3(*frame * glm::vec4(0.0f, 0.0f, halfSize.z, 1.0f)), glm::vec3((*frame)[3]), s_SelectionColor);
+	}
+
 	// The box, and what is baked in it.
 	static void DrawNavMeshGizmo(const NavMeshComponent& component, const glm::mat4& world)
 	{
@@ -1562,6 +1575,8 @@ namespace Suevite {
 					if (std::isfinite(zone->BlendDistance) && zone->BlendDistance > 0.0f && zone->BlendDistance < zone->Radius)
 						DebugDraw::Sphere(position, zone->Radius - zone->BlendDistance, glm::vec4(0.3f, 0.7f, 1.0f, 0.5f));
 				}
+			if (const auto* decal = entity.TryGetComponent<DecalComponent>(); decal && selected)
+				DrawDecalGizmo(*decal, world);
 			if (options.LightGizmos)
 			{
 				if (const auto* volume = entity.TryGetComponent<IrradianceVolumeComponent>(); volume && selected)
@@ -3206,6 +3221,7 @@ namespace Suevite {
 			ImGui::Text("Local shadow maps: %u (skipped lights %u)", stats.LocalShadowMaps, stats.LocalShadowsSkipped);
 			ImGui::Text("Lights skipped: %u (out of view %u)", stats.LightsSkipped, stats.LightsCulled);
 			ImGui::Text("Particles: %u (skipped %u)", stats.Particles, stats.ParticlesSkipped);
+			ImGui::Text("Decals: %u (skipped %u)", stats.Decals, stats.DecalsSkipped);
 			ImGui::Text("Lights: %u", stats.Lights);
 			if (m_Renderer->IsDynamicResolutionActive())
 				ImGui::Text("Resolution: %ux%u (%.0f%% render scale, dynamic up to %.0f%%)", m_Renderer->GetRenderWidth(), m_Renderer->GetRenderHeight(), m_Renderer->GetCurrentRenderScale() * 100.0f, m_Renderer->GetRenderScale() * 100.0f);

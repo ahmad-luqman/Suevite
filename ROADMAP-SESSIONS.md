@@ -102,16 +102,15 @@ feature-test checks for what Lua and the automation API reach, docs, a changelog
 
 Bullet marks, blood, cracks, dirt and signs, projected onto the surfaces inside a box. Two PRs.
 
-- [ ] Pack decal textures into one shared atlas with mipmaps and borders. First, as the riskiest part: sharp from afar, and no
-  neighbor showing at the edges.
-- [ ] A `Decal` component: albedo, normal, roughness, metallic and emissive, opacity, priority, fades by distance and by angle.
-- [ ] Cull decals into the light clusters' grid, and blend them into the surface before it is lit, in custom shaders too.
-- [ ] A switch on meshes for receiving decals, off by default for animated models.
-- [ ] The box in the scene view, the inspector, and decals in light and reflection bakes.
+- [x] Keep decal textures together with mipmaps: two texture arrays instead of an atlas, so no neighbor can show at the edges.
+- [x] A `Decal` component: albedo, normal, roughness, metallic and emissive, opacity, priority, fades by distance and by angle.
+- [x] Cull decals into the light clusters' grid, and blend them into the surface before it is lit, in custom shaders too.
+- [x] A switch on meshes for receiving decals, off by default for animated models.
+- [x] The box in the scene view, the inspector, and decals in light and reflection bakes.
 - [ ] Second PR: one Lua call that places a mark where something hit, with a fade-out and a limit that removes the oldest; sword
   and blood marks in Emberfall; a benchmark with many decals.
 - **Not in it:** glass and particles, marks that stick to bending skin, decal normals in SSAO and screen-space reflections.
-- **Done when** a wall with overlapping decals matches its golden picture, a scene without decals renders the same pixels as
+- **Done when** a wall with overlapping decals matches the CPU's formulas at every pixel (`DecalGPU`, stricter than a stored picture), a scene without decals renders the same pixels as
   before, and the cost of many is measured.
 
 ### 48. Navigation follow-ups (M)

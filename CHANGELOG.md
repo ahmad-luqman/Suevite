@@ -42,6 +42,9 @@ In development.
 - **Screen-space reflections:** with `PostProcess.SSREnabled`, smooth surfaces reflect what is on the screen, moving things too
   ([Rendering.md](Docs/Rendering.md#screen-space-reflections)). The graphics setting `SSRQuality` lowers their cost or turns
   them off.
+- **Decals:** a `Decal` projects a picture onto the surfaces in its box: marks, dirt, cracks and signs that change color, normals,
+  roughness and metallic, or glow. `Mesh.ReceiveDecals` says which meshes show them
+  ([Rendering.md](Docs/Rendering.md#decals)).
 - **Navigation:** a `NavAgent` finds its way around walls and other agents, with or without a `CharacterController`, on a `NavMesh`
   baked from the level's static colliders with the inspector's button, `navigation.bake`, or from Lua for levels that scripts
   build. Lua can also ask for paths, the nearest ground and random places ([Navigation.md](Docs/Navigation.md)).

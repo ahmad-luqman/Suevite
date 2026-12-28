@@ -1745,6 +1745,7 @@ function SueviteScript:StopAllCoroutines() end
 ---| "ReflectionProbe"
 ---| "NavMesh"
 ---| "NavAgent"
+---| "Decal"
 
 ---Tag data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class TagComponent
@@ -1774,6 +1775,7 @@ function SueviteScript:StopAllCoroutines() end
 ---@field MeshIndex integer
 ---@field CastShadows boolean
 ---@field LODDistance number
+---@field ReceiveDecals "Auto"|"Always"|"Never"
 
 ---Animator data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class AnimatorComponent
@@ -2308,6 +2310,27 @@ function SueviteScript:StopAllCoroutines() end
 ---@field BaseOffset number
 ---@field Avoidance "Off"|"Low"|"Medium"|"High"
 
+---Decal data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class DecalComponent
+---@field Enabled boolean
+---@field Priority integer
+---@field Size number[]
+---@field AlbedoColor number[]
+---@field Opacity number
+---@field AlbedoMap string
+---@field NormalMap string
+---@field MetallicRoughnessMap string
+---@field Metallic number
+---@field Roughness number
+---@field EmissiveMap string
+---@field EmissiveColor number[]
+---@field EmissiveIntensity number
+---@field AlbedoStrength number
+---@field NormalStrength number
+---@field SurfaceStrength number
+---@field MaxAngle number
+---@field DrawDistance number
+
 ---An element of a component list field.
 ---@class AnimationEvent
 ---@field Clip string
@@ -2516,5 +2539,6 @@ function SueviteScript:StopAllCoroutines() end
 ---@overload fun(self: Entity, name: "ReflectionProbe"): ReflectionProbeComponent?
 ---@overload fun(self: Entity, name: "NavMesh"): NavMeshComponent?
 ---@overload fun(self: Entity, name: "NavAgent"): NavAgentComponent?
+---@overload fun(self: Entity, name: "Decal"): DecalComponent?
 function Entity:GetComponent(name) end
 -- END GENERATED: components

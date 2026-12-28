@@ -65,6 +65,8 @@ namespace Suevite {
 		uint32_t IrradianceVolumesSkipped = 0;
 		uint32_t ReflectionProbes = 0; // Likewise for probes with a picture and MaxDrawnReflectionProbes.
 		uint32_t ReflectionProbesSkipped = 0;
+		uint32_t Decals = 0; // In view and drawn; past MaxSceneDecals the ones that count least are skipped.
+		uint32_t DecalsSkipped = 0;
 		bool Failed = false; // This frame could not be rendered; hosts must not report success.
 		uint32_t Materials = 0;
 		uint32_t SkinMatrices = 0;        // Uploaded once per visible instance/skin, shared by its mesh nodes.

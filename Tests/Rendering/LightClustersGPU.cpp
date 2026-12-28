@@ -131,7 +131,7 @@ TEST_CASE("GPU cluster lists match conservative CPU planes and preserve every in
 			commands->close();
 			device->executeCommandList(commands);
 			const auto data = ReadBuffer(device, clusters.GetBuffer());
-			const auto uploaded = std::bit_cast<std::array<uint32_t, LightClusterWordOffset>>(lights);
+			const auto uploaded = std::bit_cast<std::array<uint32_t, ClusterDecalOffset / sizeof(uint32_t)>>(lights);
 			CHECK(std::equal(uploaded.begin(), uploaded.end(), data.begin()));
 			uint64_t total = 0;
 			for (uint32_t z = 0; z < LightClusterDimensions.z; z++)
@@ -172,7 +172,7 @@ TEST_CASE("GPU cluster lists match conservative CPU planes and preserve every in
 		commands->close();
 		device->executeCommandList(commands);
 		const auto data = ReadBuffer(device, clusters.GetBuffer());
-		const auto uploaded = std::bit_cast<std::array<uint32_t, LightClusterWordOffset>>(lights);
+		const auto uploaded = std::bit_cast<std::array<uint32_t, ClusterDecalOffset / sizeof(uint32_t)>>(lights);
 		CHECK(std::equal(uploaded.begin(), uploaded.end(), data.begin()));
 		for (uint32_t cell = 0; cell < LightClusterCount; cell++)
 		{
@@ -193,6 +193,65 @@ TEST_CASE("GPU cluster lists match conservative CPU planes and preserve every in
 	for (uint32_t cell = 0; cell < LightClusterCount; cell++)
 		REQUIRE(tight[LightClusterWordOffset + LightClusterListOffset(cell)] == (cell == LightClusterIndex({ 8, 4, 4 }) ? 1u : 0u));
 
+	graphics->WaitIdle();
+	CHECK(graphics->GetValidationErrorCount() == 0);
+}
+
+TEST_CASE("GPU decal masks match conservative CPU planes, and leave the light lists alone")
+{
+	auto graphics = CreateTestGraphics();
+	nvrhi::IDevice* device = graphics->GetDevice();
+	LightClusters clusters;
+	REQUIRE(clusters.Initialize(device));
+	std::array<GpuLightData, MaxSceneLights> lights{};
+	for (auto& light : lights)
+		light.Position = { 0, 0, 0, 10000 };
+	std::array<GpuDecal, MaxSceneDecals> decals{};
+	for (uint32_t i = 0; i < MaxSceneDecals; i++)
+	{
+		const auto part = [&](uint32_t step, uint32_t count) { return static_cast<float>(i * step % count) / static_cast<float>(count); };
+		const glm::mat3 rotation(glm::rotate(glm::mat4(1), part(7, 31) * 6.0f, glm::normalize(glm::vec3(part(3, 7) + 0.1f, part(5, 11), part(2, 13)))));
+		decals[i].Center = { part(5, 17) * 12.0f - 6.0f, part(3, 19) * 8.0f - 4.0f, -part(11, 23) * 60.0f, 0 };
+		for (glm::length_t axis = 0; axis < 3; axis++)
+		{
+			const float half = 0.05f + part(static_cast<uint32_t>(axis) + 2, 29) * 1.5f;
+			decals[i].Axes[static_cast<size_t>(axis)] = glm::vec4(rotation[axis] * half, 1.0f / (half * half));
+		}
+	}
+	const auto commands = device->createCommandList();
+	for (const bool orthographic : { false, true })
+		for (const uint32_t count : { MaxSceneDecals, 33u, 0u, MaxSceneDecals })
+		{
+			const auto depths = LightClusterDepths(orthographic ? -2.0f : 0.1f, 100.0f, orthographic);
+			const auto projection = orthographic ? glm::ortho(-5.0f, 7.0f, -4.0f, 3.0f, depths.x, depths.y) : glm::frustum(-0.08f, 0.12f, -0.06f, 0.09f, depths.x, depths.y);
+			const auto view = glm::lookAt(glm::vec3(3, 1, 5), glm::vec3(0, 0, -8), glm::vec3(0, 1, 0));
+			commands->open();
+			commands->writeBuffer(clusters.GetBuffer(), lights.data(), sizeof(lights));
+			commands->writeBuffer(clusters.GetBuffer(), decals.data(), sizeof(decals), ClusterDecalOffset);
+			REQUIRE(clusters.Build(commands, view, projection, depths, MaxSceneLights, count));
+			commands->close();
+			device->executeCommandList(commands);
+			const auto data = ReadBuffer(device, clusters.GetBuffer());
+			uint32_t total = 0;
+			for (uint32_t cell = 0; cell < LightClusterCount; cell++)
+			{
+				REQUIRE(data[LightClusterWordOffset + LightClusterListOffset(cell)] == MaxSceneLights);
+				REQUIRE(data[LightClusterWordOffset + LightClusterListOffset(cell) + MaxSceneLights] == MaxSceneLights - 1);
+				const glm::uvec3 place(cell % LightClusterDimensions.x, cell / LightClusterDimensions.x % LightClusterDimensions.y, cell / (LightClusterDimensions.x * LightClusterDimensions.y));
+				const auto planes = LightClusterPlanes(view, projection, depths, place);
+				for (uint32_t i = 0; i < count; i++)
+				{
+					const bool present = (data[DecalMaskWordOffset + cell * DecalMaskWords + i / 32] >> (i % 32) & 1u) != 0;
+					total += present ? 1 : 0;
+					if (present)
+						REQUIRE(DecalIntersects(planes, decals[i], 2e-4f));
+					else
+						REQUIRE_FALSE(DecalIntersects(planes, decals[i], 0.0f));
+				}
+			}
+			CHECK((total > 0) == (count > 0));
+			CHECK(total < LightClusterCount * MaxSceneDecals / 10);
+		}
 	graphics->WaitIdle();
 	CHECK(graphics->GetValidationErrorCount() == 0);
 }

@@ -18,6 +18,7 @@
 #include "Suevite/Navigation/NavMeshBaker.h"
 #include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
+#include "Suevite/Renderer/Decals.h"
 #include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/LocalShadows.h"
 #include "Suevite/Scene/Entity.h"
@@ -519,6 +520,7 @@ namespace Suevite {
 		}
 
 		constexpr const char* s_RigidBodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
+		constexpr const char* s_DecalReceiverNames[] = { "Auto", "Always", "Never" };
 		constexpr const char* s_NavAvoidanceNames[] = { "Off", "Low", "Medium", "High" };
 		constexpr const char* s_ProjectionTypeNames[] = { "Perspective", "Orthographic" };
 		constexpr const char* s_JointTypeNames[] = { "Fixed", "Point", "Hinge", "Slider", "Distance", "Cone", "SixDOF" };
@@ -535,6 +537,7 @@ namespace Suevite {
 		constexpr const char* s_NetworkAuthorityNames[] = { "Server", "Owner", "Predicted" };
 		// Names are indexed by enum value; a new enum value needs a name here.
 		static_assert(std::size(s_RigidBodyTypeNames) == static_cast<size_t>(RigidBodyType::Kinematic) + 1);
+		static_assert(std::size(s_DecalReceiverNames) == static_cast<size_t>(DecalReceiver::Never) + 1);
 		static_assert(std::size(s_NavAvoidanceNames) == static_cast<size_t>(NavAvoidance::High) + 1);
 		static_assert(std::size(s_ProjectionTypeNames) == static_cast<size_t>(SceneCamera::ProjectionType::Orthographic) + 1);
 		static_assert(std::size(s_JointTypeNames) == static_cast<size_t>(JointType::SixDOF) + 1);
@@ -602,6 +605,7 @@ namespace Suevite {
 			r.Field("MeshIndex", c.MeshIndex);
 			r.Field("CastShadows", c.CastShadows);
 			r.Field("LODDistance", c.LODDistance);
+			r.EnumField("ReceiveDecals", c.ReceiveDecals, s_DecalReceiverNames);
 		}
 
 		void Fields(FieldReader& r, PropertyAnimationKey& c)
@@ -999,6 +1003,28 @@ namespace Suevite {
 			r.Field("Height", c.Height);
 			r.Field("BaseOffset", c.BaseOffset);
 			r.EnumField("Avoidance", c.Avoidance, s_NavAvoidanceNames);
+		}
+
+		void Fields(FieldReader& r, DecalComponent& c)
+		{
+			r.Field("Enabled", c.Enabled);
+			r.Field("Priority", c.Priority);
+			r.Field("Size", c.Size);
+			r.Field("AlbedoColor", c.AlbedoColor);
+			r.Field("Opacity", c.Opacity);
+			r.AssetField("AlbedoMap", c.AlbedoMap);
+			r.AssetField("NormalMap", c.NormalMap);
+			r.AssetField("MetallicRoughnessMap", c.MetallicRoughnessMap);
+			r.Field("Metallic", c.Metallic);
+			r.Field("Roughness", c.Roughness);
+			r.AssetField("EmissiveMap", c.EmissiveMap);
+			r.Field("EmissiveColor", c.EmissiveColor);
+			r.Field("EmissiveIntensity", c.EmissiveIntensity);
+			r.Field("AlbedoStrength", c.AlbedoStrength);
+			r.Field("NormalStrength", c.NormalStrength);
+			r.Field("SurfaceStrength", c.SurfaceStrength);
+			r.Field("MaxAngle", c.MaxAngle);
+			r.Field("DrawDistance", c.DrawDistance);
 		}
 
 		void Fields(FieldReader& r, RigidBodyComponent& c)
@@ -1407,7 +1433,7 @@ namespace Suevite {
 
 		json Write(const MeshComponent& c)
 		{
-			return { { "Mesh", c.Mesh }, { "MeshIndex", c.MeshIndex }, { "CastShadows", c.CastShadows }, { "LODDistance", c.LODDistance } };
+			return { { "Mesh", c.Mesh }, { "MeshIndex", c.MeshIndex }, { "CastShadows", c.CastShadows }, { "LODDistance", c.LODDistance }, { "ReceiveDecals", s_DecalReceiverNames[static_cast<int>(c.ReceiveDecals)] } };
 		}
 
 		json Write(const PropertyAnimationKey& c)
@@ -1714,6 +1740,30 @@ namespace Suevite {
 				{ "Intensity", c.Intensity },
 				{ "BlendDistance", c.BlendDistance },
 				{ "Cubemap", c.Cubemap },
+			};
+		}
+
+		json Write(const DecalComponent& c)
+		{
+			return {
+				{ "Enabled", c.Enabled },
+				{ "Priority", c.Priority },
+				{ "Size", ToJson(c.Size) },
+				{ "AlbedoColor", ToJson(c.AlbedoColor) },
+				{ "Opacity", c.Opacity },
+				{ "AlbedoMap", c.AlbedoMap },
+				{ "NormalMap", c.NormalMap },
+				{ "MetallicRoughnessMap", c.MetallicRoughnessMap },
+				{ "Metallic", c.Metallic },
+				{ "Roughness", c.Roughness },
+				{ "EmissiveMap", c.EmissiveMap },
+				{ "EmissiveColor", ToJson(c.EmissiveColor) },
+				{ "EmissiveIntensity", c.EmissiveIntensity },
+				{ "AlbedoStrength", c.AlbedoStrength },
+				{ "NormalStrength", c.NormalStrength },
+				{ "SurfaceStrength", c.SurfaceStrength },
+				{ "MaxAngle", c.MaxAngle },
+				{ "DrawDistance", c.DrawDistance },
 			};
 		}
 
@@ -2181,6 +2231,11 @@ namespace Suevite {
 		std::string Validate(const NavAgentComponent& c)
 		{
 			return ValidateNavAgent(c);
+		}
+
+		std::string Validate(const DecalComponent& c)
+		{
+			return ValidateDecal(c);
 		}
 
 		std::string Validate(const ReflectionProbeComponent& c)
@@ -2773,6 +2828,7 @@ namespace Suevite {
 			infos.push_back(MakeInfo<ReflectionProbeComponent>("ReflectionProbe"));
 			infos.push_back(MakeInfo<NavMeshComponent>("NavMesh"));
 			infos.push_back(MakeInfo<NavAgentComponent>("NavAgent"));
+			infos.push_back(MakeInfo<DecalComponent>("Decal"));
 
 			// What a network session sends when it changes (ComponentInfo::ReplicatedFields). Everything else reaches a
 			// client only inside the entity's spawn. Asset fields are left out: a client would load whatever path a host
@@ -2794,6 +2850,7 @@ namespace Suevite {
 			replicate("DirectionalLight", { "Color", "Intensity" });
 			replicate("PointLight", { "Color", "Intensity" });
 			replicate("SpotLight", { "Color", "Intensity" });
+			replicate("Decal", { "Enabled", "AlbedoColor", "Opacity", "EmissiveColor", "EmissiveIntensity" });
 			return infos;
 		}
 

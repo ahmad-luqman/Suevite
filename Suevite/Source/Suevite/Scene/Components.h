@@ -103,6 +103,14 @@ namespace Suevite {
 	// Renders one mesh of a mesh asset. Mesh is a project-relative asset path ("Assets/Models/Helmet.gltf")
 	// or a built-in primitive ("builtin://Cube", "builtin://Sphere", "builtin://Plane", "builtin://Cylinder",
 	// "builtin://Capsule").
+	// Whether Decal components show on a mesh.
+	enum class DecalReceiver
+	{
+		Auto = 0, // Unless the entity has an Animator, as decals do not follow the skin.
+		Always,
+		Never
+	};
+
 	struct MeshComponent
 	{
 		static constexpr float MaxLODDistance = 1000000;
@@ -112,6 +120,8 @@ namespace Suevite {
 		// Imported static meshes: camera distance to each submesh's world bounds center for the first reduced level.
 		// 0 keeps full detail; subsequent stored levels double the distance.
 		float LODDistance = 0;
+		// Transparent surfaces never show decals.
+		DecalReceiver ReceiveDecals = DecalReceiver::Auto;
 	};
 
 	inline constexpr float MaxAnimatorSpeed = 100.0f;
@@ -878,6 +888,43 @@ namespace Suevite {
 		float BlendDistance = 1.0f;
 		// The picture (.breflection); lighting.bake sets it. Without it the probe does nothing.
 		std::string Cubemap;
+	};
+
+	// A picture projected onto the surfaces inside the box around the entity, along its forward (-Z), as from a slide projector:
+	// marks, dirt, cracks and signs. The entity's scale stretches the box. Ranges are checked by ValidateDecal
+	// (Renderer/Decals.h).
+	struct DecalComponent
+	{
+		static constexpr float MinSize = 0.001f;
+		static constexpr float MaxSize = 1000.0f;
+		static constexpr float MaxEmission = 65504.0f;
+		static constexpr float MaxDrawDistance = 1000000.0f;
+
+		bool Enabled = true;
+		// Where decals overlap, the highest is on top (highest UUID on ties).
+		uint32_t Priority = 0;
+		// The box in meters, centered on the entity: the picture's width and height, and how deep it reaches.
+		glm::vec3 Size = { 1.0f, 1.0f, 1.0f };
+		// Multiplies the albedo map, whose alpha is the decal's shape for everything it changes. Without a map it is the whole box.
+		glm::vec3 AlbedoColor = { 1.0f, 1.0f, 1.0f };
+		float Opacity = 1.0f;
+		std::string AlbedoMap;
+		std::string NormalMap;
+		// Green: roughness, blue: metallic, multiplied by the values below.
+		std::string MetallicRoughnessMap;
+		float Metallic = 0.0f;
+		float Roughness = 0.5f;
+		std::string EmissiveMap;
+		glm::vec3 EmissiveColor = { 0.0f, 0.0f, 0.0f };
+		float EmissiveIntensity = 1.0f;
+		// How much it changes the surface's color, its normals (with a NormalMap), and its roughness and metallic: 0 leaves them.
+		float AlbedoStrength = 1.0f;
+		float NormalStrength = 1.0f;
+		float SurfaceStrength = 1.0f;
+		// It fades out towards surfaces turned this far (degrees) away from facing the projection.
+		float MaxAngle = 80.0f;
+		// It fades out towards this distance from the camera in meters; 0 shows it at any distance.
+		float DrawDistance = 0.0f;
 	};
 
 	enum class RigidBodyType
@@ -1750,6 +1797,7 @@ namespace Suevite {
 		PrefabComponent,
 		NetworkedComponent,
 		NavMeshComponent,
-		NavAgentComponent>;
+		NavAgentComponent,
+		DecalComponent>;
 
 }

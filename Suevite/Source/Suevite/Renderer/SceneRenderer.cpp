@@ -15,6 +15,7 @@
 #include "Suevite/Renderer/Fog.h"
 #include "Suevite/Renderer/Fsr1Upscaler.h"
 #include "Suevite/Renderer/GpuMemory.h"
+#include "Suevite/Renderer/Decals.h"
 #include "Suevite/Renderer/LightClusters.h"
 #include "Suevite/Renderer/LightSelection.h"
 #include "Suevite/Renderer/LocalShadows.h"
@@ -553,6 +554,9 @@ namespace Suevite {
 		VolumetricFog FogVolume;
 		IrradianceVolumeAtlas ProbeAtlas;
 		ReflectionProbeArray Reflections;
+		DecalTextures Decals;
+		nvrhi::SamplerHandle DecalSampler;
+		bool ReportedDecalOverflow = false;
 		std::string InvalidFogError;
 		UUID InvalidFogEntity = 0;
 		std::string InvalidPostProcessError;
@@ -870,6 +874,9 @@ namespace Suevite {
 			nvrhi::BindingLayoutItem::Texture_SRV(16),
 			nvrhi::BindingLayoutItem::Texture_SRV(17),
 			nvrhi::BindingLayoutItem::Texture_SRV(18),
+			nvrhi::BindingLayoutItem::Texture_SRV(19),
+			nvrhi::BindingLayoutItem::Texture_SRV(20),
+			nvrhi::BindingLayoutItem::Sampler(21),
 		};
 		impl.FrameLayout = device->createBindingLayout(frameDesc);
 		// Shadow passes must not bind the depth textures they write as SRVs. In particular, switching
@@ -980,6 +987,7 @@ namespace Suevite {
 		impl.EquirectSampler = device->createSampler(nvrhi::SamplerDesc().setAllFilters(true).setAddressU(nvrhi::SamplerAddressMode::Wrap).setAddressV(nvrhi::SamplerAddressMode::Clamp).setAddressW(nvrhi::SamplerAddressMode::Clamp));
 		impl.LinearClamp = device->createSampler(nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
 		impl.LinearWrapAniso = device->createSampler(nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Wrap).setMaxAnisotropy(8.0f));
+		impl.DecalSampler = device->createSampler(nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp).setMaxAnisotropy(8.0f));
 		impl.PointClamp = device->createSampler(nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
 		impl.PointWrap = device->createSampler(nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::Wrap));
 		impl.ShadowCompare = device->createSampler(nvrhi::SamplerDesc().setAllFilters(true).setMipFilter(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp).setReductionType(nvrhi::SamplerReductionType::Comparison));
@@ -1005,7 +1013,7 @@ namespace Suevite {
 		if (!impl.Clusters.Initialize(device))
 			return false;
 		impl.LightBuffer = impl.Clusters.GetBuffer();
-		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp) || !impl.ProbeAtlas.Initialize(device) || !impl.Reflections.Initialize(device) || !impl.Filter.Initialize(device))
+		if (!impl.FogVolume.Initialize(device, impl.FrameLayout, impl.ViewConstantsBuffer, impl.PointClamp) || !impl.ProbeAtlas.Initialize(device) || !impl.Reflections.Initialize(device) || !impl.Decals.Initialize(device) || !impl.Filter.Initialize(device))
 			return false;
 
 		nvrhi::TextureDesc shadowDesc;
@@ -1614,6 +1622,21 @@ namespace Suevite {
 			}
 		}
 
+		// --- Decals -------------------------------------------------------------------------------
+		// The pictures of all of them, in view or not: what is on the GPU must not depend on where the camera was before.
+		const std::vector<PlacedDecal> decals = CollectDecals(scene, [&](const std::string& key) { return m_AsyncLoading ? AssetManager::RequestTexture(key) : AssetManager::GetTexture(key); });
+		{
+			const nvrhi::ITexture* previousColors = impl.Decals.GetColors();
+			const nvrhi::ITexture* previousData = impl.Decals.GetData();
+			const bool prepared = impl.Decals.Prepare(commandList, decals);
+			impl.FrameSetDirty |= !prepared || impl.Decals.GetColors() != previousColors || impl.Decals.GetData() != previousData;
+			if (!prepared)
+			{
+				abortFrame();
+				return;
+			}
+		}
+
 		// --- Meshes in view -----------------------------------------------------------------------
 		// Before the lights: one that reaches only hidden places is left out with its shadow maps.
 		auto resolveMaterial = [&](const std::string& key) -> Ref<const MaterialData> {
@@ -1966,6 +1989,18 @@ namespace Suevite {
 				m_Statistics.ReflectionProbesSkipped++;
 		}
 		view.IrradianceInfo.y = m_Statistics.ReflectionProbes;
+		std::vector<GpuDecal> drawnDecals;
+		{
+			const DecalSelection selection = SelectDecals(decals, frustum, camera.Position);
+			for (size_t i = 0; i < selection.Selected.size(); i++)
+				drawnDecals.push_back(impl.Decals.Describe(decals[selection.Selected[i]], selection.Fades[i]));
+			m_Statistics.Decals = static_cast<uint32_t>(drawnDecals.size());
+			m_Statistics.DecalsSkipped = selection.Skipped;
+			if (selection.Skipped && !impl.ReportedDecalOverflow)
+				SV_CORE_WARN("SceneRenderer: more than {} decals in view; the {} that count least are skipped (give some a DrawDistance)", MaxSceneDecals, selection.Skipped);
+			impl.ReportedDecalOverflow = selection.Skipped > 0;
+		}
+		view.IrradianceInfo.z = m_Statistics.Decals;
 
 		view.ScreenReflections = ScreenReflections::GetConstants(post, graphics.SSRQuality);
 
@@ -2492,6 +2527,11 @@ namespace Suevite {
 				for (size_t slot = 0; slot < MaterialTextureSlotCount; slot++)
 					WriteUVRows(material.UVRows, slot, m.TextureTransforms[slot]);
 
+				// On glass they would hang in front of what is behind it, and on an animated model they would not follow the skin.
+				const DecalReceiver receiver = entity.HasComponent<MeshComponent>() ? entity.GetComponent<MeshComponent>().ReceiveDecals : DecalReceiver::Auto;
+				if (!blend && (receiver == DecalReceiver::Always || (receiver == DecalReceiver::Auto && !entity.HasComponent<AnimatorComponent>())))
+					material.Emissive.w = 1.0f;
+
 				if (surfaceFailed)
 				{
 					material = {};
@@ -2754,6 +2794,8 @@ namespace Suevite {
 		commandList->writeBuffer(impl.DrawBuffer, draws.data(), draws.size() * sizeof(GpuDrawData));
 		commandList->writeBuffer(impl.MaterialBuffer, materials.data(), materials.size() * sizeof(GpuMaterialData));
 		commandList->writeBuffer(impl.LightBuffer, lights.data(), lights.size() * sizeof(GpuLightData));
+		if (!drawnDecals.empty())
+			commandList->writeBuffer(impl.LightBuffer, drawnDecals.data(), drawnDecals.size() * sizeof(GpuDecal), ClusterDecalOffset);
 		if (!localShadows.Maps.empty())
 			commandList->writeBuffer(impl.LocalShadowBuffer, localShadows.Maps.data(), localShadows.Maps.size() * sizeof(LocalShadowMap));
 
@@ -2781,7 +2823,10 @@ namespace Suevite {
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(15, impl.FogVolume.GetVolume(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(16, impl.ProbeAtlas.GetIrradiance()))
 														   .addItem(nvrhi::BindingSetItem::Texture_SRV(17, impl.ProbeAtlas.GetDistance()))
-														   .addItem(nvrhi::BindingSetItem::Texture_SRV(18, impl.Reflections.GetTexture(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray)),
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(18, impl.Reflections.GetTexture(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(19, impl.Decals.GetColors(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray))
+														   .addItem(nvrhi::BindingSetItem::Texture_SRV(20, impl.Decals.GetData(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray))
+														   .addItem(nvrhi::BindingSetItem::Sampler(21, impl.DecalSampler)),
 													   impl.FrameLayout);
 			impl.ShadowFrameSet = m_Device->createBindingSet(commonFrameDesc
 																 .addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, impl.LocalShadowBuffer)),
@@ -2951,7 +2996,7 @@ namespace Suevite {
 			bool built = false;
 			{
 				const GpuPassScope pass(profiler, commandList, PassClusters);
-				built = impl.Clusters.Build(commandList, camera.View, view.Projection, view.ClusterDepths, bufferedLightCount);
+				built = impl.Clusters.Build(commandList, camera.View, view.Projection, view.ClusterDepths, bufferedLightCount, m_Statistics.Decals);
 			}
 			if (!built)
 			{

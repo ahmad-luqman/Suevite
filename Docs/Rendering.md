@@ -215,6 +215,49 @@ new picture. A `.breflection` holds six sides of 256×256 texels at six levels o
 Blended surfaces, clearcoat and surface shaders reflect probes too, and so does the light captured by other probes. `ReflectionGPU` compares the shader with the same
 formulas on the CPU and checks how each side of a bake is turned, its light, limits and failures.
 
+## Decals
+
+A `Decal` projects a picture onto the surfaces inside its box, as a slide projector would: bullet marks, blood, cracks, dirt, road
+markings, signs. It changes the surface before it is lit, so shadows, fog and baked light fall on it as on the rest.
+
+```sh
+suevite --project MyGame --scene Assets/Scenes/Main.bscene entity.create '{"name":"Stain","components":{"Transform":{"Translation":[2,0,1],"Rotation":[-90,0,0]},"Decal":{"Size":[1.5,1.5,0.5],"AlbedoMap":"Assets/Textures/Stain.png","Roughness":0.2}}}'
+```
+
+In the editor: **Create > Decal** makes one that points down; move it onto a floor, or turn it to face a wall. The box shows while it is
+selected, with an arrow in the direction it projects: the entity's forward, -Z. The picture's right and top are the entity's +X and +Y.
+
+| Field | Default | Range | Meaning |
+|---|---|---|---|
+| `Enabled` / `Priority` | true / 0 | boolean / 0–4294967295 | where decals overlap, the highest is on top (the highest ID on ties) |
+| `Size` | 1, 1, 1 | 0.001–1000 | the box in meters: width, height and depth, stretched by the entity's scale. Keep it shallow, or it reaches what is behind |
+| `AlbedoMap`, `AlbedoColor` | white | asset, 0–1 | the picture and its tint. The map's alpha is the decal's shape for everything it changes; without a map it is the whole box |
+| `Opacity` | 1 | 0–1 | of everything it changes |
+| `NormalMap` | | asset | bumps, on top of the surface's own |
+| `MetallicRoughnessMap`, `Metallic`, `Roughness` | 0, 0.5 | asset, 0–1 | as in a material: green is roughness and blue metallic, times the values |
+| `EmissiveMap`, `EmissiveColor`, `EmissiveIntensity` | black, 1 | asset, 0–65504 | light it gives off, added to the surface's |
+| `AlbedoStrength`, `NormalStrength`, `SurfaceStrength` | 1 | 0–1 | how much it changes color, normals, and roughness with metallic; 0 leaves them. A puddle has `AlbedoStrength` 0 |
+| `MaxAngle` | 80 | 1–90 | surfaces turned further than this from facing it stay clean, so that it does not smear along sides; the last quarter fades |
+| `DrawDistance` | 0 | 0–1000000 | meters from the camera at which it is gone; the last fifth fades. 0 is any distance |
+
+**Which surfaces.** `Mesh.ReceiveDecals` is `Auto`, `Always` or `Never`. `Auto` leaves out entities with an `Animator`, as a decal stays
+in its box while the skin moves through it. Glass and other blended surfaces, and particles, never show decals. Surfaces with
+[custom shaders](CustomShaders.md) do, after their own code. Clearcoat stays clean on top of a decal.
+
+**Moving things.** A decal is an entity: make it the child of a door or a crate and it moves along. It also marks whatever else enters its
+box, so give what should stay clean `Never`.
+
+**Pictures** are resized to one common square, the size of the largest rounded up to a power of two, at most 1024. Up to 16 different
+pictures keep 1024, up to 64 get 512, and up to 256 get 256, so that the color maps and the other maps take at most 96 MiB each. Give a wide sign
+a wide `Size`; its picture is stretched back. HDR images cannot be used. A decal whose albedo map is missing or still loading does not show.
+
+**Limits.** 256 decals in view are drawn; past them, a lower `Priority` is left out first, then what looks smallest. `render.stats` reports `decals` and
+`decalsSkipped`. Ambient occlusion and the direction of screen-space reflections do not see a decal's bumps. `lighting.bake` pictures
+decals with the surfaces they are on, unless they move.
+
+`DecalGPU` compares every pixel under overlapping decals with the same formulas on the CPU, and checks that a scene in which none shows
+renders exactly as before.
+
 ## Screen-space reflections
 
 `PostProcess.SSREnabled` lets smooth surfaces reflect what the picture itself shows: a crate on a wet floor, a character in a
@@ -296,7 +339,7 @@ are unbounded on their outer side, matching clamped fragment lookup even if came
 from the projection. Invalid depth intervals are logged and replaced by [0.1, 1000].
 
 The scene buffer holds up to 256 lights, in addition to the primary sun. Each cell has 256 index slots plus a count: about
-3.39 MiB for lists per renderer. Lists and the 16 KiB light-record prefix share a single storage
+3.39 MiB for lists per renderer. Lists, the 16 KiB of light records before them, and the [decals](#decals)' records (36 KiB) and masks (one bit per decal and cell, 108 KiB) share a single storage
 buffer, keeping the frame layout at four storage-buffer descriptors (Vulkan core's per-stage minimum). There is no smaller per-cell cap that could silently lose lights. Lists reference the scene light records, including their shadow-map indices; stable order preserves
 floating-point accumulation for exact image comparisons. Empty counts are rewritten every frame; unused
 indices are never read. Resources allocate during renderer initialization; creation failures log their

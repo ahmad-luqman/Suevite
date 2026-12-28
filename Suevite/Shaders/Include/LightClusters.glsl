@@ -26,4 +26,9 @@ uint ClusterListOffset(uint index)
 	return index * (MAX_LIGHTS + 1u);
 }
 
+uint DecalMaskOffset(uint index, uvec3 grid)
+{
+	return grid.x * grid.y * grid.z * (MAX_LIGHTS + 1u) + index * DECAL_MASK_WORDS;
+}
+
 #endif

@@ -412,6 +412,29 @@ TEST_CASE("A bake sees the hidden sky and what stays, and walls keep light and d
 	CHECK(bool(shown[0].Probes->Irradiance == hidden[0].Probes->Irradiance));
 }
 
+TEST_CASE("A bake sees the decals on what stays")
+{
+	Stage stage;
+	stage.Room(glm::vec3(0.0f), glm::vec3(3.0f), glm::vec3(0.5f), glm::vec3(0.0f));
+	stage.Volume(glm::vec3(0.0f), glm::vec3(1.0f), 1.0f);
+	CHECK(AverageLight(*stage.Bake(1)[0].Probes, 0) == glm::vec3(0.0f));
+	// Glows on the wall at -Z; decals project along -Z.
+	Entity decal = stage.World->CreateEntity("Decal");
+	decal.GetTransform().Translation = { 0.0f, 0.0f, -1.5f };
+	auto& component = decal.AddComponent<DecalComponent>();
+	component.Size = { 2.0f, 2.0f, 0.3f };
+	component.EmissiveColor = { 1.0f, 0.5f, 0.0f };
+	const glm::vec3 light = AverageLight(*stage.Bake(1)[0].Probes, 0);
+	CHECK(light.r > 0.05f);
+	CHECK(light.g == doctest::Approx(light.r * 0.5f).epsilon(0.01));
+	CHECK(light.b == 0.0f);
+	// One carried by something that moves is left out with it.
+	Entity crate = stage.World->CreateEntity("Crate");
+	crate.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Dynamic;
+	REQUIRE(stage.World->SetParent(decal, crate));
+	CHECK(AverageLight(*stage.Bake(1)[0].Probes, 0) == glm::vec3(0.0f));
+}
+
 TEST_CASE("Probes inside single-sided geometry are found, and nothing leaks out of it")
 {
 	Stage stage;

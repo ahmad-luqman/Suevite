@@ -151,7 +151,7 @@ local function TestEntities(self)
 	ExpectError("SetComponent on missing component", function() probe:SetComponent("Camera", {}) end, "no Camera")
 
 	-- Every component type round-trips through Lua.
-	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "ReflectionProbe", "NavMesh", "NavAgent", "PostProcess", "RigidBody",
+	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "ReflectionProbe", "Decal", "NavMesh", "NavAgent", "PostProcess", "RigidBody",
 		"BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Joint", "CharacterController", "AudioSource", "AudioListener", "AudioReverbZone", "ParticleEmitter", "UIRect", "UIImage", "UIText", "UIButton", "UISlider", "UICheckbox", "UITextInput", "UIDropdown", "UIScrollView", "UIPanel", "UINavigation", "UIFocusRing", "Prefab", "BoneAttachment", "InverseKinematics", "SpringBone", "Ragdoll", "Networked" }) do
 		local holder = Scene.CreateEntity("Holder" .. name)
 		Expect("AddComponent " .. name, function() holder:AddComponent(name) end)
@@ -841,6 +841,14 @@ local function TestGraphics()
 	Check("ReflectionProbe settings", not unseen.Enabled and mirror.Enabled and mirror.Size[3] == 8 and mirror.Offset[3] == -2 and mirror.Intensity == 2 and mirror.BlendDistance == 0.5 and mirror.Priority == 2 and mirror.Cubemap == "")
 	ExpectError("ReflectionProbe offset outside", function() reflection:SetComponent("ReflectionProbe", { Offset = { 0, 2, 0 } }) end, "Offset")
 	reflection:SetComponent("ReflectionProbe", unseen)
+	local decalEntity = Scene.FindEntityByName("DecalProbe")
+	local hidden = decalEntity:GetComponent("Decal")
+	decalEntity:SetComponent("Decal", { Enabled = true, Size = { 2, 1, 0.5 }, Opacity = 0.5, Priority = 3, MaxAngle = 60, DrawDistance = 40, SurfaceStrength = 0 })
+	local decal = decalEntity:GetComponent("Decal")
+	Check("Decal settings", not hidden.Enabled and decal.Enabled and decal.Size[1] == 2 and decal.Opacity == 0.5 and decal.Priority == 3 and decal.MaxAngle == 60 and decal.DrawDistance == 40 and decal.SurfaceStrength == 0 and decal.AlbedoMap == "Assets/Textures/Checker.png")
+	ExpectError("Decal invalid opacity", function() decalEntity:SetComponent("Decal", { Opacity = 2 }) end, "Opacity")
+	ExpectError("Mesh invalid decal receiver", function() decalEntity:AddComponent("Mesh", { ReceiveDecals = "Sometimes" }) end, "ReceiveDecals")
+	decalEntity:SetComponent("Decal", hidden)
 	local navMesh = Scene.FindEntityByName("NavMeshProbe")
 	local walker = Scene.FindEntityByName("NavWalker")
 	local settings = navMesh:GetComponent("NavMesh")

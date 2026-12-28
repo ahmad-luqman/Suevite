@@ -14,8 +14,9 @@ namespace Suevite {
 			glm::mat4 ViewProjection, View;
 			glm::vec4 Depths;
 			glm::uvec4 GridAndLightCount;
+			glm::uvec4 DecalCount;
 		};
-		static_assert(sizeof(ClusterConstants) == 160);
+		static_assert(sizeof(ClusterConstants) == 176);
 	}
 
 	glm::vec4 LightClusterDepths(float nearClip, float farClip, bool orthographic)
@@ -108,7 +109,7 @@ namespace Suevite {
 		desc.canHaveUAVs = true;
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
-		desc.byteSize = sizeof(uint32_t) * (LightClusterWordOffset + LightClusterCount * LightClusterStride);
+		desc.byteSize = sizeof(uint32_t) * (DecalMaskWordOffset + LightClusterCount * DecalMaskWords);
 		desc.debugName = "ClusteredLightBuffer";
 		m_Buffer = device->createBuffer(desc);
 		m_BufferMemory.Resize(m_Buffer ? static_cast<size_t>(desc.byteSize) : 0);
@@ -138,7 +139,7 @@ namespace Suevite {
 	}
 
 	bool LightClusters::Build(nvrhi::ICommandList* commands, const glm::mat4& view, const glm::mat4& projection,
-							  const glm::vec4& depths, uint32_t lightCount)
+							  const glm::vec4& depths, uint32_t lightCount, uint32_t decalCount)
 	{
 		if (!IsValid())
 		{
@@ -150,7 +151,12 @@ namespace Suevite {
 			SV_CORE_WARN("SceneRenderer: cluster light count {} exceeds {}; clamping", lightCount, MaxSceneLights);
 			lightCount = MaxSceneLights;
 		}
-		const ClusterConstants constants{ projection * view, view, depths, glm::uvec4(LightClusterDimensions, lightCount) };
+		if (decalCount > MaxSceneDecals)
+		{
+			SV_CORE_WARN("SceneRenderer: cluster decal count {} exceeds {}; clamping", decalCount, MaxSceneDecals);
+			decalCount = MaxSceneDecals;
+		}
+		const ClusterConstants constants{ projection * view, view, depths, glm::uvec4(LightClusterDimensions, lightCount), glm::uvec4(decalCount, 0, 0, 0) };
 		commands->writeBuffer(m_Constants, &constants, sizeof(constants));
 		commands->setComputeState(nvrhi::ComputeState().setPipeline(m_Pipeline).addBindingSet(m_Set));
 		commands->dispatch(LightClusterDimensions.x, LightClusterDimensions.y, LightClusterDimensions.z);

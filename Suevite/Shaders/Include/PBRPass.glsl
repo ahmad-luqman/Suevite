@@ -16,6 +16,7 @@ layout(set = 0, binding = 9) uniform sampler u_LinearSampler;
 #include "FogApply.glsl"
 #include "IrradianceVolumes.glsl"
 #include "ReflectionProbes.glsl"
+#include "Decals.glsl"
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -77,6 +78,18 @@ void main()
 		return;
 	}
 
+	float viewDepth = -(u_View.View * vec4(v_WorldPosition, 1.0)).z;
+	bool clustered = u_View.ClusterGrid.w != 0u;
+	uint cluster = 0u;
+	if (clustered)
+	{
+		// Use the active render area, not the backing allocation or output dimensions.
+		uvec2 tile = min(uvec2(gl_FragCoord.xy / u_View.ViewportSize.xy * vec2(u_View.ClusterGrid.xy)), u_View.ClusterGrid.xy - 1u);
+		cluster = ClusterIndex(uvec3(tile, ClusterSlice(u_View.ClusterDepths, viewDepth, u_View.ClusterGrid.z)), u_View.ClusterGrid.xyz);
+	}
+	if (u_View.IrradianceInfo.z > 0u && material.Emissive.w > 0.5)
+		ApplyDecals(surface, v_WorldPosition, gl_FrontFacing ? normalize(v_Normal) : -normalize(v_Normal), cluster);
+
 #ifdef SUEVITE_LIGHTING_UNLIT
 	float unlitCoverage = material.Extensions.w > 0.5 ? surface.Alpha : 1.0;
 	o_Color = ApplyFog(vec4((surface.Albedo + surface.Emissive) * unlitCoverage, unlitCoverage * (1.0 - surface.Transmission)), v_WorldPosition, gl_FragCoord.xy);
@@ -88,8 +101,6 @@ void main()
 	vec3 V = normalize(u_View.CameraPosition.xyz - v_WorldPosition);
 	vec3 F0 = mix(vec3(0.04), surface.Albedo, surface.Metallic);
 	vec3 color = vec3(0.0);
-	float viewDepth = -(u_View.View * vec4(v_WorldPosition, 1.0)).z;
-	bool clustered = u_View.ClusterGrid.w != 0u;
 
 	// Directional light with cascaded soft shadows.
 	if (u_View.Sun.Direction.w > 0.5)
@@ -104,10 +115,7 @@ void main()
 	uint clusterOffset = 0u;
 	if (clustered)
 	{
-		// Use the active render area, not the backing allocation or output dimensions.
-		uvec2 tile = min(uvec2(gl_FragCoord.xy / u_View.ViewportSize.xy * vec2(u_View.ClusterGrid.xy)), u_View.ClusterGrid.xy - 1u);
-		uint slice = ClusterSlice(u_View.ClusterDepths, viewDepth, u_View.ClusterGrid.z);
-		clusterOffset = ClusterListOffset(ClusterIndex(uvec3(tile, slice), u_View.ClusterGrid.xyz));
+		clusterOffset = ClusterListOffset(cluster);
 		lightCount = u_Lights.ClusterWords[clusterOffset];
 	}
 	uint visitedLights = 0u;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Suevite/Core/MemoryTracker.h"
+#include "Suevite/Renderer/Decals.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -23,8 +24,8 @@ namespace Suevite {
 		Directional = 2
 	};
 
-	// Shared std430 light record; the packed buffer starts with MaxSceneLights of these,
-	// followed by one count and MaxSceneLights indices per cell (uint32 words).
+	// Shared std430 light record; the packed buffer starts with MaxSceneLights of these and MaxSceneDecals GpuDecals,
+	// followed by one count and MaxSceneLights indices per cell, then DecalMaskWords per cell (uint32 words).
 	struct GpuLightData
 	{
 		glm::vec4 Position;
@@ -35,8 +36,10 @@ namespace Suevite {
 	static_assert(sizeof(GpuLightData) == 64);
 	static_assert(offsetof(GpuLightData, Position) == 0 && offsetof(GpuLightData, Color) == 16);
 	static_assert(offsetof(GpuLightData, Direction) == 32 && offsetof(GpuLightData, Params) == 48);
-	inline constexpr uint32_t LightClusterWordOffset = sizeof(GpuLightData) * MaxSceneLights / sizeof(uint32_t);
+	inline constexpr uint32_t ClusterDecalOffset = sizeof(GpuLightData) * MaxSceneLights; // In bytes.
+	inline constexpr uint32_t LightClusterWordOffset = (ClusterDecalOffset + sizeof(GpuDecal) * MaxSceneDecals) / sizeof(uint32_t);
 	inline constexpr uint32_t LightClusterStride = MaxSceneLights + 1;
+	inline constexpr uint32_t DecalMaskWordOffset = LightClusterWordOffset + LightClusterCount * LightClusterStride;
 
 	// Headless mirrors of the GPU partition/plane math, used as independent test oracles.
 	// GPU depth tuple: near, far, orthographic (0/1), fragment count-diagnostic flag. Perspective requires 0 < near < far;
@@ -52,17 +55,17 @@ namespace Suevite {
 	uint32_t LightClusterIndex(glm::uvec3 cell);
 	uint32_t LightClusterListOffset(uint32_t index);
 
-	// Builds ordered per-cell light lists on the GPU. Every cell can hold the full scene budget,
+	// Builds ordered per-cell light lists and decal masks on the GPU. Every cell can hold the full scene budget,
 	// so there is no truncation or overflow fallback. Light records and lists share one buffer to
 	// retain the four-SSBO frame layout on devices at Vulkan's minimum per-stage descriptor limit.
-	// Upload the light-record prefix before Build; the compute pass only writes the list suffix.
+	// Upload the light and decal records before Build; the compute pass only writes the lists and masks after them.
 	// Resources live for the renderer's lifetime.
 	class LightClusters
 	{
 	public:
 		bool Initialize(nvrhi::IDevice* device);
 		bool Build(nvrhi::ICommandList* commands, const glm::mat4& view, const glm::mat4& projection,
-				   const glm::vec4& depths, uint32_t lightCount);
+				   const glm::vec4& depths, uint32_t lightCount, uint32_t decalCount = 0);
 		bool IsValid() const { return m_Set && m_Pipeline; }
 		nvrhi::IBuffer* GetBuffer() const { return m_Buffer; }
 
