@@ -9,6 +9,7 @@
 #include "Suevite/Network/NetworkSystem.h"
 #include "Suevite/Project/Project.h"
 #include "Suevite/Project/SaveData.h"
+#include "Suevite/Scene/DecalMarks.h"
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneEventListener.h"
@@ -539,6 +540,7 @@ namespace Suevite {
 		std::string_view GetOwnerScript(UUID owner) const override;
 		ScriptTasks& GetTasks() override { return Tasks; }
 		ScriptEvents& GetEvents() override { return Events; }
+		DecalMarks& GetMarks() override { return Marks; }
 		ScriptEvents& GetNetworkEvents() override { return NetworkEvents; }
 		SaveData& GetStorage() override;
 		bool LoadStorage(std::string& outError) override;
@@ -574,6 +576,7 @@ namespace Suevite {
 		ScriptTasks Tasks{ Lua, Context, *this };
 		ScriptEvents Events{ Lua, Context, *this, "event" };
 		ScriptEvents NetworkEvents{ Lua, Context, *this, "network event" };
+		DecalMarks Marks;
 		// Loaded on the first Storage call, so sessions that never use it never touch the disk.
 		std::optional<SaveData> Storage;
 		std::unordered_map<std::string, ScriptClass> Classes;
@@ -1305,7 +1308,10 @@ namespace Suevite {
 		// While game time stands still (Scene::SetTimeScale), so do tasks: a wait counted in frames would go on otherwise.
 		const bool timePasses = ts.GetSeconds() > 0.0f;
 		if (timePasses)
+		{
 			impl.Tasks.BeginFrame(ts.GetSeconds());
+			impl.Marks.Update(*m_Scene, ts.GetSeconds());
+		}
 
 		// Components added or changed since the last frame (outside of the Lua API).
 		if (!impl.Pending.empty())
@@ -1585,6 +1591,7 @@ namespace Suevite {
 		impl.Tasks.Clear();
 		impl.Events.Clear();
 		impl.NetworkEvents.Clear();
+		impl.Marks.Clear();
 		impl.Started = false;
 	}
 

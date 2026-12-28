@@ -5,7 +5,7 @@ sessions retained for reference. The order follows the roadmap's priorities (P0 
 P2 scale, P3 debugging and editor workflow, P4 rendering, P5 gameplay systems, P6 follow-ups), adjusted so that work a
 later session depends on comes first. Sessions 1–24 were planned against the earlier roadmap; sessions 26 onward follow
 the maturity assessment (`Docs/MaturityAssessment.md`) and the scope settled in `ROADMAP.md`.
-Updated on 28 December 2026: sessions 1–46 have shipped, and 47–60 are planned below, each with what it has to do.
+Updated on 28 December 2026: sessions 1–47 have shipped, and 48–60 are planned below, each with what it has to do.
 
 Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or more.
 
@@ -57,6 +57,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 44 | **Navigation** ✅ | Recast/Detour behind a component: navmesh baking in the editor and through automation, agents with avoidance, Lua path queries, debug drawing (L) | Shipped in [PR #126](https://github.com/ahmad-luqman/Suevite/pull/126): `NavMesh`es baked from static colliders (`navigation.bake`, or Lua for built levels) into a checked file, and `NavAgent`s walking on them through characters or by themselves ([Docs/Navigation.md](Docs/Navigation.md)). |
 | 45 | **Character follow-ups** ✅ | IK and retargeting follow-ups III (S); spring bone follow-ups III (S); powered ragdoll follow-ups II (M) | Shipped in [PR #127](https://github.com/ahmad-luqman/Suevite/pull/127): joint limits for `TwoBone` chains and end joints with viewport gizmos, skeleton pictures in the mask and joint map windows, `WholeBones` springs, still kinematic bodies in the edit preview, ragdolls that step to keep their balance and several kinematic joints. |
 | 46 | **Networking session gaps** ✅ | Scene changes with every client and reconnecting as the same peer (M); smooth corrections, entities a client destroyed, the owner's speed limit and scale (S) | Shipped in two PRs, [PR #128](https://github.com/ahmad-luqman/Suevite/pull/128) and [PR #129](https://github.com/ahmad-luqman/Suevite/pull/129): `Scene.Load` on the host takes the clients along, a token brings a client back as the peer it was, and corrected characters glide ([Docs/Networking.md](Docs/Networking.md)). |
+| 47 | **Decals** ✅ ([PR #132](https://github.com/ahmad-luqman/Suevite/pull/132) and [#133](https://github.com/ahmad-luqman/Suevite/pull/133)) | A `Decal` component drawn through the light clusters, `Mesh.ReceiveDecals`, `Scene.AddDecal` for marks from scripts, used in Emberfall, and a benchmark (L) | One of the two largest gaps of the assessment. |
 
 ## Status (28 December 2026)
 
@@ -67,14 +68,14 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
     overflow reporting and temporary memory sized from capacity, an instruction limit for scripts in the editor and the
     CLI, non-JSON connections closed by the editor server, and undecodable clips refused by `project.validate`. Its
     residuals were in sessions 30 and 32.
-- **Shipped in sessions:** sessions 1–46. The table links the PRs of the later ones; sessions 19–38 are in [PR #68](https://github.com/ahmad-luqman/Suevite/pull/68), [#69](https://github.com/ahmad-luqman/Suevite/pull/69),
+- **Shipped in sessions:** sessions 1–47. The table links the PRs of the later ones; sessions 19–38 are in [PR #68](https://github.com/ahmad-luqman/Suevite/pull/68), [#69](https://github.com/ahmad-luqman/Suevite/pull/69),
   [#70](https://github.com/ahmad-luqman/Suevite/pull/70), [#71](https://github.com/ahmad-luqman/Suevite/pull/71),
   [#72](https://github.com/ahmad-luqman/Suevite/pull/72), [#73](https://github.com/ahmad-luqman/Suevite/pull/73),
   [#75](https://github.com/ahmad-luqman/Suevite/pull/75), [#78](https://github.com/ahmad-luqman/Suevite/pull/78), [#79](https://github.com/ahmad-luqman/Suevite/pull/79), [#80](https://github.com/ahmad-luqman/Suevite/pull/80),
   the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** session 47, decals. Version 0.2.0 waits until more features are in (Outside the sessions).
+- **Next:** session 48, navigation follow-ups. Version 0.2.0 waits until more features are in (Outside the sessions).
 
 ## Planned sessions
 
@@ -83,7 +84,6 @@ feature-test checks for what Lua and the automation API reach, docs, a changelog
 
 | # | Session | Size | Why here |
 |---|---------|------|----------|
-| 47 | Decals | L | One of the two largest gaps of the assessment; Emberfall can use it at once |
 | 48 | Navigation follow-ups | M | Emberfall's enemies cannot walk around a wall yet |
 | 49 | Custom shader follow-ups | M | Wind and water, which terrain needs |
 | 50 | Terrain and large coordinates | L | The other large gap |
@@ -97,21 +97,6 @@ feature-test checks for what Lua and the automation API reach, docs, a changelog
 | 58 | HDR output | L | Changes the end of every frame, so after the passes above |
 | 59 | Cross-platform export | M | Takes its runtimes from a release |
 | 60 | Networking III | L | Large worlds first need terrain; lockstep needs determinism beyond physics |
-
-### 47. Decals (L)
-
-Bullet marks, blood, cracks, dirt and signs, projected onto the surfaces inside a box. Two PRs.
-
-- [x] Keep decal textures together with mipmaps: two texture arrays instead of an atlas, so no neighbor can show at the edges.
-- [x] A `Decal` component: albedo, normal, roughness, metallic and emissive, opacity, priority, fades by distance and by angle.
-- [x] Cull decals into the light clusters' grid, and blend them into the surface before it is lit, in custom shaders too.
-- [x] A switch on meshes for receiving decals, off by default for animated models.
-- [x] The box in the scene view, the inspector, and decals in light and reflection bakes.
-- [ ] Second PR: one Lua call that places a mark where something hit, with a fade-out and a limit that removes the oldest; sword
-  and blood marks in Emberfall; a benchmark with many decals.
-- **Not in it:** glass and particles, marks that stick to bending skin, decal normals in SSAO and screen-space reflections.
-- **Done when** a wall with overlapping decals matches the CPU's formulas at every pixel (`DecalGPU`, stricter than a stored picture), a scene without decals renders the same pixels as
-  before, and the cost of many is measured.
 
 ### 48. Navigation follow-ups (M)
 

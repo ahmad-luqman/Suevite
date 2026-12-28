@@ -8,7 +8,7 @@ The packs are not in the repository. This script takes only what the game uses:
 - every model of a pack shares that pack's one texture as a file, where the originals embed a copy each;
 - weapons and props become .glb files next to the rest.
 - music is encoded as Opus by ffmpeg, which must be on the PATH, at levels that match each other.
-It also computes the one texture that is in no pack: the ripples of the water.
+It also computes the textures that are in no pack: the ripples of the water, and the marks that blows leave.
 Running it again on the same packs writes the same bytes (the music: with the same ffmpeg)."""
 
 import json
@@ -163,8 +163,43 @@ def write_ripples(path, size=256):
 			dx, dy = dx * -0.045, dy * -0.045
 			length = math.sqrt(dx * dx + dy * dy + 1)
 			rows += bytes(round((c / length * 0.5 + 0.5) * 255) for c in (dx, dy, 1.0))
-	chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-	path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+	write_png(path, rows, size, size, 2)
+
+
+def write_png(path, rows, width, height, kind):
+	"""8 bits per channel; every row begins with its filter, 0. Kind 2 is RGB, 6 RGBA."""
+	chunk = lambda name, data: struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+	path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, kind, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+
+
+def write_blood(path, size=256):
+	"""A splash: a ragged pool, and drops thrown out around it."""
+	drops = [(0.62 * math.cos(2.4 * i) * (1 + 0.35 * math.sin(5.1 * i)), 0.62 * math.sin(2.4 * i) * (1 + 0.35 * math.sin(5.1 * i)), 0.03 + 0.035 * (i * 7 % 5) / 4) for i in range(16)]
+	rows = bytearray()
+	for y in range(size):
+		rows.append(0)
+		for x in range(size):
+			u, v = (x + 0.5) / size * 2 - 1, (y + 0.5) / size * 2 - 1
+			angle = math.atan2(v, u)
+			edge = 0.4 + 0.07 * math.sin(3 * angle + 0.7) + 0.06 * math.sin(7 * angle + 2.1) + 0.035 * math.sin(13 * angle)
+			inside = max([edge - math.hypot(u, v)] + [radius - math.hypot(u - dx, v - dy) for dx, dy, radius in drops])
+			# Darker where it is thick.
+			rows += bytes((round(104 - 44 * min(max(inside * 4, 0), 1)), 6, 8, round(min(max(inside * 40 + 0.5, 0), 1) * 235)))
+	write_png(path, rows, size, size, 6)
+
+
+def write_scratch(path, width=256, height=64):
+	"""What a blade leaves on stone: a dark groove, thickest in its middle, with a pale chipped edge above it."""
+	rows = bytearray()
+	for y in range(height):
+		rows.append(0)
+		for x in range(width):
+			u, v = (x + 0.5) / width * 2 - 1, (y + 0.5) / height * 2 - 1
+			half = 0.3 * max(1 - u * u, 0) * (1 + 0.2 * math.sin(41 * u) + 0.15 * math.sin(97 * u + 1))
+			distance = abs(v - 0.15 * math.sin(2.2 * u))
+			pale = v < 0.15 * math.sin(2.2 * u) - half * 0.45
+			rows += bytes((*((176, 170, 158) if pale else (30, 28, 27)), round(min(max((half - distance) * 14, 0), 1) * 220)))
+	write_png(path, rows, width, height, 6)
 
 
 def main():
@@ -187,6 +222,8 @@ def main():
 		return f"../../Textures/{name}.png"
 
 	write_ripples(textures / "Ripples.png")
+	write_blood(textures / "Blood.png")
+	write_scratch(textures / "Scratch.png")
 	written = set()
 	for pack, characters in CHARACTERS.items():
 		for name, clips in characters.items():

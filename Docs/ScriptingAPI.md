@@ -312,6 +312,31 @@ and a nested instance's root carries a `Prefab` component with `Prefab` alone, w
 What reading finds (see `prefab.info`) is logged once per prefab in each scene, not raised. A variant's root starts where
 its base's does unless `position` is given.
 
+### Marks where something hit
+
+`Scene.AddDecal(hit [, options])` leaves a [decal](Rendering.md#decals) on a surface and returns its entity. `hit` is what a cast
+returns, or `{ Point = Vec3, Normal = Vec3, Entity = entity or nil }`.
+
+```lua
+local hit = Physics.Raycast(muzzle, direction, 100, { Ignore = self.Entity })
+if hit then
+	Scene.AddDecal(hit, { Group = "Bullets", Limit = 100, Lifetime = 30, FadeTime = 3, Angle = math.random(360),
+		Decal = { Size = { 0.15, 0.15, 0.1 }, AlbedoMap = "Assets/Textures/BulletHole.png" } })
+end
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `Decal` | | the `Decal` component's fields. `Size` is 1 m each way unless given: keep its depth (the third) small |
+| `Angle` | 0 | degrees counterclockwise. At 0 the picture is upright on walls, and its top points to -Z on floors |
+| `Lifetime`, `FadeTime` | 0, 1 | seconds of game time until it is gone, and how many of them, at the end, it fades; a lifetime of 0 stays |
+| `Limit`, `Group` | 64, "" | how many marks the group may have (1 to 4096); the oldest goes when another would be too many |
+| `Attach` | automatic | whether it becomes a child of `hit.Entity` and moves with it: by default if that has a body that is not static, or a character controller. A door that only its transform moves needs `true` |
+
+Marks outlive the script that placed them, and end with the scene. They are not networked: call this on every peer, for example
+when a `Network.Send("Clients", ...)` arrives. The first use of a picture prepares it for the GPU; to have that done while loading, put a decal
+with it somewhere out of sight in the scene. An invalid hit or option is a script error.
+
 ### Switching scenes
 
 `Scene.Load(path)` replaces the playing scene with the scene file `path` (a project-relative `.bscene`

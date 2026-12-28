@@ -122,7 +122,8 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   multiplied by their alpha. Records and a bit per decal and cluster are in the lights' buffer, as the frame layout is at four storage
   buffers. `ApplyDecals` (`Include/Decals.glsl`; `LookUpDecal` is the tests' oracle) changes the `Surface` after the material or
   surface shader and before any lighting, unlit too, for draws whose material record has `Emissive.w` set. The depth and normal prepass,
-  and so SSAO and screen-space reflections' directions, do not know decals.
+  and so SSAO and screen-space reflections' directions, do not know decals. `DecalMarks` (Scene, owned by the `ScriptEngine`) ages and limits what
+  `Scene.AddDecal` placed.
 - **Navigation.** `navigation.bake` (`Navigation/NavMeshBaker`: Recast, one job per tile) measures the static bodies
   `StaticPhysicsShapes::CollectGeometry` copies out, in the NavMesh entity's own space, and writes `.bnavmesh` (`Asset/NavMeshData`: strict binary with
   Recast's polygons, never Detour's blobs, which nothing can check; `NavMeshSurface` makes Detour's tiles at load). Recast sees surfaces only, so

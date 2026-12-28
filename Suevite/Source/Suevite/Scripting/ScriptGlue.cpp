@@ -18,6 +18,7 @@
 #include "Suevite/Project/SaveData.h"
 #include "Suevite/Renderer/DebugDraw.h"
 #include "Suevite/Scene/ComponentRegistry.h"
+#include "Suevite/Scene/DecalMarks.h"
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/Scene.h"
 #include "Suevite/Scene/SceneSerializer.h"
@@ -1156,6 +1157,85 @@ namespace Suevite {
 			};
 		}
 
+		// What Scene.AddDecal was asked for.
+		struct DecalMarkRequest
+		{
+			glm::vec3 Point{ 0.0f };
+			glm::vec3 Normal{ 0.0f };
+			ScriptEntity Target;
+			// In degrees.
+			float Angle = 0.0f;
+			std::optional<bool> Attach;
+			nlohmann::json Decal = nlohmann::json::object();
+			DecalMarks::Settings Settings;
+		};
+
+		// Reads both tables without running a script's metamethods. Anything wrong is an error.
+		DecalMarkRequest ReadDecalMark(const sol::table& hit, const sol::object& options)
+		{
+			DecalMarkRequest request;
+			const auto point = hit.raw_get<sol::object>("Point"), normal = hit.raw_get<sol::object>("Normal"), entity = hit.raw_get<sol::object>("Entity");
+			if (!point.is<glm::vec3>() || !normal.is<glm::vec3>() || !(IsNil(entity) || entity.is<ScriptEntity>()))
+				throw std::runtime_error("Scene.AddDecal: expected a hit, such as Physics.Raycast returns: { Point = Vec3, Normal = Vec3, Entity = entity or nil }");
+			request.Point = point.as<glm::vec3>();
+			request.Normal = normal.as<glm::vec3>();
+			RequireFiniteVector("Scene.AddDecal", "Point", request.Point);
+			RequireFiniteVector("Scene.AddDecal", "Normal", request.Normal);
+			if (const float length = glm::length(request.Normal); !std::isfinite(length) || length <= 1e-6f)
+				throw std::runtime_error("Scene.AddDecal: Normal must not be zero");
+			if (!IsNil(entity))
+				request.Target = entity.as<ScriptEntity>();
+			if (IsNil(options))
+				return request;
+			if (options.get_type() != sol::type::table)
+				throw std::runtime_error("Scene.AddDecal: options must be a table or nil");
+			for (const auto& entry : options.as<sol::table>())
+			{
+				const sol::object& key = entry.first;
+				const sol::object& value = entry.second;
+				const std::string name = key.get_type() == sol::type::string ? key.as<std::string>() : std::string("(not a name)");
+				const auto number = [&](float minimum) {
+					const float result = value.get_type() == sol::type::number ? value.as<float>() : std::numeric_limits<float>::quiet_NaN();
+					if (!std::isfinite(result) || result < minimum)
+						throw std::runtime_error(fmt::format("Scene.AddDecal: {} must be a number{}", name, minimum == 0.0f ? " that is not negative" : ""));
+					return result;
+				};
+				if (name == "Decal" && value.get_type() == sol::type::table)
+					request.Decal = LuaToJson(value.as<sol::table>());
+				else if (name == "Decal")
+					throw std::runtime_error("Scene.AddDecal: Decal must be a table with the component's fields");
+				else if (name == "Angle")
+					request.Angle = number(std::numeric_limits<float>::lowest());
+				else if (name == "Lifetime")
+					request.Settings.Lifetime = number(0.0f);
+				else if (name == "FadeTime")
+					request.Settings.FadeTime = number(0.0f);
+				else if (name == "Limit")
+				{
+					const float limit = number(0.0f);
+					constexpr uint32_t MaxMarks = 4096;
+					if (limit < 1.0f || limit > static_cast<float>(MaxMarks) || limit != std::floor(limit))
+						throw std::runtime_error(fmt::format("Scene.AddDecal: Limit must be a whole number from 1 to {}", MaxMarks));
+					request.Settings.Limit = static_cast<uint32_t>(limit);
+				}
+				else if (name == "Group")
+				{
+					if (value.get_type() != sol::type::string)
+						throw std::runtime_error("Scene.AddDecal: Group must be a string");
+					request.Settings.Group = value.as<std::string>();
+				}
+				else if (name == "Attach")
+				{
+					if (value.get_type() != sol::type::boolean)
+						throw std::runtime_error("Scene.AddDecal: Attach must be a boolean");
+					request.Attach = value.as<bool>();
+				}
+				else
+					throw std::runtime_error("Scene.AddDecal: unknown option '" + name + "' (valid: Decal, Angle, Lifetime, FadeTime, Limit, Group, Attach)");
+			}
+			return request;
+		}
+
 		void RegisterScene(sol::state& lua, ScriptContext& context)
 		{
 			sol::table scene = lua.create_named_table("Scene");
@@ -1225,6 +1305,25 @@ namespace Suevite {
 					context.Host->EnsureInstances(tree);
 				}
 				return MakeEntity(state, context, root);
+			};
+			scene["AddDecal"] = [&context](sol::this_state state, const sol::table& hit, const sol::object& options) {
+				const DecalMarkRequest request = ReadDecalMark(hit, options);
+				Scene& activeScene = RequireScene(context);
+				if (!context.Host)
+					throw std::runtime_error("Scene.AddDecal requires Play");
+				Entity decal = activeScene.CreateEntity("Decal");
+				decal.GetTransform().Translation = request.Point;
+				decal.GetTransform().Rotation = DecalMarks::GetRotation(request.Normal, glm::radians(request.Angle));
+				if (std::string error; !ComponentRegistry::AddOrPatch(decal, "Decal", request.Decal, error))
+				{
+					activeScene.DestroyEntity(decal);
+					throw std::runtime_error("Scene.AddDecal: " + error);
+				}
+				// One whose entity is gone since the hit stays where it is.
+				if (const Entity parent = request.Target.Resolve(); parent && request.Attach.value_or(DecalMarks::Moves(parent)))
+					activeScene.SetParent(decal, parent, true);
+				context.Host->GetMarks().Add(activeScene, decal, request.Settings);
+				return MakeEntity(state, context, decal);
 			};
 			scene["Destroy"] = [&context](const ScriptEntity& entity) {
 				if (Entity resolved = entity.Resolve())

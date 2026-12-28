@@ -100,4 +100,24 @@ function World.Sound(name, position, volume)
 	Audio.PlayOneShot("Assets/Audio/" .. name .. ".ogg", position, (volume or 1) * (0.85 + 0.15 * Math.Random()), "SFX", { ReverbSend = 0.25 })
 end
 
+-- Marks on the level. Each is turned by the golden angle from the last, so that no two beside each other look alike.
+local MarkCount = 0
+
+-- Blood on the floor below a wound.
+function World.Blood(position, size)
+	local floor = Physics.Raycast(position + Vec3(0, 1, 0), Vec3(0, -1, 0), 3, { Layers = { "Default" } })
+	if not floor then return end
+	MarkCount = MarkCount + 1
+	Scene.AddDecal(floor, { Group = "Blood", Limit = 24, Lifetime = 45, FadeTime = 8, Angle = MarkCount * 137.5 % 360,
+		Decal = { Size = { size, size, 0.5 }, AlbedoMap = "Assets/Textures/Blood.png", Roughness = 0.25, DrawDistance = 40 } })
+end
+
+-- What a blade leaves on a wall within its reach, `angle` degrees from level.
+function World.Scratch(from, direction, reach, angle)
+	local wall = Physics.Raycast(from, direction, reach, { Layers = { "Default" } })
+	if not wall or math.abs(wall.Normal.y) > 0.5 then return end
+	Scene.AddDecal(wall, { Group = "Scratches", Limit = 40, Lifetime = 90, FadeTime = 10, Angle = angle,
+		Decal = { Size = { 1.1, 0.16, 0.4 }, AlbedoMap = "Assets/Textures/Scratch.png", Roughness = 0.9, DrawDistance = 30 } })
+end
+
 return World

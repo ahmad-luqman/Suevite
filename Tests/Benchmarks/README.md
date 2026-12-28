@@ -1,6 +1,6 @@
 # Frame-time benchmarks
 
-Two fixed workloads. The **crowd** (sessions 3–4, `BenchmarkScene.h`) is small and uniform: it watches batching and
+Two fixed workloads with budgets, and [one for decals](#decals-session-47) without. The **crowd** (sessions 3–4, `BenchmarkScene.h`) is small and uniform: it watches batching and
 animation. The **world** (session 34, `WorldScene.h`) is a level: it watches what grows with the size of a scene. The
 crowd is described first; [the world](#the-world-session-34) has its own section.
 
@@ -178,3 +178,24 @@ On CI's software GPU (lavapipe) a frame went from 2,866 ms (`main` at `a239862b`
 The technique follows from the profile: gathering and recording took most of the frame on the CPU, and most draws were shadow
 draws. Culling on the GPU would have left the recording, and would know what is hidden only after lights and their shadow
 maps were chosen.
+
+## Decals (session 47)
+
+`DecalScene.h` is one scene three times, 1920×1080: a floor and 400 boxes without decals (`decals-none`), with 1,000 of them spread
+out, of which the 256 that count most are drawn (`decals-spread`), and with 32 that each cover the whole picture
+(`decals-stacked`). All have an albedo and a normal map. What differs between the three is what decals cost. They are run by hand and have no
+budget in CI:
+
+```sh
+./build-release/bin/SueviteBenchmark gpu decals.json decals-spread
+```
+
+Eight alternating runs of each on an Apple M4 Max in use as a desktop, validation on; medians, with the lowest and highest run:
+
+| Workload | Lighting on the GPU (ms) | Clusters (ms) | Render on the CPU (ms) |
+|---|---:|---:|---:|
+| `decals-none` | 0.87 (0.46–1.14) | 0.02 | 1.20 (1.10–1.32) |
+| `decals-spread` | 1.32 (0.56–2.57) | 0.07 | 1.70 (1.51–1.80) |
+| `decals-stacked` | 2.49 (2.05–2.60) | 0.01 | 1.25 (1.18–1.31) |
+
+So a pixel pays for the decals on it, about 0.05 ms per layer over a whole 1080p picture, and the CPU about 0.5 ms for finding 1,000.
