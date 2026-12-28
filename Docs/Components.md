@@ -190,6 +190,14 @@ Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `Spacing`
 
 Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `Offset` (number[3]), `Intensity` (number), `BlendDistance` (number), `Cubemap` (string)
 
+## NavMesh
+
+Fields: `Enabled` (boolean), `Size` (number[3]), `AgentRadius` (number), `AgentHeight` (number), `MaxSlope` (number), `StepHeight` (number), `CellSize` (number), `Layer` (string), `Mesh` (string)
+
+## NavAgent
+
+Fields: `Enabled` (boolean), `Speed` (number), `Acceleration` (number), `TurnSpeed` (number), `StoppingDistance` (number), `Radius` (number), `Height` (number), `BaseOffset` (number), `Avoidance` (enum: Off, Low, Medium, High)
+
 ## List element types
 
 ### AnimationEvent

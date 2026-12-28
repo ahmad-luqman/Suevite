@@ -5,7 +5,7 @@ sessions retained for reference. The order follows the roadmap's priorities (P0 
 P2 scale, P3 debugging and editor workflow, P4 rendering, P5 gameplay systems, P6 follow-ups), adjusted so that work a
 later session depends on comes first. Sessions 1–24 were planned against the earlier roadmap; sessions 26 onward follow
 the maturity assessment (`Docs/MaturityAssessment.md`) and the scope settled in `ROADMAP.md`.
-Updated on 28 December 2026: sessions 1–43 have shipped, and session 44 is next.
+Updated on 28 December 2026: sessions 1–44 have shipped, and session 45 is next.
 
 Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or more.
 
@@ -53,8 +53,8 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 40 | **Custom shaders** ✅ | User materials with their own GLSL fragment code against a documented interface, errors in `project.validate` (L) | Shipped in [PR #122](https://github.com/ahmad-luqman/Suevite/pull/122): `.bshader` surface code with parameters, textures and unlit or custom lighting ([Docs/CustomShaders.md](Docs/CustomShaders.md)), compiled into every mesh pass, with errors by file and line in `project.validate`, `asset.write` and `shader.info`. Moving vertices and reading the scene behind a surface remain follow-ups. |
 | 41 | **Fog** ✅ | Height fog, then froxel volumetric fog lit by the clustered lights and shadows (M) | Shipped in [PR #123](https://github.com/ahmad-luqman/Suevite/pull/123): a `Fog` component with exact height fog on surfaces, sky, glass and particles, and a volume without history lit by the sun's cascades and the clustered lights with their shadows ([Docs/Rendering.md](Docs/Rendering.md#fog)). |
 | 42 | **Global illumination** ✅ | One MoltenVK-friendly technique: baked irradiance probes or compute-updated DDGI-style probes (L) | Shipped in [PR #124](https://github.com/ahmad-luqman/Suevite/pull/124): `IrradianceVolume`s of baked probes with DDGI-style visibility, pictured by the engine's own renderer with several bounces (`lighting.bake`) ([Docs/Rendering.md](Docs/Rendering.md#baked-indirect-light)). |
-| 43 | **Reflection probes and SSR** ✅ | Box-projected cubemap probes captured in the editor, then screen-space reflections (L) | Done: `ReflectionProbe`s pictured by `lighting.bake` with the baked indirect light, and `PostProcess.SSREnabled` tracing the picture's depths without history, falling back to them ([Docs/Rendering.md](Docs/Rendering.md#reflection-probes)). |
-| 44 | **Navigation** | Recast/Detour behind a component: navmesh baking in the editor and through automation, agents with avoidance, Lua path queries, debug drawing (L) | P5. |
+| 43 | **Reflection probes and SSR** ✅ | Box-projected cubemap probes captured in the editor, then screen-space reflections (L) | Shipped in [PR #125](https://github.com/ahmad-luqman/Suevite/pull/125): `ReflectionProbe`s pictured by `lighting.bake` with the baked indirect light, and `PostProcess.SSREnabled` tracing the picture's depths without history, falling back to them ([Docs/Rendering.md](Docs/Rendering.md#reflection-probes)). |
+| 44 | **Navigation** ✅ | Recast/Detour behind a component: navmesh baking in the editor and through automation, agents with avoidance, Lua path queries, debug drawing (L) | Shipped in [PR #126](https://github.com/ahmad-luqman/Suevite/pull/126): `NavMesh`es baked from static colliders (`navigation.bake`, or Lua for built levels) into a checked file, and `NavAgent`s walking on them through characters or by themselves ([Docs/Navigation.md](Docs/Navigation.md)). |
 | 45 | **Character follow-ups** | IK and retargeting follow-ups III (S); spring bone follow-ups III (S); powered ragdoll follow-ups II (M) | P6. The follow-ups of sessions 17–24, which had no session. The real game (session 33) may reorder them. |
 
 ## Status (28 December 2026)
@@ -73,7 +73,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
   the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** navigation (session 44), or the networking session gaps.
+- **Next:** character follow-ups (session 45), or the networking session gaps.
 
 ## Later (one session each)
 

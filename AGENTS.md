@@ -36,7 +36,8 @@ files, asset cache), `Physics` (Jolt), `Audio` (miniaudio, with Ogg Vorbis and O
 component layout, widgets and their mouse/keyboard/gamepad interaction, immediate-mode `UI.*`, TrueType fonts;
 drawn through ImGui after the scene), `Scripting` (Lua 5.4 + sol2; timers, coroutines, events), `Project`
 (project files, exporter and platform packages, save data), `Network` (ENet UDP transport and an in-process simulated
-link, the wire protocol, snapshot replication and host/client sessions), `Automation` (command API, session, TCP server,
+link, the wire protocol, snapshot replication and host/client sessions), `Navigation` (Recast
+bakes, Detour paths and crowds), `Automation` (command API, session, TCP server,
 editor history and selection, the script debugger's protocol and server).
 
 Other directories: `Docs/` (scripting API, rendering guide, generated command/component references), `Tests/Data/FeatureTest`
@@ -116,6 +117,14 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   with two more targets (what of the color is reflection, and the factor that made it so), used only while they run. Whatever
   changes the color after `reflection` in `PBRPass.glsl` (occlusion, coat, fog) must change `specular` too, or the swap leaves
   a rest. Their chains are padded so that each level is exactly half the one before, whatever part of the targets is rendered.
+- **Navigation.** `navigation.bake` (`Navigation/NavMeshBaker`: Recast, one job per tile) measures the static bodies
+  `StaticPhysicsShapes::CollectGeometry` copies out, in the NavMesh entity's own space, and writes `.bnavmesh` (`Asset/NavMeshData`: strict binary with
+  Recast's polygons, never Detour's blobs, which nothing can check; `NavMeshSurface` makes Detour's tiles at load). Recast sees surfaces only, so
+  `CloseSolids` closes the cells inside convex shapes. The file keeps a hash of the colliders' settings and rounded places: a new collider kind goes into
+  `DescribeColliders`. `NavMeshSet` answers queries in world space, running or not. `NavigationSystem` (scripts before it, animation and physics after)
+  keeps a `dtCrowd` per mesh and starts every update from where the entity really is; a character gets the velocity that leads to
+  the crowd's place, anything else its transform. The crowd avoids walls too, so near the end of its way an agent stops
+  avoiding, and one that gets no closer there has arrived. Agents go in the order of UUIDs. See `Docs/Navigation.md`.
 - **Animation graphs and root motion.** `Animator.StateMachine` names a shared `.banimgraph` asset
   (`AnimationGraph`, cached/reloaded by `AssetManager`, authored through `asset.write/read`). Runtime
   parameters and triggers belong to each playback. Transitions use array priority, at most one per update;
@@ -631,6 +640,7 @@ Other rules:
   and puts its `lua` blocks into the starter game; the editor steps are checked by hand when that UI changes.
 - CI: `Docs/CI.md` (the workflows and their shared setup action, caches, what CI does not check).
 - Debugging: `Docs/Debugging.md` (the script debugger, its clients: the VS Code extension in `Tools/VSCode`, `scripts/dap_editor.py`).
+- Navigation: `Docs/Navigation.md` (baking, agents, queries, limits).
 - Networking: `Docs/Networking.md` (sessions, the handshake and disconnect reasons, replication, authority, the transport).
 - Shipping: `Docs/Shipping.md` (project identity, export and platform packages, signing, the release pipeline).
 - Custom shaders: `Docs/CustomShaders.md` (the interface of `.bshader` files, which projects rely on, and how it is compiled).

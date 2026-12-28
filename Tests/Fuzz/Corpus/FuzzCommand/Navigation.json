@@ -1,0 +1,1 @@
+[{"command":"entity.create","params":{"name":"Floor","components":{"RigidBody":{},"BoxCollider":{"HalfExtents":[3,0.5,3]}}}},{"command":"entity.create","params":{"name":"Mesh","components":{"NavMesh":{"Size":[4,2,4],"CellSize":0.5},"NavAgent":{}}}},{"command":"navigation.info"},{"command":"navigation.bake"},{"command":"navigation.path","params":{"from":[0,0,0],"to":[1,0,1]}}]

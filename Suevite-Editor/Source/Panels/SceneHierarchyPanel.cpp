@@ -39,6 +39,8 @@ namespace Suevite {
 				{ "Fog", "Fog", { { "Fog", nlohmann::json::object() } } },
 				{ "Irradiance Volume", "Irradiance Volume", { { "IrradianceVolume", nlohmann::json::object() }, { "Transform", { { "Translation", { 0, 2, 0 } } } } } },
 				{ "Reflection Probe", "Reflection Probe", { { "ReflectionProbe", nlohmann::json::object() }, { "Transform", { { "Translation", { 0, 2, 0 } } } } } },
+				{ "Nav Mesh", "NavMesh", { { "NavMesh", nlohmann::json::object() } } },
+				{ "Nav Agent", "Agent", { { "Mesh", { { "Mesh", "builtin://Capsule" } } }, { "CapsuleCollider", nlohmann::json::object() }, { "CharacterController", nlohmann::json::object() }, { "NavAgent", { { "BaseOffset", 1.0f } } } } },
 				{ "Post Process", "PostProcessing", { { "PostProcess", nlohmann::json::object() } } },
 				{ "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } } },
 				{ "Particle Emitter", "Particle Emitter", { { "ParticleEmitter", nlohmann::json::object() } } },

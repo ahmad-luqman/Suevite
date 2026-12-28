@@ -178,6 +178,7 @@ ENTRIES = (
            file("public/libbacktrace/LICENSE"), text("Contains ConcurrentQueue:"), comment("public/client/tracy_concurrentqueue.h", "Cameron Desrochers"),
            text("Contains SPSCQueue:"), comment("public/client/tracy_SPSCQueue.h", "Erik Rigtorp")), optional=True),
     Entry("Vulkan-Headers", "https://github.com/KhronosGroup/Vulkan-Headers", "VulkanHeaders", (text("Copyright The Khronos Group Inc. and contributors\n" + APACHE),)),
+    Entry("Recast Navigation", "https://github.com/recastnavigation/recastnavigation", "recast", (file("License.txt"),)),
     Entry("Zstandard", "https://github.com/facebook/zstd", "zstd", (file("LICENSE"),)),
     # Code the engine's own shaders took over (Suevite/Shaders/Tonemap.frag).
     Entry("Baking Lab (the ACES tonemapping fit, by Stephen Hill)", "https://github.com/TheRealMJP/BakingLab", "", (file("cmake/Notices/BakingLab.txt"),)),

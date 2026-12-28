@@ -62,6 +62,7 @@ target_link_libraries(Suevite
 		SueviteTextureCodecs
 		libzstd_static
 		SueviteEnet
+		SueviteRecast
 		SueviteVorbis
 		SueviteOpusFile
 		glslang

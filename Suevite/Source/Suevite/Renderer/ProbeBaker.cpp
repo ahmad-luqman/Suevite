@@ -105,7 +105,7 @@ namespace Suevite {
 		bool IsMoving(Entity entity)
 		{
 			const auto* body = entity.TryGetComponent<RigidBodyComponent>();
-			return (body && body->Type != RigidBodyType::Static) || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<AnimatorComponent>() || entity.HasComponent<BoneAttachmentComponent>();
+			return (body && body->Type != RigidBodyType::Static) || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<AnimatorComponent>() || entity.HasComponent<BoneAttachmentComponent>() || entity.HasComponent<NavAgentComponent>();
 		}
 
 		// The pictures of a batch of probes, one below the other: nvrhi places copies into staging textures wrongly unless they

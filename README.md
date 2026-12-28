@@ -51,6 +51,7 @@ build/bin/suevite --project Samples/Tetris project.export '{"output": "Dist/Tetr
 - [Docs/Shipping.md](Docs/Shipping.md) — icon, version and company, platform packages, the asset archive, signing, crash reports, the release pipeline
 - [Docs/MCP.md](Docs/MCP.md) — schema-driven agent tools over stdio or the running editor
 - [Docs/CustomShaders.md](Docs/CustomShaders.md) — materials with their own GLSL surface code
+- [Docs/Navigation.md](Docs/Navigation.md) — finding ways around walls: baking navigation meshes, agents, path queries
 - [Docs/Debugging.md](Docs/Debugging.md) — breakpoints and stepping for Lua scripts, in VS Code, other editors and for agents
 - [Docs/AutomationCommands.md](Docs/AutomationCommands.md), [Docs/Components.md](Docs/Components.md) — generated references
 - [ROADMAP.md](ROADMAP.md) — scope, planned work and known gaps; [ROADMAP-SESSIONS.md](ROADMAP-SESSIONS.md) — the same work as session milestones

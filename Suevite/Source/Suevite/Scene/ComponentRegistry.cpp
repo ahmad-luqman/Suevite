@@ -15,6 +15,8 @@
 #include "Suevite/Physics/RagdollRules.h"
 #include "Suevite/Project/Project.h"
 #include "Suevite/Renderer/Fog.h"
+#include "Suevite/Navigation/NavMeshBaker.h"
+#include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
 #include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/LocalShadows.h"
@@ -517,6 +519,7 @@ namespace Suevite {
 		}
 
 		constexpr const char* s_RigidBodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
+		constexpr const char* s_NavAvoidanceNames[] = { "Off", "Low", "Medium", "High" };
 		constexpr const char* s_ProjectionTypeNames[] = { "Perspective", "Orthographic" };
 		constexpr const char* s_JointTypeNames[] = { "Fixed", "Point", "Hinge", "Slider", "Distance", "Cone", "SixDOF" };
 		constexpr const char* s_JointMotorModeNames[] = { "Off", "Velocity", "Position" };
@@ -532,6 +535,7 @@ namespace Suevite {
 		constexpr const char* s_NetworkAuthorityNames[] = { "Server", "Owner", "Predicted" };
 		// Names are indexed by enum value; a new enum value needs a name here.
 		static_assert(std::size(s_RigidBodyTypeNames) == static_cast<size_t>(RigidBodyType::Kinematic) + 1);
+		static_assert(std::size(s_NavAvoidanceNames) == static_cast<size_t>(NavAvoidance::High) + 1);
 		static_assert(std::size(s_ProjectionTypeNames) == static_cast<size_t>(SceneCamera::ProjectionType::Orthographic) + 1);
 		static_assert(std::size(s_JointTypeNames) == static_cast<size_t>(JointType::SixDOF) + 1);
 		static_assert(std::size(s_JointMotorModeNames) == static_cast<size_t>(JointMotorMode::Position) + 1);
@@ -963,6 +967,32 @@ namespace Suevite {
 			r.Field("Intensity", c.Intensity);
 			r.Field("BlendDistance", c.BlendDistance);
 			r.AssetField("Cubemap", c.Cubemap);
+		}
+
+		void Fields(FieldReader& r, NavMeshComponent& c)
+		{
+			r.Field("Enabled", c.Enabled);
+			r.Field("Size", c.Size);
+			r.Field("AgentRadius", c.AgentRadius);
+			r.Field("AgentHeight", c.AgentHeight);
+			r.Field("MaxSlope", c.MaxSlope);
+			r.Field("StepHeight", c.StepHeight);
+			r.Field("CellSize", c.CellSize);
+			r.Field("Layer", c.Layer);
+			r.AssetField("Mesh", c.Mesh);
+		}
+
+		void Fields(FieldReader& r, NavAgentComponent& c)
+		{
+			r.Field("Enabled", c.Enabled);
+			r.Field("Speed", c.Speed);
+			r.Field("Acceleration", c.Acceleration);
+			r.Field("TurnSpeed", c.TurnSpeed);
+			r.Field("StoppingDistance", c.StoppingDistance);
+			r.Field("Radius", c.Radius);
+			r.Field("Height", c.Height);
+			r.Field("BaseOffset", c.BaseOffset);
+			r.EnumField("Avoidance", c.Avoidance, s_NavAvoidanceNames);
 		}
 
 		void Fields(FieldReader& r, RigidBodyComponent& c)
@@ -1680,6 +1710,36 @@ namespace Suevite {
 			};
 		}
 
+		json Write(const NavMeshComponent& c)
+		{
+			return {
+				{ "Enabled", c.Enabled },
+				{ "Size", ToJson(c.Size) },
+				{ "AgentRadius", c.AgentRadius },
+				{ "AgentHeight", c.AgentHeight },
+				{ "MaxSlope", c.MaxSlope },
+				{ "StepHeight", c.StepHeight },
+				{ "CellSize", c.CellSize },
+				{ "Layer", c.Layer },
+				{ "Mesh", c.Mesh },
+			};
+		}
+
+		json Write(const NavAgentComponent& c)
+		{
+			return {
+				{ "Enabled", c.Enabled },
+				{ "Speed", c.Speed },
+				{ "Acceleration", c.Acceleration },
+				{ "TurnSpeed", c.TurnSpeed },
+				{ "StoppingDistance", c.StoppingDistance },
+				{ "Radius", c.Radius },
+				{ "Height", c.Height },
+				{ "BaseOffset", c.BaseOffset },
+				{ "Avoidance", s_NavAvoidanceNames[static_cast<int>(c.Avoidance)] },
+			};
+		}
+
 		json Write(const RigidBodyComponent& c)
 		{
 			return {
@@ -2104,6 +2164,16 @@ namespace Suevite {
 		std::string Validate(const IrradianceVolumeComponent& c)
 		{
 			return ValidateIrradianceVolume(c);
+		}
+
+		std::string Validate(const NavMeshComponent& c)
+		{
+			return ValidateNavMesh(c);
+		}
+
+		std::string Validate(const NavAgentComponent& c)
+		{
+			return ValidateNavAgent(c);
 		}
 
 		std::string Validate(const ReflectionProbeComponent& c)
@@ -2694,6 +2764,8 @@ namespace Suevite {
 			infos.push_back(MakeInfo<FogComponent>("Fog"));
 			infos.push_back(MakeInfo<IrradianceVolumeComponent>("IrradianceVolume"));
 			infos.push_back(MakeInfo<ReflectionProbeComponent>("ReflectionProbe"));
+			infos.push_back(MakeInfo<NavMeshComponent>("NavMesh"));
+			infos.push_back(MakeInfo<NavAgentComponent>("NavAgent"));
 
 			// What a network session sends when it changes (ComponentInfo::ReplicatedFields). Everything else reaches a
 			// client only inside the entity's spawn. Asset fields are left out: a client would load whatever path a host

@@ -5,7 +5,7 @@
 namespace Suevite {
 
 	ViewportSettings::ViewportSettings()
-		: m_Value{ { "operation", "Translate" }, { "space", "Local" }, { "snap", false }, { "translationStep", 0.5f }, { "rotationStep", 15.0f }, { "scaleStep", 0.1f }, { "vertexSnap", false }, { "grid", true }, { "colliders", true }, { "lightGizmos", true }, { "cameraGizmos", true }, { "audioGizmos", true }, { "particleGizmos", true }, { "selectionBounds", false }, { "uiBounds", true }, { "debugLines", true }, { "selectionOutline", true } }
+		: m_Value{ { "operation", "Translate" }, { "space", "Local" }, { "snap", false }, { "translationStep", 0.5f }, { "rotationStep", 15.0f }, { "scaleStep", 0.1f }, { "vertexSnap", false }, { "grid", true }, { "colliders", true }, { "lightGizmos", true }, { "cameraGizmos", true }, { "audioGizmos", true }, { "particleGizmos", true }, { "navigationGizmos", true }, { "selectionBounds", false }, { "uiBounds", true }, { "debugLines", true }, { "selectionOutline", true } }
 	{
 	}
 
@@ -19,7 +19,7 @@ namespace Suevite {
 		auto space = S::String("Gizmo axes; scale follows local axes");
 		space["enum"] = { "Local", "World" };
 		auto properties = nlohmann::json{ { "operation", operation }, { "space", space }, { "translationStep", S::Number("World units", 0.0001, 10000) }, { "rotationStep", S::Number("Degrees", 0.0001, 360) }, { "scaleStep", S::Number("Scale increment", 0.0001, 100) } };
-		for (const char* key : { "snap", "vertexSnap", "grid", "colliders", "lightGizmos", "cameraGizmos", "audioGizmos", "particleGizmos", "selectionBounds", "uiBounds", "debugLines", "selectionOutline" })
+		for (const char* key : { "snap", "vertexSnap", "grid", "colliders", "lightGizmos", "cameraGizmos", "audioGizmos", "particleGizmos", "navigationGizmos", "selectionBounds", "uiBounds", "debugLines", "selectionOutline" })
 			properties[key] = S::Boolean();
 		return S::Object(properties);
 	}
@@ -46,7 +46,7 @@ namespace Suevite {
 		return { operation, m_Value["space"] == "World" ? GizmoSpace::World : GizmoSpace::Local,
 				 m_Value["snap"].get<bool>(), m_Value["vertexSnap"].get<bool>(),
 				 m_Value["translationStep"].get<float>(), m_Value["rotationStep"].get<float>(), m_Value["scaleStep"].get<float>(),
-				 m_Value["grid"].get<bool>(), m_Value["colliders"].get<bool>(), m_Value["lightGizmos"].get<bool>(), m_Value["cameraGizmos"].get<bool>(), m_Value["audioGizmos"].get<bool>(), m_Value["particleGizmos"].get<bool>(),
+				 m_Value["grid"].get<bool>(), m_Value["colliders"].get<bool>(), m_Value["lightGizmos"].get<bool>(), m_Value["cameraGizmos"].get<bool>(), m_Value["audioGizmos"].get<bool>(), m_Value["particleGizmos"].get<bool>(), m_Value["navigationGizmos"].get<bool>(),
 				 m_Value["uiBounds"].get<bool>(), m_Value["debugLines"].get<bool>(), m_Value["selectionOutline"].get<bool>(), m_Value["selectionBounds"].get<bool>() };
 	}
 

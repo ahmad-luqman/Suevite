@@ -54,8 +54,7 @@ ready" is a claim for after P1.
 - The assessment's five verified defects were fixed in PR #74: physics reports overflows and sizes its temporary memory
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
-- The largest gaps, by the assessment: networking without scene switching, no navigation,
-  decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
+- The largest gaps, by the assessment: networking without scene switching, no decals, terrain or custom shaders, a CPU cost that grows linearly with entity count.
 
 ---
 
@@ -143,9 +142,9 @@ those too.
 
 ## P5 — Gameplay systems and content
 
-- **Navigation — L.** Recast/Detour behind a component: navmesh baking from static colliders in the editor and through
-  automation, agents with avoidance, path queries from Lua, and debug drawing. Emberfall's enemies steer by short casts
-  and cannot find a way around a wall, so its rooms are laid out for that.
+- **Navigation follow-ups — M.** Links between parts of a mesh (jumps, ladders, doors), obstacles that cut the mesh while they
+  move (Detour's tile cache, or baking single tiles again), areas with costs, and Emberfall's enemies on it: they steer by
+  short casts and cannot find a way around a wall, so its rooms are laid out for that.
 - **Terrain — L.** Heightfield terrain with a Jolt heightfield collider, splat-mapped materials and foliage instancing;
   large coordinates (camera-relative rendering, then origin shifting) with it.
 - **Game UI text — M.** Text shaping (HarfBuzz), fallback fonts, right-to-left text and IME input, then string tables

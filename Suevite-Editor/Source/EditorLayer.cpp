@@ -31,6 +31,8 @@
 #include "Suevite/Physics/PhysicsWorld.h"
 #include "Suevite/Renderer/DebugDraw.h"
 #include "Suevite/Renderer/GraphicsDevice.h"
+#include "Suevite/Navigation/NavMeshBaker.h"
+#include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Renderer/IrradianceVolumes.h"
 #include "Suevite/Renderer/ReflectionProbes.h"
 #include "Suevite/Renderer/PlayStatistics.h"
@@ -404,6 +406,8 @@ namespace Suevite {
 				DrawIrradianceVolume(entity);
 			if (component == "ReflectionProbe")
 				DrawReflectionProbe(entity);
+			if (component == "NavMesh")
+				DrawNavMeshBake(entity);
 		};
 
 		if (!m_Options.ProjectPath.empty())
@@ -1449,6 +1453,39 @@ namespace Suevite {
 		DebugDraw::Sphere(glm::vec3(*frame * glm::vec4(position, 1.0f)), std::min({ halfSize.x, halfSize.y, halfSize.z, 1.0f }) * 0.2f, inside ? glm::vec4(1.0f, 0.2f, 0.15f, 0.9f) : s_LightColor);
 	}
 
+	// The box, and what is baked in it.
+	static void DrawNavMeshGizmo(const NavMeshComponent& component, const glm::mat4& world)
+	{
+		const auto frame = GetVolumeFrame(world);
+		if (!frame || !ValidateNavMesh(component).empty())
+			return;
+		const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+		DebugDraw::Box(*frame, component.Size * scale * 0.5f, s_SelectionColor);
+		if (const auto mesh = AssetManager::GetNavMesh(component.Mesh))
+			DrawNavMesh(*mesh, *frame);
+	}
+
+	// What other agents keep clear of, and while it runs the way ahead.
+	static void DrawNavAgentGizmo(Scene& scene, Entity entity, const glm::vec3& position)
+	{
+		const auto& component = entity.GetComponent<NavAgentComponent>();
+		const glm::vec3 feet = position - glm::vec3(0.0f, component.BaseOffset, 0.0f), up(0.0f, component.Height, 0.0f);
+		constexpr int Segments = 24;
+		const auto rim = [&](int i) {
+			const float angle = glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(Segments);
+			return feet + glm::vec3(std::cos(angle), 0.0f, std::sin(angle)) * component.Radius;
+		};
+		for (int i = 0; i < Segments; i++)
+		{
+			DebugDraw::Line(rim(i), rim(i + 1), s_SelectionColor);
+			DebugDraw::Line(rim(i) + up, rim(i + 1) + up, s_SelectionColor);
+			if (i % (Segments / 4) == 0)
+				DebugDraw::Line(rim(i), rim(i) + up, s_SelectionColor);
+		}
+		if (NavigationSystem* navigation = scene.GetNavigationSystem())
+			DrawNavPath(navigation->GetMeshes(), navigation->GetStatus(entity).Path);
+	}
+
 	void EditorLayer::DrawEditorOverlays()
 	{
 		Scene& scene = *m_Session.GetScene();
@@ -1497,6 +1534,13 @@ namespace Suevite {
 					const glm::vec3 direction = glm::normalize(glm::vec3(world * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)));
 					DebugDraw::Arrow(position, position + direction * (selected ? spot->Range : 1.0f), s_LightColor);
 				}
+			}
+			if (selected && options.NavigationGizmos)
+			{
+				if (const auto* mesh = entity.TryGetComponent<NavMeshComponent>())
+					DrawNavMeshGizmo(*mesh, world);
+				if (entity.HasComponent<NavAgentComponent>())
+					DrawNavAgentGizmo(scene, entity, position);
 			}
 			if (options.CameraGizmos)
 			{
@@ -2152,7 +2196,7 @@ namespace Suevite {
 	{
 		const auto& options = m_ViewportSettings.Get();
 		for (const auto& [key, label] : std::initializer_list<std::pair<const char*, const char*>>{
-				 { "grid", "Grid" }, { "colliders", "Colliders" }, { "lightGizmos", "Light Gizmos" }, { "cameraGizmos", "Camera Gizmos" }, { "audioGizmos", "Audio Gizmos" }, { "particleGizmos", "Particle Gizmos" }, { "selectionBounds", "Selection Bounds" }, { "uiBounds", "UI Bounds" }, { "debugLines", "Debug Lines" }, { "selectionOutline", "Selection Outline" } })
+				 { "grid", "Grid" }, { "colliders", "Colliders" }, { "lightGizmos", "Light Gizmos" }, { "cameraGizmos", "Camera Gizmos" }, { "audioGizmos", "Audio Gizmos" }, { "particleGizmos", "Particle Gizmos" }, { "navigationGizmos", "Navigation Gizmos" }, { "selectionBounds", "Selection Bounds" }, { "uiBounds", "UI Bounds" }, { "debugLines", "Debug Lines" }, { "selectionOutline", "Selection Outline" } })
 		{
 			bool enabled = options[key].get<bool>();
 			if (ImGui::MenuItem(label, nullptr, &enabled))
@@ -2689,6 +2733,23 @@ namespace Suevite {
 		const auto cubemap = AssetManager::GetReflectionCubemap(probe.Cubemap);
 		if (const std::string problem = DescribeBakeProblem(probe, m_Session.GetScene()->GetWorldTransform(entity), cubemap.get()); !problem.empty())
 			ImGui::TextWrapped("This probe %s", problem.c_str());
+	}
+
+	void EditorLayer::DrawNavMeshBake(Entity entity)
+	{
+		ImGui::BeginDisabled(m_Session.IsPlaying() || m_Session.IsEditingPrefab());
+		if (ImGui::Button("Bake"))
+			ExecuteAndWarn("navigation.bake", { { "entity", static_cast<uint64_t>(entity.GetUUID()) } });
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Find where agents can walk on the static colliders in the box (navigation.bake). The editor waits meanwhile");
+		ImGui::EndDisabled();
+		// Not whether colliders changed, which takes building them all: navigation.info and project.validate tell.
+		const auto& component = entity.GetComponent<NavMeshComponent>();
+		const auto mesh = AssetManager::GetNavMesh(component.Mesh);
+		if (const std::string problem = DescribeNavMeshProblem(entity, mesh.get(), nullptr); !problem.empty())
+			ImGui::TextWrapped("This mesh %s", problem.c_str());
+		else
+			ImGui::TextDisabled("%u polygons, %.0f square meters", mesh->GetPolygonCount(), static_cast<double>(mesh->GetArea()));
 	}
 
 	void EditorLayer::DrawBakeLighting()

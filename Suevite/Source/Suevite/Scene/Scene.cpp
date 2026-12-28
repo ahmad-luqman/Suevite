@@ -9,6 +9,7 @@
 #include "Suevite/Core/Input.h"
 #include "Suevite/Core/Log.h"
 #include "Suevite/Core/Profiler.h"
+#include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Network/EnetTransport.h"
 #include "Suevite/Network/NetworkSystem.h"
 #include "Suevite/Particles/ParticleSystem.h"
@@ -771,6 +772,7 @@ namespace Suevite {
 		m_AnimationPreview.reset();
 		m_AnimationSystem = CreateScope<AnimationSystem>(*this);
 		m_PropertyAnimationSystem = CreateScope<PropertyAnimationSystem>(*this);
+		m_NavigationSystem = CreateScope<NavigationSystem>(*this);
 		m_ScriptEngine = CreateScope<ScriptEngine>(this);
 		m_UIInteraction = CreateScope<UIInteraction>();
 
@@ -809,6 +811,7 @@ namespace Suevite {
 		m_ScriptEngine.reset();
 		m_UIInteraction.reset();
 		m_ParticleSystem.reset();
+		m_NavigationSystem.reset();
 		m_PropertyAnimationSystem.reset();
 		m_AnimationSystem.reset();
 		m_AudioSystem.reset();
@@ -843,6 +846,7 @@ namespace Suevite {
 		m_AnimationPreview.reset();
 		m_AnimationSystem = CreateScope<AnimationSystem>(*this);
 		m_PropertyAnimationSystem = CreateScope<PropertyAnimationSystem>(*this);
+		m_NavigationSystem = CreateScope<NavigationSystem>(*this);
 		m_PhysicsWorld->Start();
 		m_ParticleSystem->Start();
 	}
@@ -853,6 +857,7 @@ namespace Suevite {
 			return;
 
 		m_ParticleSystem.reset();
+		m_NavigationSystem.reset();
 		m_PropertyAnimationSystem.reset();
 		m_AnimationSystem.reset();
 		m_PhysicsWorld.reset();
@@ -911,6 +916,9 @@ namespace Suevite {
 			m_UIInteraction->Update(*this, unscaled.GetSeconds());
 			m_ScriptEngine->Update(ts, m_UIInteraction->TakeEvents(), networkEvents);
 		}
+		// After scripts chose destinations, and before physics walks the characters. Kinematic agents move before animation looks
+		// at how fast they are.
+		m_NavigationSystem->Update(ts.GetSeconds());
 		// Property tracks can write Transform, BoneAttachment and Animator playback fields such as Speed.
 		// Sample after scripts and before skeletal animation consumes those fields.
 		// Both animation systems precede physics so this step sees kinematic transforms and root displacement.
