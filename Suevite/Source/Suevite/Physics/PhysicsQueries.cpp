@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 
@@ -406,6 +407,36 @@ namespace Suevite {
 		// The axis points from the sphere into the body.
 		const JPH::Vec3 axis = collector.mHit.mPenetrationAxis;
 		return PhysicsSweepHit{ .Fraction = collector.mHit.mFraction, .Normal = axis.LengthSq() > 1e-12f ? FromJolt(-axis.Normalized()) : glm::normalize(from - to) };
+	}
+
+	std::optional<PhysicsCapsuleContact> PhysicsShapeSnapshot::NearestToCapsule(const glm::vec3& from, const glm::vec3& to, float within) const
+	{
+		if (Empty() || !IsFiniteVec(from) || !IsFiniteVec(to) || !std::isfinite(within) || within < 0.0f)
+			return std::nullopt;
+		const float length = glm::length(to - from);
+		// Jolt's capsules need a height; a shorter segment is its sphere.
+		const bool sphere = length < 1e-4f;
+		const glm::vec3 direction = sphere ? glm::vec3(0, 1, 0) : (to - from) / length;
+		const glm::vec3 middle = (from + to) * 0.5f;
+		const JPH::CapsuleShape capsule(sphere ? 1.0f : length * 0.5f, m_Impl->Radius);
+		// It lives on the stack, not in a Ref.
+		capsule.SetEmbedded();
+		const JPH::Shape* shape = sphere ? m_Impl->Sphere.GetPtr() : static_cast<const JPH::Shape*>(&capsule);
+		const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), ToJolt(direction)), ToJolt(middle));
+		JPH::CollideShapeSettings settings;
+		settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideOnlyWithActive;
+		settings.mMaxSeparationDistance = within;
+		JPH::ClosestHitCollisionCollector<JPH::CollideShapeCollector> collector;
+		for (const JPH::TransformedShape& body : m_Impl->Shapes)
+			body.CollideShape(shape, JPH::Vec3::sOne(), transform, settings, JPH::RVec3::sZero(), collector);
+		if (!collector.HadHit())
+			return std::nullopt;
+		glm::vec3 center = middle;
+		for (const JPH::TransformedShape& body : m_Impl->Shapes)
+			if (body.mBodyID == collector.mHit.mBodyID2)
+				center = FromJolt(JPH::Vec3(body.GetCenterOfMassTransform().GetTranslation()));
+		const float along = sphere ? 1.0f : glm::dot(FromJolt(JPH::Vec3(collector.mHit.mContactPointOn1)) - from, direction) / length;
+		return PhysicsCapsuleContact{ .Distance = -collector.mHit.mPenetrationDepth, .Normal = PushOutDirection(FromJolt(collector.mHit.mPenetrationAxis), middle, center), .Fraction = std::clamp(along, 0.0f, 1.0f) };
 	}
 
 	glm::vec3 PushOutDirection(const glm::vec3& penetrationAxis, const glm::vec3& point, const glm::vec3& bodyCenter)

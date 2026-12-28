@@ -6,7 +6,9 @@
 #include "Suevite/Scene/Entity.h"
 #include "Suevite/Scene/Scene.h"
 
+#include <algorithm>
 #include <map>
+#include <optional>
 
 namespace Suevite {
 
@@ -41,14 +43,14 @@ namespace Suevite {
 			const bool hadOverlay = !playback.RagdollOverlay.empty();
 			playback.RagdollOverlay.clear();
 			Entity entity = m_Scene.GetEntityByUUID(id);
-			std::vector<std::pair<uint32_t, glm::mat4>> joints;
-			float weight = 0;
-			if (!entity || !physics || !physics->GetRagdollPose(entity, *playback.Source, joints, weight) || weight <= 0)
+			const std::optional<RagdollPose> pose = entity && physics ? physics->GetRagdollPose(entity) : std::nullopt;
+			if (!pose || pose->Source != playback.Source || pose->Weight <= 0)
 			{
 				if (hadOverlay)
 					Finish(playback);
 				continue;
 			}
+			const float weight = pose->Weight;
 			const bool ownsRoot = physics->RagdollOwnsRoot(entity);
 			if (ownsRoot)
 			{
@@ -72,49 +74,66 @@ namespace Suevite {
 				rejectPose();
 				continue;
 			}
-			if (!ownsRoot && !joints.empty())
+			// The root body is where the last fixed step put it and the entity may have moved on since, so the limbs are placed
+			// relative to it and hung from the animated root, which stays the animation's.
+			const glm::mat4 anchor = ownsRoot || pose->Joints.empty() ? glm::mat4(1) : globals[pose->Joints.front().first] * glm::inverse(pose->Joints.front().second);
+			// Where the simulated joints are, and where the animation has those that follow it.
+			std::map<uint32_t, glm::mat4> simulated, followed;
+			for (size_t i = 0; i < pose->Joints.size(); i++)
 			{
-				// The root body is where the last fixed step put it and the entity may have moved on since, so the limbs are
-				// placed relative to it and hung from the animated root, which stays the animation's.
-				const glm::mat4 anchor = globals[joints.front().first] * glm::inverse(joints.front().second);
-				joints.erase(joints.begin());
-				for (auto& [node, matrix] : joints)
-					matrix = anchor * matrix;
-			}
-			const std::map<uint32_t, glm::mat4> simulated(joints.begin(), joints.end());
-			bool valid = true;
-			for (uint32_t node : playback.Source->NodeOrder)
-			{
-				const int32_t parent = playback.Source->Nodes[node].Parent;
-				const glm::mat4 parentWorld = parent < 0 ? glm::mat4(1) : globals[parent];
-				if (auto it = simulated.find(node); it != simulated.end())
-				{
-					globals[node] = it->second;
-					auto& local = physical.Nodes[node];
-					valid = DecomposeRagdollTransform(glm::inverse(parentWorld) * globals[node], local.Translation, local.Rotation, local.Scale) && valid;
-				}
+				const auto& [node, matrix] = pose->Joints[i];
+				if (pose->Kinematic[i])
+					followed.emplace(node, globals[node]);
 				else
+					simulated.emplace(node, ownsRoot ? matrix : anchor * matrix);
+			}
+			// Composes the pose with the joints of `placed` where they are, turning their local transforms to it.
+			const auto place = [&](const std::map<uint32_t, glm::mat4>& placed) {
+				bool valid = true;
+				for (uint32_t node : playback.Source->NodeOrder)
 				{
-					const auto& local = physical.Nodes[node];
-					globals[node] = parentWorld * (playback.Source->Nodes[node].HasMatrix ? playback.Source->Nodes[node].Matrix : Math::ComposeTransform(local.Translation, local.Rotation, local.Scale));
+					const int32_t parent = playback.Source->Nodes[node].Parent;
+					const glm::mat4 parentWorld = parent < 0 ? glm::mat4(1) : globals[parent];
+					auto& local = physical.Nodes[node];
+					if (auto it = placed.find(node); it != placed.end())
+					{
+						globals[node] = it->second;
+						valid = DecomposeRagdollTransform(glm::inverse(parentWorld) * globals[node], local.Translation, local.Rotation, local.Scale) && valid;
+					}
+					else
+						globals[node] = parentWorld * (playback.Source->Nodes[node].HasMatrix ? playback.Source->Nodes[node].Matrix : Math::ComposeTransform(local.Translation, local.Rotation, local.Scale));
 				}
+				return valid;
+			};
+			// A joint that follows the animation needs placing only where a simulated one above it would carry it off. The others
+			// stay out of the overlay, so inverse kinematics and springs still turn them.
+			std::erase_if(followed, [&](const auto& joint) {
+				return std::ranges::none_of(simulated, [&](const auto& moved) { return IsAncestor(*playback.Source, moved.first, joint.first); });
+			});
+			std::map<uint32_t, glm::mat4> placed = simulated;
+			placed.insert(followed.begin(), followed.end());
+			bool valid = place(placed);
+			// Blend local transforms, preserving the skeleton's hierarchy during the get-up transition.
+			if (valid && weight < 1.0f)
+			{
+				for (const auto& [node, matrix] : simulated)
+				{
+					auto& local = physical.Nodes[node];
+					const auto& target = animated.Nodes[node];
+					local.Translation = glm::mix(target.Translation, local.Translation, weight);
+					local.Scale = glm::mix(target.Scale, local.Scale, weight);
+					local.Rotation = Math::Slerp(target.Rotation, local.Rotation, weight);
+				}
+				// What follows the animation is where it was, whatever the blend made of the joints above it.
+				if (!followed.empty())
+					valid = place(followed);
 			}
 			if (!valid)
 			{
 				rejectPose();
 				continue;
 			}
-			// Blend local transforms, preserving the skeleton's hierarchy during the get-up transition.
-			if (weight < 1.0f)
-				for (const auto& [node, matrix] : joints)
-				{
-					auto& pose = physical.Nodes[node];
-					const auto& target = animated.Nodes[node];
-					pose.Translation = glm::mix(target.Translation, pose.Translation, weight);
-					pose.Scale = glm::mix(target.Scale, pose.Scale, weight);
-					pose.Rotation = Math::Slerp(target.Rotation, pose.Rotation, weight);
-				}
-			for (const auto& [node, matrix] : joints)
+			for (const auto& [node, matrix] : placed)
 				playback.RagdollOverlay.push_back({ node, physical.Nodes[node] });
 			Finish(playback);
 		}

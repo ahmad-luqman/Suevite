@@ -5,8 +5,8 @@
 	"Renderer": { "Exposure": 0.8, "Tonemapper": "ACES", "SSAOEnabled": true, "ShadowsEnabled": true, "ShadowDistance": 40 },
 	"Physics": { "Gravity": [0, -9.81, 0], "FixedTimestep": 0.016666668, "MaxStepsPerFrame": 8 },
 	"Entities": [
-		{ "ID": 936, "Name": "RagdollRig", "Components": { "Transform": { "Translation": [1000, 4, 60] }, "Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "PlayOnStart": false }, "Ragdoll": { "Bones": [{ "Joint": "Tip", "SwingAngle": 35, "TwistMin": -15, "TwistMax": 15, "MotorStrength": 0.75 }], "MotorStrength": 0.5, "MotorFrequency": 6, "MotorDamping": 0.8, "MotorTorque": 200, "BalanceStrength": 0.5, "BalanceFrequency": 4, "BalanceDamping": 0.9, "BalanceMaxTilt": 40 } } },
-		{ "ID": 952, "Name": "PartialRagdollRig", "Components": { "Transform": { "Translation": [1000, 1, 64] }, "Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "PlayOnStart": false }, "CharacterController": { "GravityFactor": 0 }, "CapsuleCollider": { "Radius": 0.3, "HalfHeight": 0.5 }, "Ragdoll": { "KinematicRoot": true } } },
+		{ "ID": 936, "Name": "RagdollRig", "Components": { "Transform": { "Translation": [1000, 4, 60] }, "Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "PlayOnStart": false }, "Ragdoll": { "Bones": [{ "Joint": "Tip", "SwingAngle": 35, "TwistMin": -15, "TwistMax": 15, "MotorStrength": 0.75, "Foot": true }], "MotorStrength": 0.5, "MotorFrequency": 6, "MotorDamping": 0.8, "MotorTorque": 200, "BalanceStrength": 0.5, "BalanceFrequency": 4, "BalanceDamping": 0.9, "BalanceMaxTilt": 40, "StepDistance": 0.2, "StepTime": 0.4, "StepHeight": 0.05 } } },
+		{ "ID": 952, "Name": "PartialRagdollRig", "Components": { "Transform": { "Translation": [1000, 1, 64] }, "Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "PlayOnStart": false }, "CharacterController": { "GravityFactor": 0 }, "CapsuleCollider": { "Radius": 0.3, "HalfHeight": 0.5 }, "Ragdoll": { "KinematicRoot": true, "Bones": [ { "Joint": "RootJoint", "Kinematic": true } ] } } },
 		{ "ID": 960, "Name": "NetworkedProbe", "Components": { "Transform": { "Translation": [1000, 0, 80] }, "Networked": { "Owner": 2, "Authority": "Owner", "Priority": 3 } } },
 		{ "ID": 93601, "Name": "PropertyLamp", "Components": { "Transform": { "Translation": [0, -500, 0] }, "PointLight": { "Intensity": 0 } } },
 		{ "ID": 93602, "Name": "PropertyFlipbook", "Components": { "Transform": { "Translation": [0, -500, 0] }, "Material": { "AlbedoMap": "Assets/Textures/Checker.png" }, "RigidBody": { "Friction": 0.5 }, "BoxCollider": {},
@@ -51,7 +51,7 @@
 				{ "Component": "Animator", "Field": "Layers[Breathe].Blend", "Stepped": true, "Keys": [{"Time": 0, "Text": "Additive"}, {"Time": 1, "Text": "Override"}] }] },
 			"InverseKinematics": { "Pelvis": "Hips", "Smoothing": 0.05, "Target": 917, "LockSpeed": 0.4,
 				"Chains": [ { "Name": "LeftFoot", "Joint": "LeftFoot", "Ground": true, "FootLock": true }, { "Name": "RightFoot", "Joint": "RightFoot", "Ground": true },
-					{ "Name": "Head", "Type": "LookAt", "Joint": "Head" }, { "Name": "LeftArm", "Joint": "LeftHand" },
+					{ "Name": "Head", "Type": "LookAt", "Joint": "Head" }, { "Name": "LeftArm", "Joint": "LeftHand", "SwingAngle": 170, "JointLimits": [ { "Joint": "LeftHand", "SwingAngle": 90 } ] },
 					{ "Name": "Reach", "Type": "Fabrik", "Joint": "RightHand", "ChainLength": 2, "FollowTarget": true, "Weight": 0.5,
 						"SwingAngle": 150, "TwistMin": -60, "TwistMax": 60, "JointLimits": [ { "Joint": "RightForeArm", "SwingAngle": 120, "TwistMin": -10, "TwistMax": 10 } ] } ] } } },
 		{ "ID": 915, "Name": "IKFloor", "Components": {
@@ -65,7 +65,7 @@
 			"Transform": { "Translation": [1000, 0, 30] },
 			"Animator": { "Mesh": "Assets/Models/Biped.gltf", "Clip": "Lean", "PlayOnStart": false },
 			"SpringBone": { "Chains": [ { "Name": "RightArm", "Joint": "RightUpperArm", "Stiffness": 5, "Colliders": [ { "Name": "Chest" } ] },
-					{ "Name": "LeftArm", "Joint": "LeftUpperArm", "Stiffness": 0, "MaxAngle": 30, "Colliders": [ { "Name": "Nothing" } ], "CollidePhysics": true, "Layer": "Debris", "Continuous": true } ],
+					{ "Name": "LeftArm", "Joint": "LeftUpperArm", "Stiffness": 0, "MaxAngle": 30, "Colliders": [ { "Name": "Nothing" } ], "CollidePhysics": true, "Layer": "Debris", "Continuous": true, "WholeBones": true } ],
 				"Colliders": [ { "Name": "Chest", "Joint": "Chest", "Offset": [-0.3026, -0.1319, 0], "Radius": 0.1 }, { "Name": "Nothing", "Offset": [0, -5, 0], "Radius": 0.1 } ] } } },
 		{ "ID": 951, "Name": "SpringShelf", "Components": {
 			"Transform": { "Translation": [1000.85, 1.45, 30] },

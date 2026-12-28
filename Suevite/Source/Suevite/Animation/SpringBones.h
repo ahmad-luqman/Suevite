@@ -41,6 +41,17 @@ namespace Suevite {
 		glm::vec3 Normal = glm::vec3(0);
 	};
 
+	// What a bone (a capsule between two points) comes closest to, or is deepest inside.
+	struct SpringBoneContact
+	{
+		// Between the surfaces; negative inside.
+		float Distance = 0;
+		// The surface's normal there, toward the bone (unit).
+		glm::vec3 Normal = glm::vec3(0);
+		// Where along the bone: 0 at its first point, 1 at its second.
+		float Fraction = 0;
+	};
+
 	// What SimulateSpringChain advances. Sizes: `Animated` holds the chain's joints and its tip (n + 1 positions), the
 	// points are the children of the n joints (n positions).
 	struct SpringSimulationRequest
@@ -61,6 +72,11 @@ namespace Suevite {
 		// A sphere that starts inside something and moves out of it meets nothing. Only asked when Continuous, and needed
 		// then whenever World is set.
 		std::function<std::optional<SpringSweepHit>(const glm::vec3&, const glm::vec3&)> WorldSweep;
+		// Keeps the bones between the points outside too, not only the points (see SpringChain::WholeBones).
+		bool WholeBones = false;
+		// What `World` holds nearest to a bone between the two positions (or what the bone is deepest inside), within a
+		// distance; nullopt when nothing is. Only asked with WholeBones, and needed then whenever World is set.
+		std::function<std::optional<SpringBoneContact>(const glm::vec3&, const glm::vec3&, float)> WorldBone;
 		// Pull (1/s², 0..SpringChain::MaxStiffness) toward the animated shape, velocity decay (1/s, nonnegative), and the
 		// points' radius against the colliders.
 		float Stiffness = 0;
@@ -87,11 +103,16 @@ namespace Suevite {
 	// A swept point held farther than this many bone lengths from the point before it lets go: what holds it is behind
 	// a chain that moved on, and a point left there would pull its bone through the obstacle anyway.
 	inline constexpr float SpringSweepStretch = 1.5f;
+	// How many distances to the obstacles a bone's sweep takes in one substep; one still approaching after them counts as
+	// clear, as for a point.
+	inline constexpr uint32_t SpringBoneSweepSteps = 24;
 	// Advances `points` (one per joint) by request.Seconds. Each point keeps its animated distance from the point
 	// before it (from the first joint for the first point), is pulled toward where the animated chain shape puts it
 	// relative to the simulated points before it, swings at most MaxAngle away from there, is pushed out of the
 	// colliders and the world, which win over the angle limit, and with Continuous stops at what it would have passed
-	// (a swept point can end nearer than its bone length, or up to SpringSweepStretch bone lengths away).
+	// (a swept point can end nearer than its bone length, or up to SpringSweepStretch bone lengths away). With WholeBones a
+	// bone that touches something swings about its first point until it is out, which keeps its length, and with Continuous it
+	// also stops at what it would have swung through, unless its first point went where no swing clears it.
 	void SimulateSpringChain(const SpringSimulationRequest& request, std::span<SpringPoint> points);
 
 	// Fills outJoints with the chain's joints followed by its tip (Joint, then each joint's first child, ChainLength

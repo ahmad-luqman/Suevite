@@ -284,8 +284,8 @@ namespace Suevite {
 					warnings.push_back(fmt::format("InverseKinematics chain '{}': FootLock has no effect while FollowTarget reaches for the Target", chain.Name));
 				if (chain.Type == IKChainType::LookAt && chain.MaxAngle == 0)
 					warnings.push_back(fmt::format("InverseKinematics chain '{}': MaxAngle 0 never turns the chain", chain.Name));
-				if (chain.Type != IKChainType::Fabrik && HasIKJointLimits(chain))
-					warnings.push_back(fmt::format("InverseKinematics chain '{}': SwingAngle, TwistMin, TwistMax and JointLimits only apply to Fabrik chains", chain.Name));
+				if (!IKChainReaches(chain.Type) && HasIKJointLimits(chain))
+					warnings.push_back(fmt::format("InverseKinematics chain '{}': SwingAngle, TwistMin, TwistMax and JointLimits only apply to TwoBone and Fabrik chains", chain.Name));
 			}
 			if (ik.Target != 0)
 			{
@@ -313,14 +313,13 @@ namespace Suevite {
 					warnings.push_back(fmt::format("InverseKinematics chain '{}': {}", chain.Name, problem));
 					continue;
 				}
-				if (chain.Type == IKChainType::Fabrik)
+				if (IKChainReaches(chain.Type))
 				{
-					std::vector<FabrikJointLimit> limits;
 					std::vector<std::string> problems;
-					ResolveFabrikLimits(*source, chain, joints, limits, problems);
+					const std::vector<IKLimitRadians> limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 					for (const std::string& problem : problems)
 						warnings.push_back(fmt::format("InverseKinematics chain '{}': {}", chain.Name, problem));
-					if (!limits.empty() && std::ranges::all_of(limits, [](const FabrikJointLimit& limit) { return limit.SwingAngle == 0 && limit.TwistMin == 0 && limit.TwistMax == 0; }))
+					if (!limits.empty() && std::ranges::all_of(limits, [](const IKLimitRadians& limit) { return limit.SwingAngle == 0 && limit.TwistMin == 0 && limit.TwistMax == 0; }))
 						warnings.push_back(fmt::format("InverseKinematics chain '{}': its limits hold every joint at the rest pose, so it never reaches for a target", chain.Name));
 				}
 				if (chain.Ground && IKChainReaches(chain.Type))
@@ -390,6 +389,8 @@ namespace Suevite {
 				}
 				if (chain.Continuous && !chain.CollidePhysics && springs.Colliders.empty())
 					warnings.push_back(fmt::format("SpringBone chain '{}': Continuous has no effect: there is nothing to sweep against", chain.Name));
+				if (chain.WholeBones && !chain.CollidePhysics && springs.Colliders.empty())
+					warnings.push_back(fmt::format("SpringBone chain '{}': WholeBones has no effect: there is nothing to collide with", chain.Name));
 				if (chain.Joint.empty())
 				{
 					warnings.push_back(fmt::format("SpringBone chain '{}': Joint is empty", chain.Name));
@@ -404,10 +405,7 @@ namespace Suevite {
 				}
 				const auto chainJoints = std::span(joints).first(joints.size() - 1);
 				// Chains on the joints a partial ragdoll simulates wait for it; a whole-body rig stops every chain, as documented.
-				if (const auto* ragdoll = entity.TryGetComponent<RagdollComponent>(); ragdoll && ragdoll->KinematicRoot && std::ranges::any_of(chainJoints, [&](uint32_t joint) {
-																						  const std::set<uint32_t> selected = SelectRagdollJoints(*source, ragdoll->RootJoint.empty() ? -1 : FindNode(*source, ragdoll->RootJoint));
-																						  return selected.contains(joint) && joint != FindRagdollRoot(*source, selected);
-																					  }))
+				if (const auto* ragdoll = entity.TryGetComponent<RagdollComponent>(); ragdoll && ragdoll->KinematicRoot && std::ranges::any_of(chainJoints, [&](uint32_t joint) { return IsRagdollSimulated(*source, *ragdoll, joint); }))
 					warnings.push_back(fmt::format("SpringBone chain '{}': its joints belong to the Ragdoll, so it does not swing while the rig is active", chain.Name));
 				// Chains swing in order, so a later one turning the same joint overrides the earlier one.
 				if (const auto other = std::ranges::find_if(chainJoints, [&](uint32_t joint) { return turned.contains(joint); }); other != chainJoints.end())
@@ -567,6 +565,17 @@ namespace Suevite {
 				else if (ragdoll.BalanceMaxTilt <= 0)
 					warnings.emplace_back("Ragdoll BalanceStrength has no effect: BalanceMaxTilt is 0");
 			}
+			if (ragdoll.StepDistance > 0)
+			{
+				if (ragdoll.BalanceStrength <= 0)
+					warnings.emplace_back("Ragdoll StepDistance has no effect: only a balancing rig steps, and BalanceStrength is 0");
+				if (std::ranges::count(ragdoll.Bones, true, &RagdollBone::Foot) < 2)
+					warnings.emplace_back("Ragdoll StepDistance has no effect: it needs two Bones entries with Foot");
+			}
+			if (!ragdoll.KinematicRoot)
+				for (const RagdollBone& bone : ragdoll.Bones)
+					if (bone.Kinematic)
+						warnings.push_back(fmt::format("Ragdoll Bones: Kinematic of '{}' has no effect without KinematicRoot", bone.Joint));
 			// AddAnimatorWarnings reports a model that cannot load.
 			const auto source = !animator || animator->Mesh.empty() ? nullptr : AssetManager::GetMesh(animator->Mesh);
 			if (!source)
@@ -574,8 +583,8 @@ namespace Suevite {
 			const std::set<uint32_t> selected = SelectRagdollJoints(*source, ragdoll.RootJoint.empty() ? -1 : FindNode(*source, ragdoll.RootJoint));
 			if (selected.empty())
 				return;
-			if (ragdoll.KinematicRoot && selected.size() == 1)
-				warnings.emplace_back("Ragdoll KinematicRoot leaves nothing to simulate: no skin joint hangs from the root");
+			if (ragdoll.KinematicRoot && std::ranges::none_of(selected, [&](uint32_t joint) { return IsRagdollSimulated(*source, ragdoll, joint); }))
+				warnings.emplace_back(selected.size() == 1 ? "Ragdoll KinematicRoot leaves nothing to simulate: no skin joint hangs from the root" : "Ragdoll KinematicRoot leaves nothing to simulate: every joint is Kinematic");
 			const std::string& root = source->Nodes[FindRagdollRoot(*source, selected)].Name;
 			for (const RagdollBone& bone : ragdoll.Bones)
 				if (bone.MotorStrength != 1 && bone.Joint == root)

@@ -48,7 +48,7 @@ Fields: `Chains` (list of [SpringChain](#springchain), at most 16, unique `Name`
 
 ## Ragdoll
 
-Fields: `Enabled` (boolean), `RootJoint` (string), `KinematicRoot` (boolean), `Mass` (number), `RadiusRatio` (number), `Layer` (string), `RecoveryTime` (number), `Bones` (list of [RagdollBone](#ragdollbone), at most 128, unique `Joint`), `MotorStrength` (number), `MotorFrequency` (number), `MotorDamping` (number), `MotorTorque` (number), `BalanceStrength` (number), `BalanceFrequency` (number), `BalanceDamping` (number), `BalanceMaxTilt` (number)
+Fields: `Enabled` (boolean), `RootJoint` (string), `KinematicRoot` (boolean), `Mass` (number), `RadiusRatio` (number), `Layer` (string), `RecoveryTime` (number), `Bones` (list of [RagdollBone](#ragdollbone), at most 128, unique `Joint`), `MotorStrength` (number), `MotorFrequency` (number), `MotorDamping` (number), `MotorTorque` (number), `BalanceStrength` (number), `BalanceFrequency` (number), `BalanceDamping` (number), `BalanceMaxTilt` (number), `StepDistance` (number), `StepTime` (number), `StepHeight` (number)
 
 ## Material
 
@@ -250,7 +250,7 @@ Fields: `Joint` (string), `SwingAngle` (number), `TwistMin` (number), `TwistMax`
 
 ### SpringChain
 
-Fields: `Name` (string), `Joint` (string), `ChainLength` (integer), `Stiffness` (number), `Damping` (number), `GravityFactor` (number), `Radius` (number), `Weight` (number), `MaxAngle` (number), `Colliders` (list of [SpringChainCollider](#springchaincollider), at most 32), `CollidePhysics` (boolean), `Layer` (string), `Continuous` (boolean)
+Fields: `Name` (string), `Joint` (string), `ChainLength` (integer), `Stiffness` (number), `Damping` (number), `GravityFactor` (number), `Radius` (number), `Weight` (number), `MaxAngle` (number), `Colliders` (list of [SpringChainCollider](#springchaincollider), at most 32), `CollidePhysics` (boolean), `Layer` (string), `Continuous` (boolean), `WholeBones` (boolean)
 
 ### SpringChainCollider
 
@@ -262,7 +262,7 @@ Fields: `Name` (string), `Joint` (string), `Offset` (number[3]), `Radius` (numbe
 
 ### RagdollBone
 
-Fields: `Joint` (string), `Radius` (number), `Length` (number), `Mass` (number), `SwingAngle` (number), `TwistMin` (number), `TwistMax` (number), `MotorStrength` (number)
+Fields: `Joint` (string), `Radius` (number), `Length` (number), `Mass` (number), `SwingAngle` (number), `TwistMin` (number), `TwistMax` (number), `MotorStrength` (number), `Kinematic` (boolean), `Foot` (boolean)
 
 ### MaterialParameterValue
 

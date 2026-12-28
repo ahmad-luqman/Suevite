@@ -406,14 +406,14 @@ namespace Suevite {
 		return type == IKChainType::TwoBone || type == IKChainType::Fabrik;
 	}
 
-	// Replaces a Fabrik chain's limits for one of its joints (see IKChain::SwingAngle), all three: what it leaves out is free,
-	// not inherited from the chain.
+	// Replaces a TwoBone or Fabrik chain's limits for one of its joints (see IKChain::SwingAngle), all three: what it leaves
+	// out is free, not inherited from the chain.
 	struct IKJointLimit
 	{
 		static constexpr const char* TypeName = "IKJointLimit";
 
-		// A joint the chain turns: an ancestor of the chain's Joint. Entries without a name are the inspector's additions, and
-		// ignored.
+		// A joint the chain turns (an ancestor of the chain's Joint), or the chain's Joint itself, whose rotation toward a target
+		// or the ground it then bounds. Entries without a name are the inspector's additions, and ignored.
 		std::string Joint;
 		float SwingAngle = 180.0f;
 		float TwistMin = -180.0f;
@@ -456,16 +456,18 @@ namespace Suevite {
 		bool FootLock = false;
 		// 0..1. The starting weight of the chain; a changed value applies at once.
 		float Weight = 1.0f;
-		// Fabrik: what each joint the chain turns may do, measured from its rest rotation (the model's, not the animated one).
+		// TwoBone, Fabrik: what each joint the chain turns may do, measured from its rest rotation (the model's, not the animated one).
 		// SwingAngle (degrees, 0..180) bounds how far its bone swings away from where the rest pose points it, as seen from
 		// its parent; TwistMin..TwistMax (degrees, -180..180) bound the turn about the bone itself. 180 and -180..180 leave
 		// it free. At full weight a solved chain keeps them even where that leaves the target out of reach, and turns an
-		// animated pose outside them back inside; while the chain has no target the animation plays untouched. The chain's
-		// Joint is its end, not a turned joint: its target rotation stays exact.
+		// animated pose outside them back inside; while the chain has no target the animation plays untouched. The cone is
+		// round, so it cannot tell a knee's front from its back: Pole picks the side. The chain's Joint is its end, not a turned
+		// joint: its target rotation stays exact unless JointLimits names it. It is then measured about the direction of its
+		// first child, or without one about the bone that ends in it.
 		float SwingAngle = MaxSwingAngle;
 		float TwistMin = -MaxTwistAngle;
 		float TwistMax = MaxTwistAngle;
-		// Fabrik: what replaces the three above for single joints, at most MaxChainLength.
+		// TwoBone, Fabrik: what replaces the three above for single joints, at most MaxChainLength.
 		std::vector<IKJointLimit> JointLimits;
 	};
 
@@ -557,7 +559,7 @@ namespace Suevite {
 		std::vector<SpringChainCollider> Colliders;
 		// Also stays outside physics bodies (not triggers, nor the entity, its descendants or its character controller's
 		// entity and descendants). One way: the points never push the bodies. In Play and Simulate that is every body; the
-		// editor's preview, which has no physics world, sees the static ones.
+		// editor's preview, which has no physics world, sees the static ones, and the kinematic ones that nothing moves.
 		bool CollidePhysics = false;
 		// With CollidePhysics, the physics layer the chain counts as: it meets the bodies on layers the collision matrix
 		// lets this one collide with. Empty: every layer. A name the project does not define counts as Default, as for a
@@ -567,6 +569,11 @@ namespace Suevite {
 		// body too thin to catch it there. Costs up to three rounds of sweeps per point and substep; a point that an obstacle would part
 		// from its bone by more than half the bone's length lets go, so a chain whose head went past cannot hang behind.
 		bool Continuous = false;
+		// The bones between the points stay outside colliders and bodies too, as capsules of Radius, so a corner or a pole
+		// between two points does not cut through (a cape over a railing, a long braid on a shoulder). A bone that touches
+		// something swings about its first point. With Continuous, the whole bone's way is checked. Costs several times what
+		// points do, so it is for chains of long bones.
+		bool WholeBones = false;
 	};
 
 	// A sphere or capsule attached to a joint that keeps the chains of its SpringBone component outside it (a head under
@@ -624,6 +631,12 @@ namespace Suevite {
 		// 0..1: scales the rig's motor torque for the joint above this bone, so one limb can go limp while the others hold
 		// their pose (the rig's root has no joint above it). Applies live, without rebuilding the rig.
 		float MotorStrength = 1.0f;
+		// With KinematicRoot: this joint's body follows the animation too, as the root's does, whatever is between them (a
+		// quadruped's front legs walking while its spine hangs free between them and the hips). Not inherited: each joint
+		// of a walking leg says so. Has no effect without KinematicRoot.
+		bool Kinematic = false;
+		// The rig stands on this joint and may lift it to step (see RagdollComponent::StepDistance). Applies live.
+		bool Foot = false;
 		bool operator==(const RagdollBone&) const = default;
 	};
 
@@ -638,13 +651,16 @@ namespace Suevite {
 		static constexpr float MaxMotorDamping = 10.0f;
 		static constexpr float MaxMotorTorque = 1000000.0f;
 		static constexpr float MaxTiltLimit = 180.0f;
+		static constexpr float MaxStepDistance = 10.0f;
+		static constexpr float MinStepTime = 0.05f;
+		static constexpr float MaxStepTime = 5.0f;
 		bool Enabled = false;
 		// Empty selects all skin joints; otherwise selects this skin joint and its descendants.
 		std::string RootJoint;
 		// RootJoint's body follows the animation instead of falling, so only what hangs from it is physical: an upper body
 		// reacting to hits while the legs keep walking. The entity keeps its rigid body or character controller, root
-		// motion and inverse kinematics, and recovery leaves it where it is. The limbs never collide with those bodies (or
-		// a character controller on an ancestor). Needs a skin joint below the root.
+		// motion and inverse kinematics, and recovery leaves it where it is. Bones entries can make more joints follow.
+		// The limbs never collide with those bodies (or a character controller on an ancestor). Needs a joint that does not follow.
 		bool KinematicRoot = false;
 		float Mass = 70.0f;
 		// Generated radius as a fraction of the rest bone length (0.01..0.5).
@@ -676,6 +692,15 @@ namespace Suevite {
 		// Degrees (0..MaxTiltLimit) away from the animation's uprightness: past this the rig has lost its balance and falls,
 		// until something rights it. At 0 it needs to be exactly upright, which it never quite is.
 		float BalanceMaxTilt = 60.0f;
+		// Meters (0..MaxStepDistance); 0 never steps. While balance holds the rig up, a foot (RagdollBone::Foot, at least two of
+		// them) farther than this from where the rig needs it is lifted and set down there: its place in the animated pose, under
+		// the point the moving center of mass would come to rest over. One foot at a time, the farthest first, while another
+		// stands. Stepping settings never rebuild the ragdoll.
+		float StepDistance = 0.0f;
+		// Seconds (MinStepTime..MaxStepTime) a step takes.
+		float StepTime = 0.3f;
+		// Meters (0..MaxStepDistance) a foot rises over the higher of the two ends of its step.
+		float StepHeight = 0.1f;
 		bool operator==(const RagdollComponent&) const = default;
 	};
 

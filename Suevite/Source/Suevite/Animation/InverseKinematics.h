@@ -33,6 +33,15 @@ namespace Suevite {
 	// Why a solve failed, for diagnostics; empty for Solved and Unchanged.
 	const char* DescribeIKResult(IKSolveResult result);
 
+	// How far a joint may turn from its rest rotation (see IKChain::SwingAngle), in radians; TwistMin <= TwistMax, which
+	// ResolveIKLimits guarantees.
+	struct IKLimitRadians
+	{
+		float SwingAngle = glm::pi<float>();
+		float TwistMin = -glm::pi<float>();
+		float TwistMax = glm::pi<float>();
+	};
+
 	// What SolveTwoBoneIK solves: three joints and where the last one should go.
 	struct TwoBoneIKRequest
 	{
@@ -46,10 +55,15 @@ namespace Suevite {
 		// unless the end joint itself is mirrored on Y or Z.
 		std::optional<glm::quat> EndRotation;
 		float Weight = 1.0f;
+		// Empty, or what Upper and Middle may do, as FabrikIKRequest::Limits; each joint must then be the previous one's child.
+		std::span<const IKLimitRadians> Limits = {};
+		// What End may do, about EndBoneAxis; nullopt leaves it free.
+		std::optional<IKLimitRadians> EndLimit = std::nullopt;
 	};
 	// Turns `Upper` and bends `Middle` so `End` reaches the target. Targets beyond the chain's reach (or closer than
 	// the difference of its bones) leave it stretched (or folded) toward them, just short of straight (or of fully
-	// folded).
+	// folded). With Limits that solution is brought inside them, and where that takes the end off the target, the limited
+	// solve of SolveFabrikIK continues from there.
 	[[nodiscard]] IKSolveResult SolveTwoBoneIK(const MeshSource& source, AnimationLocalPose& pose, std::vector<glm::mat4>& globals, const TwoBoneIKRequest& request);
 
 	// What SolveLookAtIK solves: the joints that turn and where the aiming joint's axis should point.
@@ -68,15 +82,6 @@ namespace Suevite {
 	// still left, outermost first, so the aim is exact within MaxAngleRadians.
 	[[nodiscard]] IKSolveResult SolveLookAtIK(const MeshSource& source, AnimationLocalPose& pose, std::vector<glm::mat4>& globals, const LookAtIKRequest& request);
 
-	// How far a joint may turn from its rest rotation (see IKChain::SwingAngle), in radians; TwistMin <= TwistMax, which
-	// ResolveFabrikLimits guarantees.
-	struct FabrikJointLimit
-	{
-		float SwingAngle = glm::pi<float>();
-		float TwistMin = -glm::pi<float>();
-		float TwistMax = glm::pi<float>();
-	};
-
 	// What SolveFabrikIK solves: a chain of joints and where its last one should go.
 	struct FabrikIKRequest
 	{
@@ -91,10 +96,12 @@ namespace Suevite {
 		float Weight = 1.0f;
 		// Empty, or one per joint but the last: what each may do. Measured about its bone, the direction of its child at
 		// rest; a joint whose child lies on it has no bone and stays free.
-		std::span<const FabrikJointLimit> Limits;
+		std::span<const IKLimitRadians> Limits;
 		// The target is where the animation already has the end, give or take rounding: a straight chain stays straight, as
 		// the solve is only there to bring the pose inside Limits.
 		bool Settled = false;
+		// What the last joint may do, about EndBoneAxis; nullopt leaves it free.
+		std::optional<IKLimitRadians> EndLimit = std::nullopt;
 	};
 	// Iterations SolveFabrikIK runs at most, and how close (a fraction of the chain's length) ends them early.
 	inline constexpr uint32_t FabrikMaxIterations = 32;
@@ -110,10 +117,35 @@ namespace Suevite {
 	// the animated rotations, which may lie outside them.
 	[[nodiscard]] IKSolveResult SolveFabrikIK(const MeshSource& source, AnimationLocalPose& pose, std::vector<glm::mat4>& globals, const FabrikIKRequest& request);
 
-	// Fills outLimits with what `chain` allows each joint of `joints` but the last (joints as ResolveIKChain fills them for
-	// a Fabrik chain), or leaves it empty when nothing limits any of them. outProblems gets JointLimits entries that name no
-	// joint the chain turns, and limits past what ComponentRegistry validates (written by C++), which leave their joint free.
-	void ResolveFabrikLimits(const MeshSource& source, const IKChain& chain, std::span<const uint32_t> joints, std::vector<FabrikJointLimit>& outLimits, std::vector<std::string>& outProblems);
+	// What a TwoBone or Fabrik chain's settings let its joints do.
+	struct ResolvedIKLimits
+	{
+		// One per joint but the last, or empty when nothing limits any of them.
+		std::vector<IKLimitRadians> Turned;
+		// The last joint's own JointLimits entry (the chain's common limits are not for it), when it limits anything.
+		std::optional<IKLimitRadians> End;
+
+		bool Empty() const { return Turned.empty() && !End; }
+	};
+	// Reads the limits of `chain`, whose joints are `joints` (as ResolveIKChain fills them for a chain that reaches).
+	// outProblems gets JointLimits entries that name none of them, and limits past what ComponentRegistry validates (written
+	// by C++), which leave their joint free.
+	[[nodiscard]] ResolvedIKLimits ResolveIKLimits(const MeshSource& source, const IKChain& chain, std::span<const uint32_t> joints, std::vector<std::string>& outProblems);
+	// What a chain joint's limits are measured about, in its own space (unit): the direction of `child` at rest, zero when it
+	// lies on the joint.
+	glm::vec3 RestBoneAxis(const MeshSource& source, uint32_t node, uint32_t child);
+	// The same for the last joint of a chain: toward its first child that is not on it (a foot's toes), else on along the bone
+	// that ends in it. Zero when it has neither.
+	glm::vec3 EndBoneAxis(const MeshSource& source, uint32_t node);
+	// A rotation relative to the rest rotation as the limits read it: turned by Twist about the bone, then swung.
+	struct IKSwingTwist
+	{
+		glm::quat Swing = glm::quat(1, 0, 0, 0);
+		float SwingAngle = 0;
+		// -pi..pi.
+		float Twist = 0;
+	};
+	IKSwingTwist SplitSwingTwist(const glm::quat& rotation, const glm::quat& rest, const glm::vec3& axis);
 
 	// What SolveAimChainIK solves: a chain of joints, each turned so its child points at a target (spring bones).
 	struct AimChainIKRequest

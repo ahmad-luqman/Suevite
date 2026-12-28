@@ -75,7 +75,7 @@ namespace Suevite {
 			rotation = glm::normalize(local * rotation);
 		}
 
-		bool IsFree(const FabrikJointLimit& limit)
+		bool IsFree(const IKLimitRadians& limit)
 		{
 			return limit.SwingAngle >= glm::pi<float>() && limit.TwistMin <= -glm::pi<float>() && limit.TwistMax >= glm::pi<float>();
 		}
@@ -83,27 +83,12 @@ namespace Suevite {
 		// `rotation` brought within `limit` of `rest`, measured about `axis` (the bone, unit, in the joint's own space).
 		// Relative to rest it splits into a twist about the bone followed by a swing of the bone; each is limited alone, so a
 		// joint at its cone keeps its twist.
-		glm::quat LimitRotation(const glm::quat& rotation, const glm::quat& rest, const glm::vec3& axis, const FabrikJointLimit& limit)
+		glm::quat LimitRotation(const glm::quat& rotation, const glm::quat& rest, const glm::vec3& axis, const IKLimitRadians& limit)
 		{
-			glm::quat relative = glm::normalize(glm::inverse(rest) * rotation);
-			// The shorter of the two rotations a quaternion and its negative stand for, so the angles below read -pi..pi.
-			if (relative.w < 0.0f)
-				relative = -relative;
-			const float twist = 2.0f * std::atan2(glm::dot(glm::vec3(relative.x, relative.y, relative.z), axis), relative.w);
-			glm::quat swing = glm::normalize(relative * glm::inverse(glm::angleAxis(twist, axis)));
-			const float swingAngle = 2.0f * std::atan2(glm::length(glm::vec3(swing.x, swing.y, swing.z)), swing.w);
+			auto [swing, swingAngle, twist] = SplitSwingTwist(rotation, rest, axis);
 			if (swingAngle > limit.SwingAngle)
 				swing = glm::slerp(glm::quat(1, 0, 0, 0), swing, limit.SwingAngle / swingAngle);
 			return glm::normalize(rest * swing * glm::angleAxis(std::clamp(twist, limit.TwistMin, limit.TwistMax), axis));
-		}
-
-		// The direction of `child` from its parent at rest, in the parent's own space; zero when it has no bone.
-		glm::vec3 RestBoneAxis(const MeshSource& source, uint32_t node, uint32_t child)
-		{
-			const MeshNode& mesh = source.Nodes[child];
-			const glm::vec3 offset = source.Nodes[node].Scale * (mesh.HasMatrix ? glm::vec3(mesh.Matrix[3]) : mesh.Translation);
-			const float length = glm::length(offset);
-			return length > 1e-9f ? offset / length : glm::vec3(0);
 		}
 
 		// The chain joints' rotations before a solve, so a failed one restores just those.
@@ -156,7 +141,7 @@ namespace Suevite {
 			return from + (distance > 1e-9f ? direction / distance : fallback) * length;
 		}
 
-		// SolveFabrikIK's solve under Limits, from the points of the pose it starts on. Only the chain's own globals are kept
+		// The solve under Limits, from the points of the pose it starts on. Only the chain's own globals are kept
 		// up to date until Solve composes the whole pose.
 		struct LimitedFabrik
 		{
@@ -165,7 +150,7 @@ namespace Suevite {
 			std::vector<glm::mat4>& Globals;
 			const SavedRotations& Saved;
 			std::span<const uint32_t> Joints;
-			std::span<const FabrikJointLimit> Limits;
+			std::span<const IKLimitRadians> Limits;
 			std::span<const float> Lengths;
 			std::span<const glm::vec3> Animated;
 			std::span<glm::vec3> Points;
@@ -304,6 +289,18 @@ namespace Suevite {
 			}
 		};
 
+		// Turns the chain's last joint to the target rotation, then inside its limit.
+		void TurnEnd(const MeshSource& source, AnimationLocalPose& pose, const std::vector<glm::mat4>& globals, uint32_t end, const std::optional<glm::quat>& rotation, const std::optional<IKLimitRadians>& limit)
+		{
+			glm::quat& local = pose.Nodes[end].Rotation;
+			if (rotation)
+				local = glm::normalize(LocalRotationFor(source, globals, end, glm::normalize(*rotation)));
+			if (!limit)
+				return;
+			if (const glm::vec3 axis = EndBoneAxis(source, end); axis != glm::vec3(0))
+				local = LimitRotation(local, source.Nodes[end].Rotation, axis, *limit);
+		}
+
 		IKSolveResult Finalize(const MeshSource& source, AnimationLocalPose& pose, std::vector<glm::mat4>& globals, const SavedRotations& saved, float weight)
 		{
 			if (weight < 1.0f)
@@ -327,6 +324,40 @@ namespace Suevite {
 				return "a request value (target, pole or axis) or the solved pose is not finite";
 		}
 		return "unknown result";
+	}
+
+	IKSwingTwist SplitSwingTwist(const glm::quat& rotation, const glm::quat& rest, const glm::vec3& axis)
+	{
+		glm::quat relative = glm::normalize(glm::inverse(rest) * rotation);
+		// The shorter of the two rotations a quaternion and its negative stand for, so the angles below read -pi..pi.
+		if (relative.w < 0.0f)
+			relative = -relative;
+		IKSwingTwist split;
+		split.Twist = 2.0f * std::atan2(glm::dot(glm::vec3(relative.x, relative.y, relative.z), axis), relative.w);
+		split.Swing = glm::normalize(relative * glm::inverse(glm::angleAxis(split.Twist, axis)));
+		split.SwingAngle = 2.0f * std::atan2(glm::length(glm::vec3(split.Swing.x, split.Swing.y, split.Swing.z)), split.Swing.w);
+		return split;
+	}
+
+	glm::vec3 RestBoneAxis(const MeshSource& source, uint32_t node, uint32_t child)
+	{
+		const MeshNode& mesh = source.Nodes[child];
+		const glm::vec3 offset = source.Nodes[node].Scale * (mesh.HasMatrix ? glm::vec3(mesh.Matrix[3]) : mesh.Translation);
+		const float length = glm::length(offset);
+		return length > 1e-9f ? offset / length : glm::vec3(0);
+	}
+
+	glm::vec3 EndBoneAxis(const MeshSource& source, uint32_t node)
+	{
+		for (uint32_t child = 0; child < source.Nodes.size(); child++)
+			if (source.Nodes[child].Parent == static_cast<int32_t>(node))
+				if (const glm::vec3 axis = RestBoneAxis(source, node, child); axis != glm::vec3(0))
+					return axis;
+		const MeshNode& mesh = source.Nodes[node];
+		if (mesh.Parent < 0 || mesh.HasMatrix)
+			return glm::vec3(0);
+		const glm::vec3 incoming = RestBoneAxis(source, static_cast<uint32_t>(mesh.Parent), node);
+		return incoming == glm::vec3(0) ? incoming : glm::normalize(glm::inverse(mesh.Rotation) * incoming);
 	}
 
 	glm::quat RotationBetween(const glm::vec3& from, const glm::vec3& to)
@@ -389,40 +420,45 @@ namespace Suevite {
 		return problem;
 	}
 
-	void ResolveFabrikLimits(const MeshSource& source, const IKChain& chain, std::span<const uint32_t> joints, std::vector<FabrikJointLimit>& outLimits, std::vector<std::string>& outProblems)
+	ResolvedIKLimits ResolveIKLimits(const MeshSource& source, const IKChain& chain, std::span<const uint32_t> joints, std::vector<std::string>& outProblems)
 	{
-		outLimits.clear();
-		if (!HasIKJointLimits(chain))
-			return;
+		ResolvedIKLimits resolved;
+		if (joints.empty() || !HasIKJointLimits(chain))
+			return resolved;
 		// In radians; nullopt for values ComponentRegistry would refuse.
-		const auto convert = [](float cone, float minTwist, float maxTwist) -> std::optional<FabrikJointLimit> {
+		const auto convert = [](float cone, float minTwist, float maxTwist) -> std::optional<IKLimitRadians> {
 			const auto valid = [](float angle, float low, float high) { return std::isfinite(angle) && angle >= low && angle <= high; };
 			if (!valid(cone, 0, IKChain::MaxSwingAngle) || !valid(minTwist, -IKChain::MaxTwistAngle, IKChain::MaxTwistAngle) || !valid(maxTwist, minTwist, IKChain::MaxTwistAngle))
 				return std::nullopt;
-			return FabrikJointLimit{ .SwingAngle = glm::radians(cone), .TwistMin = glm::radians(minTwist), .TwistMax = glm::radians(maxTwist) };
+			return IKLimitRadians{ .SwingAngle = glm::radians(cone), .TwistMin = glm::radians(minTwist), .TwistMax = glm::radians(maxTwist) };
 		};
-		const std::optional<FabrikJointLimit> common = convert(chain.SwingAngle, chain.TwistMin, chain.TwistMax);
+		const std::optional<IKLimitRadians> common = convert(chain.SwingAngle, chain.TwistMin, chain.TwistMax);
 		if (!common)
 			outProblems.emplace_back("SwingAngle, TwistMin or TwistMax is out of range; those joints stay free");
-		const std::span<const uint32_t> turned = joints.first(joints.size() - 1);
-		std::vector<FabrikJointLimit> limits(turned.size(), common.value_or(FabrikJointLimit{}));
+		// The last joint starts free: the chain's own limits are for the joints it turns.
+		std::vector<IKLimitRadians> limits(joints.size() - 1, common.value_or(IKLimitRadians{}));
+		IKLimitRadians end;
 		for (const IKJointLimit& limit : chain.JointLimits)
 		{
 			if (limit.Joint.empty())
 				continue;
-			const auto joint = std::ranges::find_if(turned, [&](uint32_t node) { return source.Nodes[node].Name == limit.Joint; });
-			if (joint == turned.end())
+			const auto joint = std::ranges::find_if(joints, [&](uint32_t node) { return source.Nodes[node].Name == limit.Joint; });
+			if (joint == joints.end())
 			{
-				outProblems.push_back(fmt::format("JointLimits: '{}' is not a joint the chain turns", limit.Joint));
+				outProblems.push_back(fmt::format("JointLimits: '{}' is not a joint of the chain", limit.Joint));
 				continue;
 			}
-			const std::optional<FabrikJointLimit> own = convert(limit.SwingAngle, limit.TwistMin, limit.TwistMax);
+			const std::optional<IKLimitRadians> own = convert(limit.SwingAngle, limit.TwistMin, limit.TwistMax);
 			if (!own)
 				outProblems.push_back(fmt::format("JointLimits: the limits of '{}' are out of range; it stays free", limit.Joint));
-			limits[static_cast<size_t>(joint - turned.begin())] = own.value_or(FabrikJointLimit{});
+			const auto index = static_cast<size_t>(joint - joints.begin());
+			(index < limits.size() ? limits[index] : end) = own.value_or(IKLimitRadians{});
 		}
+		if (!IsFree(end))
+			resolved.End = end;
 		if (!std::ranges::all_of(limits, IsFree))
-			outLimits = std::move(limits);
+			resolved.Turned = std::move(limits);
+		return resolved;
 	}
 
 	IKSolveResult SolveTwoBoneIK(const MeshSource& source, AnimationLocalPose& pose, std::vector<glm::mat4>& globals, const TwoBoneIKRequest& request)
@@ -430,6 +466,7 @@ namespace Suevite {
 		const uint32_t upper = request.Upper, middle = request.Middle, end = request.End;
 		SV_CORE_ASSERT(pose.Nodes.size() == source.Nodes.size() && globals.size() == source.Nodes.size() && end < source.Nodes.size(), "two-bone IK needs a pose and globals of the model");
 		SV_CORE_ASSERT(IsAncestor(source, upper, middle) && IsAncestor(source, middle, end), "two-bone IK joints must form a chain");
+		SV_CORE_ASSERT(request.Limits.empty() || (request.Limits.size() == 2 && source.Nodes[middle].Parent == static_cast<int32_t>(upper) && source.Nodes[end].Parent == static_cast<int32_t>(middle)), "limited two-bone IK needs one limit per turned joint, each the parent of the next");
 		const float weight = ClampWeight(request.Weight);
 		if (weight <= 0.0f)
 			return IKSolveResult::Unchanged;
@@ -498,8 +535,17 @@ namespace Suevite {
 					return IKSolveResult::NonFinite;
 			}
 		}
-		if (request.EndRotation)
-			pose.Nodes[end].Rotation = glm::normalize(LocalRotationFor(source, globals, end, glm::normalize(*request.EndRotation)));
+		if (!request.Limits.empty())
+		{
+			std::array points{ a, Position(globals, middle), Position(globals, end) };
+			const std::array lengths{ upperLength, lowerLength };
+			const std::array animated{ (b - a) / upperLength, (c - b) / lowerLength };
+			// Where the chain just got to: a target out of its reach is not one the limits keep it from.
+			LimitedFabrik solve{ .Source = source, .Pose = pose, .Globals = globals, .Saved = saved, .Joints = joints, .Limits = request.Limits, .Lengths = lengths, .Animated = animated, .Points = points, .Target = points.back(), .MinLength = 1e-6f * reach, .Tolerance = FabrikTolerance * reach };
+			if (!solve.Solve())
+				return IKSolveResult::NonFinite;
+		}
+		TurnEnd(source, pose, globals, end, request.EndRotation, request.EndLimit);
 		return Finalize(source, pose, globals, saved, weight);
 	}
 
@@ -554,7 +600,7 @@ namespace Suevite {
 		if (weight <= 0.0f)
 			return IKSolveResult::Unchanged;
 		const std::span<const uint32_t> turned = joints.first(joints.size() - 1);
-		if (HasFixedMatrix(source, turned) || (request.EndRotation && source.Nodes[joints.back()].HasMatrix))
+		if (HasFixedMatrix(source, turned) || ((request.EndRotation || request.EndLimit) && source.Nodes[joints.back()].HasMatrix))
 			return IKSolveResult::FixedMatrix;
 		if (!Math::IsFinite(request.Target) || (request.Pole && !Math::IsFinite(*request.Pole)) || (request.EndRotation && !Math::IsFinite(*request.EndRotation)))
 			return IKSolveResult::NonFinite;
@@ -637,8 +683,7 @@ namespace Suevite {
 				if (!ComposeOrRestore(source, pose, globals, saved))
 					return IKSolveResult::NonFinite;
 			}
-		if (request.EndRotation)
-			pose.Nodes[joints.back()].Rotation = glm::normalize(LocalRotationFor(source, globals, joints.back(), glm::normalize(*request.EndRotation)));
+		TurnEnd(source, pose, globals, joints.back(), request.EndRotation, request.EndLimit);
 		return Finalize(source, pose, globals, saved, weight);
 	}
 

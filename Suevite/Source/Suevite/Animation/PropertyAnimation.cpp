@@ -383,6 +383,19 @@ namespace Suevite {
 		return target == 0 ? timeline : timeline.GetScene()->GetEntityByUUID(target);
 	}
 
+	std::unordered_set<UUID> PropertyAnimation::CollectTargets(Scene& scene)
+	{
+		std::unordered_set<UUID> targets;
+		for (const entt::entity handle : scene.GetAllEntitiesWith<PropertyAnimationComponent>())
+		{
+			const Entity timeline(handle, &scene);
+			for (const PropertyAnimationTrack& track : timeline.GetComponent<PropertyAnimationComponent>().Tracks)
+				if (const Entity target = ResolveTarget(timeline, track.Target))
+					targets.insert(target.GetUUID());
+		}
+		return targets;
+	}
+
 	glm::vec4 PropertyAnimation::Mix(const ComponentFieldType& type, const glm::vec4& from, const glm::vec4& to, double blend)
 	{
 		if (type.QuaternionRotation)

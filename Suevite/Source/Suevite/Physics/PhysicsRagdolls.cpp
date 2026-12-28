@@ -5,6 +5,8 @@
 #include "Suevite/Physics/PhysicsWorldImpl.h"
 #include "Suevite/Physics/RagdollRules.h"
 
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -16,6 +18,8 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <span>
+#include <utility>
 
 namespace Suevite {
 
@@ -25,6 +29,15 @@ namespace Suevite {
 		// The most balance lifts a sinking rig, in multiples of gravity's acceleration.
 		constexpr float MaxStandAcceleration = 2.0f;
 		constexpr float PartFriction = 0.5f;
+		// How far ahead of the center of mass a step may aim, as a share of its height.
+		constexpr float MaxStrideReach = 0.35f;
+		// The most of its weight that balance carries for a rig that steps while its legs are straight: with all of it, a rig
+		// whose leg slants would leave the ground to reach the height it stands at.
+		constexpr float MaxCarriedWeight = 0.9f;
+		// How much stiffer a stepping leg's motors are: it has a short time to get there.
+		constexpr float StrideStiffness = 1.5f;
+		// The longest a step takes to come down, in multiples of StepTime.
+		constexpr float MaxStrideTime = 2.0f;
 
 		// Visits a rig's swing-twist joints until `visit` returns true; whether one did.
 		template<typename Visit>
@@ -81,6 +94,37 @@ namespace Suevite {
 			joint.SetTwistMotorState(state);
 			if (limit > 0)
 				joint.SetTargetOrientationBS(target);
+		}
+
+		// The parts of each foot's leg: from the foot up to below where it meets another's. Leaves out a foot with no leg of its
+		// own: the root, or one that another foot hangs from.
+		template<typename ParentOf>
+		std::vector<std::vector<size_t>> FindLegParts(const std::vector<size_t>& feet, const ParentOf& parentOf)
+		{
+			std::vector<std::vector<size_t>> ways;
+			for (const size_t foot : feet)
+			{
+				std::vector<size_t>& way = ways.emplace_back();
+				for (int part = static_cast<int>(foot); part >= 0; part = parentOf(static_cast<size_t>(part)))
+					way.push_back(static_cast<size_t>(part));
+			}
+			std::vector<std::vector<size_t>> legs;
+			for (size_t i = 0; i < ways.size(); i++)
+			{
+				std::vector<size_t> own;
+				for (const size_t part : ways[i])
+				{
+					bool shared = false;
+					for (size_t j = 0; j < ways.size() && !shared; j++)
+						shared = j != i && std::ranges::find(ways[j], part) != ways[j].end();
+					if (shared)
+						break;
+					own.push_back(part);
+				}
+				if (!own.empty())
+					legs.push_back(std::move(own));
+			}
+			return legs;
 		}
 
 		bool UniformTransform(const glm::mat4& matrix, glm::vec3& position, glm::quat& rotation, glm::vec3& scale)
@@ -142,13 +186,10 @@ namespace Suevite {
 		}
 		const std::set<uint32_t> selected = SelectRagdollJoints(source, root);
 		const bool rootSelected = root < 0 || selected.contains(static_cast<uint32_t>(root));
-		const bool onlyRoot = component.KinematicRoot && selected.size() == 1;
-		if (selected.empty() || selected.size() > RagdollComponent::MaxBones || !rootSelected || onlyRoot)
+		if (selected.empty() || selected.size() > RagdollComponent::MaxBones || !rootSelected)
 		{
 			if (selected.empty())
 				error = "model has no selected skin joints";
-			else if (onlyRoot && rootSelected)
-				error = "KinematicRoot leaves nothing to simulate: no skin joint hangs from the root";
 			else if (selected.size() > RagdollComponent::MaxBones)
 				error = "selected skeleton exceeds " + std::to_string(RagdollComponent::MaxBones) + " bodies";
 			else
@@ -165,6 +206,15 @@ namespace Suevite {
 				return false;
 			}
 			overrides.emplace(static_cast<uint32_t>(node), bone);
+		}
+		if (component.KinematicRoot)
+		{
+			const uint32_t top = FindRagdollRoot(source, selected);
+			if (std::ranges::all_of(selected, [&](uint32_t node) { return node == top || (overrides.contains(node) && overrides.at(node).Kinematic); }))
+			{
+				error = selected.size() == 1 ? "KinematicRoot leaves nothing to simulate: no skin joint hangs from the root" : "KinematicRoot leaves nothing to simulate: every joint is Kinematic";
+				return false;
+			}
 		}
 		std::vector<glm::mat4> rest;
 		if (!EvaluateAnimation(source, nullptr, 0, rest))
@@ -266,7 +316,10 @@ namespace Suevite {
 			part.SetShape(new JPH::RotatedTranslatedShape(ToJolt(localDirection * (0.5f * length)), JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), ToJolt(localDirection).Normalized()), capsule));
 			part.mPosition = ToJolt(restPosition);
 			part.mRotation = ToJolt(restRotation);
-			part.mMotionType = component.KinematicRoot && parentIndex < 0 ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
+			const bool kinematic = component.KinematicRoot && (parentIndex < 0 || bone.Kinematic);
+			if (kinematic)
+				record.KinematicParts.push_back(record.Nodes.size());
+			part.mMotionType = kinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
 			part.mObjectLayer = MakeObjectLayer(true, *layer);
 			part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
 			part.mMassPropertiesOverride.mMass = bone.Mass > 0 ? bone.Mass : component.Mass / static_cast<float>(selected.size());
@@ -513,8 +566,8 @@ namespace Suevite {
 			return reject("requires a Ragdoll component");
 		if (!IsFiniteVec(impulse))
 			return reject("impulse must be finite");
-		// A kinematic root takes no impulse, so the total goes to the parts that do.
-		const auto impulseShare = [&](const RagdollRecord& record) { return impulse / static_cast<float>(record.Nodes.size() - (record.OwnsRoot() ? 0 : 1)); };
+		// A part that follows the animation takes no impulse, so the total goes to the parts that do.
+		const auto impulseShare = [&](const RagdollRecord& record) { return impulse / static_cast<float>(record.Nodes.size() - record.KinematicParts.size()); };
 		auto validateImpulse = [&](const RagdollRecord& record) {
 			const glm::vec3 perPart = impulseShare(record);
 			// Jolt clamps speed by its squared length. Reject an input that could overflow that intermediate.
@@ -730,7 +783,7 @@ namespace Suevite {
 			}
 			const bool resized = std::abs(scale.x - previousScale.x) > 1e-4f * previousScale.x;
 			// A kinematic root walks with its entity and what hangs from it follows through the joints, lagging as it should;
-			// FollowRagdollRoot carries the rig through a teleport.
+			// FollowRagdollParts carries the rig through a teleport.
 			if (record.Doll && !record.OwnsRoot())
 				record.World = currentWorld;
 			if (currentWorld != record.World)
@@ -912,6 +965,7 @@ namespace Suevite {
 		};
 		const RagdollComponent defaults;
 		record.Live.AnimatedRoot.reset();
+		record.Live.AnimatedParts.clear();
 		record.Live.Balance.reset();
 		// The strength itself is already clamped (FadingWeight; a non-finite one is 0): only said so.
 		if (!std::isfinite(component.MotorStrength))
@@ -926,11 +980,19 @@ namespace Suevite {
 		const float balanceFrequency = setting(component.BalanceFrequency, RagdollComponent::MinMotorFrequency, RagdollComponent::MaxMotorFrequency, defaults.BalanceFrequency, "BalanceFrequency");
 		const float balanceDamping = setting(component.BalanceDamping, 0.0f, RagdollComponent::MaxMotorDamping, defaults.BalanceDamping, "BalanceDamping");
 		const float maxTilt = setting(component.BalanceMaxTilt, 0.0f, RagdollComponent::MaxTiltLimit, defaults.BalanceMaxTilt, "BalanceMaxTilt");
+		const float stepDistance = setting(component.StepDistance, 0.0f, RagdollComponent::MaxStepDistance, defaults.StepDistance, "StepDistance");
+		const float stepTime = setting(component.StepTime, RagdollComponent::MinStepTime, RagdollComponent::MaxStepTime, defaults.StepTime, "StepTime");
+		const float stepHeight = setting(component.StepHeight, 0.0f, RagdollComponent::MaxStepDistance, defaults.StepHeight, "StepHeight");
 		std::vector<float> boneStrength(record.Nodes.size(), 1.0f);
+		std::vector<size_t> feet;
 		// Built entries that still name their joint: an edit that moved one waits for its rebuild.
 		for (size_t i = 0; i < std::min(component.Bones.size(), record.BoneParts.size()); i++)
 			if (component.Bones[i].Joint == record.Settings.Bones[i].Joint)
+			{
+				if (component.Bones[i].Foot)
+					feet.push_back(static_cast<size_t>(record.BoneParts[i]));
 				boneStrength[record.BoneParts[i]] = setting(component.Bones[i].MotorStrength, 0.0f, 1.0f, 1.0f, fmt::format("Bones[{}] '{}' MotorStrength", i, component.Bones[i].Joint));
+			}
 		// Never touched while off, so a ragdoll that was never powered simulates exactly like a passive one.
 		const auto turnOff = [&] {
 			if (record.Live.MotorsOn)
@@ -980,7 +1042,12 @@ namespace Suevite {
 		// The root first: it is all a rig that follows it needs, whatever becomes of the limbs and their motors.
 		if (!DecomposeRagdollTransform(world * animated[record.Nodes.front()], positions[0], rotations[0], scale))
 			return stop(fmt::format("the animated root '{}' cannot be decomposed", record.Source->Nodes[record.Nodes.front()].Name));
+		for (const size_t part : record.KinematicParts)
+			if (!DecomposeRagdollTransform(world * animated[record.Nodes[part]], positions[part], rotations[part], scale))
+				return stop(fmt::format("the animated joint '{}', which its body follows, cannot be decomposed", record.Source->Nodes[record.Nodes[part]].Name));
 		record.Live.AnimatedRoot = animated[record.Nodes.front()];
+		for (const size_t part : record.KinematicParts)
+			record.Live.AnimatedParts.push_back(animated[record.Nodes[part]]);
 		if (!powered)
 			return turnOff();
 		// Every joint is read before any motor changes, so a joint that cannot be decomposed leaves no rig half driven.
@@ -991,9 +1058,21 @@ namespace Suevite {
 				return turnOff();
 			}
 		const JPH::Skeleton* skeleton = record.Doll->GetRagdollSettings()->GetSkeleton();
+		const auto parentOf = [&](size_t part) { return skeleton->GetJoint(static_cast<int>(part)).mParentJointIndex; };
+		const bool steps = stepDistance > 0 && feet.size() > 1 && balance > 0 && !followsRoot;
+		std::vector<RagdollRecord::Leg> legs;
+		if (steps)
+			for (std::vector<size_t>& parts : FindLegParts(feet, parentOf))
+				if (parts.size() > 1)
+					legs.push_back({ .Parts = std::move(parts) });
+		if (steps && legs.size() < 2)
+		{
+			problems.emplace_back("stepping needs two feet on legs of their own: neither a foot on another's leg nor the rig's root; it is off");
+			legs.clear();
+		}
 		for (size_t i = 0; i < record.Nodes.size(); i++)
 		{
-			const int parent = skeleton->GetJoint(static_cast<int>(i)).mParentJointIndex;
+			const int parent = parentOf(i);
 			const glm::quat local = parent < 0 ? rotations[i] : glm::conjugate(rotations[static_cast<size_t>(parent)]) * rotations[i];
 			DriveJointMotor(*record.Doll, static_cast<int>(i), ToJolt(local).Normalized(), torque * boneStrength[i], frequency, damping);
 		}
@@ -1012,7 +1091,45 @@ namespace Suevite {
 			heights.reserve(positions.size());
 			for (const glm::vec3& joint : positions)
 				heights.push_back(up.Dot(ToJolt(joint)));
-			record.Live.Balance = RagdollRecord::BalanceDrive{ .Strength = balance, .Stiffness = angular * angular, .Damping = 2.0f * balanceDamping * angular, .CosMaxTilt = JPH::Cos(JPH::DegreesToRadians(maxTilt)), .StandHeight = StandingHeight(*record.Doll, heights) };
+			record.Live.Balance = RagdollRecord::BalanceDrive{ .Strength = balance, .Stiffness = angular * angular, .Damping = 2.0f * balanceDamping * angular, .CosMaxTilt = JPH::Cos(JPH::DegreesToRadians(maxTilt)), .StandHeight = StandingHeight(*record.Doll, heights), .StepDistance = stepDistance, .StepTime = stepTime, .StepHeight = stepHeight, .MotorFrequency = frequency, .MotorDamping = damping };
+			if (!legs.empty())
+			{
+				// The animated pose's center of mass.
+				const auto& parts = record.Doll->GetRagdollSettings()->mParts;
+				JPH::Vec3 weighted = JPH::Vec3::sZero();
+				float mass = 0;
+				for (size_t i = 0; i < parts.size(); i++)
+				{
+					weighted += (ToJolt(positions[i]) + ToJolt(rotations[i]).Normalized() * parts[i].GetShape()->GetCenterOfMass()) * parts[i].mMassPropertiesOverride.mMass;
+					mass += parts[i].mMassPropertiesOverride.mMass;
+				}
+				const JPH::Vec3 front = ToJolt(rotation).Normalized() * JPH::Vec3(0, 0, -1);
+				for (RagdollRecord::Leg& leg : legs)
+				{
+					const JPH::Vec3 hip = ToJolt(positions[leg.Parts.back()]);
+					for (const size_t part : leg.Parts)
+					{
+						leg.Joints.push_back(ToJolt(positions[part]) - hip);
+						leg.Rotations.push_back(ToJolt(rotations[part]).Normalized());
+						leg.Torques.push_back(torque * boneStrength[part]);
+					}
+					const JPH::Vec3 offset = hip + leg.Joints.front() - weighted / mass;
+					leg.Offset = offset - up * offset.Dot(up);
+					// The knee is the joint in between that is farthest from both ends.
+					float farthest = 0;
+					for (size_t i = 1; i + 1 < leg.Parts.size(); i++)
+						if (const float ends = std::min(leg.Joints[i].Length(), (leg.Joints[i] - leg.Joints.front()).Length()); ends > farthest)
+						{
+							farthest = ends;
+							leg.Knee = i;
+						}
+					// It points the way the animation bends it; on a straight leg, ahead.
+					const JPH::Vec3 along = leg.Joints.front().NormalizedOr(-up);
+					const JPH::Vec3 bend = leg.Joints[leg.Knee] - along * leg.Joints[leg.Knee].Dot(along);
+					leg.Bend = bend.Length() > 0.02f * leg.Joints.front().Length() ? bend : front;
+				}
+				record.Live.Balance->Legs = std::move(legs);
+			}
 		}
 		MotorWarnings.Report(entity, problems);
 	}
@@ -1029,52 +1146,75 @@ namespace Suevite {
 			if (record.OwnsRoot())
 				BalanceRagdoll(entity, record, fixedStep);
 			else
-				FollowRagdollRoot(entity, record, fixedStep, stepsLeft);
+				FollowRagdollParts(entity, record, fixedStep, stepsLeft);
 		}
 	}
 
-	void PhysicsWorld::Impl::FollowRagdollRoot(Entity entity, RagdollRecord& record, float fixedStep, uint32_t stepsLeft)
+	void PhysicsWorld::Impl::FollowRagdollParts(Entity entity, RagdollRecord& record, float fixedStep, uint32_t stepsLeft)
 	{
 		JPH::BodyInterface& bodies = System->GetBodyInterface();
-		const JPH::BodyID root = record.Doll->GetBodyID(0);
-		// A frame's animated move is divided among its steps: the root would take it all in the first and stop in the rest.
-		std::optional<glm::mat4> target = record.Live.AnimatedRoot;
-		if (target && record.Live.FollowedRoot && stepsLeft > 1)
-			target = PartWay(*record.Live.FollowedRoot, *target, 1.0f / static_cast<float>(stepsLeft));
-		glm::vec3 position, scale;
-		glm::quat rotation;
-		if (!target || !DecomposeRagdollTransform(ScenePtr->GetWorldTransform(entity) * *target, position, rotation, scale))
+		const std::vector<glm::mat4>& animated = record.Live.AnimatedParts;
+		std::vector<glm::mat4>& followed = record.Live.FollowedParts;
+		const glm::mat4 world = ScenePtr->GetWorldTransform(entity);
+		std::vector<glm::mat4> targets;
+		std::vector<std::pair<glm::vec3, glm::quat>> places;
+		for (size_t i = 0; i < animated.size(); i++)
+		{
+			// A frame's animated move is divided among its steps: the part would take it all in the first and stop in the rest.
+			targets.push_back(followed.size() == animated.size() && stepsLeft > 1 ? PartWay(followed[i], animated[i], 1.0f / static_cast<float>(stepsLeft)) : animated[i]);
+			glm::vec3 position, scale;
+			glm::quat rotation;
+			if (!DecomposeRagdollTransform(world * targets.back(), position, rotation, scale))
+				break;
+			places.emplace_back(position, rotation);
+		}
+		if (places.empty() || places.size() != record.KinematicParts.size())
 		{
 			// A kinematic body keeps its velocity: without a pose to follow it stops where it is.
-			bodies.SetLinearAndAngularVelocity(root, JPH::Vec3::sZero(), JPH::Vec3::sZero());
-			record.Live.FollowedRoot.reset();
+			for (const size_t part : record.KinematicParts)
+				bodies.SetLinearAndAngularVelocity(record.Doll->GetBodyID(static_cast<int>(part)), JPH::Vec3::sZero(), JPH::Vec3::sZero());
+			followed.clear();
 			return;
 		}
-		record.Live.FollowedRoot = target;
-		const JPH::RVec3 targetPosition = ToJolt(position);
-		const JPH::Quat targetRotation = ToJolt(rotation).Normalized();
-		JPH::RVec3 current;
-		JPH::Quat currentRotation;
-		bodies.GetPositionAndRotation(root, current, currentRotation);
-		// A root sent there in one step would fling what hangs from it: the whole rig goes along instead, as it hung.
-		if (IsRagdollTeleport(FromJolt(JPH::Vec3(targetPosition - current)), rotation, FromJolt(currentRotation), fixedStep))
+		followed = std::move(targets);
+		for (size_t i = 0; i < places.size(); i++)
 		{
-			const JPH::Quat turn = targetRotation * currentRotation.Conjugated();
-			for (const JPH::BodyID part : record.Doll->GetBodyIDs())
+			const JPH::BodyID body = record.Doll->GetBodyID(static_cast<int>(record.KinematicParts[i]));
+			const auto& [position, rotation] = places[i];
+			const JPH::RVec3 targetPosition = ToJolt(position);
+			const JPH::Quat targetRotation = ToJolt(rotation).Normalized();
+			JPH::RVec3 current;
+			JPH::Quat currentRotation;
+			bodies.GetPositionAndRotation(body, current, currentRotation);
+			if (IsRagdollTeleport(FromJolt(JPH::Vec3(targetPosition - current)), rotation, FromJolt(currentRotation), fixedStep))
 			{
-				JPH::RVec3 partPosition;
-				JPH::Quat partRotation;
-				bodies.GetPositionAndRotation(part, partPosition, partRotation);
-				bodies.SetPositionAndRotation(part, targetPosition + turn * JPH::Vec3(partPosition - current), (turn * partRotation).Normalized(), JPH::EActivation::Activate);
-				bodies.SetLinearAndAngularVelocity(part, turn * bodies.GetLinearVelocity(part), turn * bodies.GetAngularVelocity(part));
+				if (i > 0)
+				{
+					// The root did not jump with it: only this part is placed, and what hangs from it catches up through its joints.
+					bodies.SetPositionAndRotation(body, targetPosition, targetRotation, JPH::EActivation::Activate);
+					bodies.SetLinearAndAngularVelocity(body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+					continue;
+				}
+				// A root sent there in one step would fling what hangs from it: the whole rig goes along instead, as it hung.
+				const JPH::Quat turn = targetRotation * currentRotation.Conjugated();
+				for (const JPH::BodyID part : record.Doll->GetBodyIDs())
+				{
+					JPH::RVec3 partPosition;
+					JPH::Quat partRotation;
+					bodies.GetPositionAndRotation(part, partPosition, partRotation);
+					bodies.SetPositionAndRotation(part, targetPosition + turn * JPH::Vec3(partPosition - current), (turn * partRotation).Normalized(), JPH::EActivation::Activate);
+					bodies.SetLinearAndAngularVelocity(part, turn * bodies.GetLinearVelocity(part), turn * bodies.GetAngularVelocity(part));
+				}
 			}
+			bodies.MoveKinematic(body, targetPosition, targetRotation, fixedStep);
 		}
-		bodies.MoveKinematic(root, targetPosition, targetRotation, fixedStep);
 	}
 
 	void PhysicsWorld::Impl::BalanceRagdoll(Entity entity, RagdollRecord& record, float fixedStep)
 	{
 		record.Live.Balanced = false;
+		// Ended by whatever ends balance; put back below while it goes on.
+		const std::optional<RagdollRecord::Stride> stride = std::exchange(record.Live.Step, std::nullopt);
 		const JPH::Vec3 gravity = System->GetGravity();
 		glm::vec3 unusedPosition, unusedScale;
 		glm::quat animated;
@@ -1108,25 +1248,81 @@ namespace Suevite {
 		const JPH::RVec3 center = weighted / mass;
 		const std::optional<JPH::Vec3> support = FindRagdollSupport(entity.GetUUID(), record, center, up);
 		if (!support)
+		{
+			// A foot in the air when the other leaves the ground for a moment goes on to where it lands.
+			if (stride && !drive.Legs.empty())
+			{
+				record.Live.Step = stride;
+				const JPH::Vec3 moving = momentum / mass - stride->Support;
+				StepRagdollFoot(entity.GetUUID(), record, drive, { .Center = center, .Velocity = moving - up * moving.Dot(up), .Support = stride->Support, .Up = up, .Turn = stride->Heading }, fixedStep);
+			}
 			return;
+		}
 		record.Live.Balanced = true;
 		// A spring and damper on the tilt, integrated implicitly as Jolt's own springs are, so no frequency can overshoot a
 		// step. Spinning about up is the feet's business.
 		const JPH::Vec3 spin = bodies.GetAngularVelocity(root);
 		const JPH::Vec3 tilting = spin - up * spin.Dot(up);
 		const float implicit = drive.Strength / (1.0f + fixedStep * (drive.Damping + fixedStep * drive.Stiffness));
-		const JPH::Vec3 acceleration = implicit * (drive.Stiffness * carried.Cross(up) - drive.Damping * tilting);
+		JPH::Vec3 acceleration = implicit * (drive.Stiffness * carried.Cross(up) - drive.Damping * tilting);
+		// Which way the rig faces next to the animation: the part of the root's turn that is about up.
+		const auto about = [&](JPH::QuatArg turn) {
+			const JPH::Vec3 axis = up * turn.GetXYZ().Dot(up);
+			const JPH::Quat only(axis.GetX(), axis.GetY(), axis.GetZ(), turn.GetW());
+			return only.LengthSq() > 1e-6f ? only.Normalized() : JPH::Quat::sIdentity();
+		};
+		const JPH::Quat heading = about(bodies.GetRotation(root) * ToJolt(animated).Normalized().Conjugated());
+		// Standing on one foot leaves nothing to stop a spin, and the swinging leg starts one: a rig that steps holds the way it
+		// faces while it does, and only slows its turning in between.
+		if (!drive.Legs.empty())
+		{
+			const JPH::Quat back = stride ? (stride->Heading * heading.Conjugated()).EnsureWPositive() : JPH::Quat::sIdentity();
+			acceleration += implicit * (drive.Stiffness * 2.0f * up * back.GetXYZ().Dot(up) - drive.Damping * up * spin.Dot(up));
+		}
+		std::vector<size_t> planted;
+		float buckled = 0;
+		for (const RagdollRecord::Leg& leg : drive.Legs)
+		{
+			const size_t foot = leg.Parts.front();
+			if ((stride && stride->Foot == foot) || !FindRagdollSupport(entity.GetUUID(), record, center, up, [&](size_t part) { return part == foot; }))
+				continue;
+			// A leg that slants more than the animation's cannot hold the body as high.
+			const JPH::Vec3 slant = JPH::Vec3(bodies.GetPosition(record.Doll->GetBodyID(static_cast<int>(leg.Parts.back()))) - bodies.GetPosition(record.Doll->GetBodyID(static_cast<int>(foot))));
+			const float across = (slant - up * slant.Dot(up)).LengthSq();
+			const float missing = std::min(-leg.Joints.front().Dot(up), std::sqrt(std::max(leg.Joints.front().LengthSq() - across, 0.0f))) - slant.Dot(up);
+			buckled = planted.empty() ? missing : std::min(buckled, missing);
+			planted.push_back(foot);
+		}
 		// Standing: legs whose motors give way are pushed back to the animated pose's height. Only up, and at most
 		// MaxStandAcceleration times gravity's, as legs push: a rig that sank far must not leap.
 		const float rise = implicit * (drive.Stiffness * (drive.StandHeight - StandingHeight(*record.Doll, heights)) - drive.Damping * momentum.Dot(up) / mass);
-		const float liftAcceleration = std::clamp(rise, 0.0f, MaxStandAcceleration * gravity.Length());
+		float most = MaxStandAcceleration * gravity.Length();
+		if (!drive.Legs.empty())
+			most = std::min(most, MaxCarriedWeight * gravity.Length() + implicit * drive.Stiffness * std::max(buckled, 0.0f));
+		const float liftAcceleration = std::clamp(rise, 0.0f, most);
 		// What the lift takes off the feet it also takes from their grip: the friction that weight would have given comes
 		// back as a brake against what the rig stands on, or a rig standing on nothing but balance would skate away from any
 		// push and stay behind on a moving floor.
 		const JPH::Vec3 relative = momentum / mass - *support;
 		const JPH::Vec3 drift = relative - up * relative.Dot(up);
 		const float driftSpeed = drift.Length();
-		const JPH::Vec3 brake = driftSpeed > 1e-4f ? drift * (-std::min(driftSpeed / fixedStep, PartFriction * liftAcceleration) / driftSpeed) : JPH::Vec3::sZero();
+		float grip = PartFriction * liftAcceleration;
+		// A rig that steps has its feet for that: they hold on first, each with its share, and what they do not need brakes the
+		// rest.
+		const float share = planted.empty() ? 0.0f : grip * mass / static_cast<float>(planted.size());
+		for (const size_t foot : planted)
+		{
+			const JPH::BodyID part = record.Doll->GetBodyID(static_cast<int>(foot));
+			const JPH::Vec3 slipping = bodies.GetLinearVelocity(part) - *support;
+			const JPH::Vec3 across = slipping - up * slipping.Dot(up);
+			const float slip = across.Length();
+			if (slip <= 1e-4f)
+				continue;
+			const float force = std::min(parts[foot].mMassPropertiesOverride.mMass * slip / fixedStep, share);
+			bodies.AddForce(part, across * (-force / slip));
+			grip -= force / mass;
+		}
+		const JPH::Vec3 brake = driftSpeed > 1e-4f ? drift * (-std::min(driftSpeed / fixedStep, std::max(grip, 0.0f)) / driftSpeed) : JPH::Vec3::sZero();
 		const JPH::Vec3 lift = up * liftAcceleration + brake;
 		// The whole rig turns at this rate about its center of mass, as one rigid body does: every part gets what that takes,
 		// the turn's forces cancel out, and no joint has to transmit any of it.
@@ -1136,6 +1332,152 @@ namespace Suevite {
 			bodies.AddForce(part, parts[i].mMassPropertiesOverride.mMass * (lift + acceleration.Cross(JPH::Vec3(bodies.GetCenterOfMassPosition(part) - center))));
 			bodies.AddTorque(part, bodies.GetInverseInertia(part).Inversed3x3().Multiply3x3(acceleration));
 		}
+		if (drive.Legs.empty())
+			return;
+		record.Live.Step = stride;
+		StepRagdollFoot(entity.GetUUID(), record, drive, { .Center = center, .Velocity = drift, .Support = *support, .Up = up, .Turn = stride ? stride->Heading : heading }, fixedStep);
+	}
+
+	std::optional<float> PhysicsWorld::Impl::FindRagdollGround(const RagdollRecord& record, JPH::RVec3Arg point, JPH::Vec3Arg up, float range) const
+	{
+		class GroundFilter final : public JPH::BodyFilter
+		{
+		public:
+			explicit GroundFilter(const RagdollRecord& record)
+				: m_Record(record)
+			{
+			}
+			bool ShouldCollide(const JPH::BodyID& body) const override { return !m_Record.HasPart(body); }
+			bool ShouldCollideLocked(const JPH::Body& body) const override { return !body.IsSensor(); }
+
+		private:
+			const RagdollRecord& m_Record;
+		};
+		const JPH::ObjectLayer layer = System->GetBodyInterface().GetObjectLayer(record.Doll->GetBodyID(0));
+		const JPH::RVec3 origin = point + up * range;
+		JPH::RayCastResult hit;
+		if (!System->GetNarrowPhaseQuery().CastRay(JPH::RRayCast(origin, up * (-2.0f * range)), hit, System->GetDefaultBroadPhaseLayerFilter(layer), System->GetDefaultLayerFilter(layer), GroundFilter(record)))
+			return std::nullopt;
+		return JPH::Vec3(origin).Dot(up) - 2.0f * range * hit.mFraction;
+	}
+
+	void PhysicsWorld::Impl::AimRagdollLeg(RagdollRecord& record, const RagdollRecord::BalanceDrive& drive, const RagdollRecord::Leg& leg, JPH::RVec3Arg target, JPH::QuatArg turn) const
+	{
+		const JPH::BodyInterface& bodies = System->GetBodyInterface();
+		const size_t top = leg.Parts.size() - 1;
+		const JPH::Vec3 way = JPH::Vec3(target - bodies.GetPosition(record.Doll->GetBodyID(static_cast<int>(leg.Parts[top]))));
+		if (way.LengthSq() < 1e-6f)
+			return;
+		// From the hip to the knee and on to the foot, in the animated pose; a leg without a knee is all upper.
+		const JPH::Vec3 upper = turn * leg.Joints[leg.Knee], lower = turn * (leg.Joints[0] - leg.Joints[leg.Knee]);
+		JPH::Quat upperTurn = JPH::Quat::sFromTo(upper, way), lowerTurn = upperTurn;
+		const float a = upper.Length(), b = lower.Length();
+		if (leg.Knee > 0 && a > 1e-4f && b > 1e-4f)
+		{
+			// Never quite straight nor folded shut, where a leg has no way to go on.
+			const float distance = std::clamp(way.Length(), std::abs(a - b) + 0.01f * (a + b), 0.995f * (a + b));
+			const JPH::Vec3 toward = way.Normalized();
+			const float cosine = std::clamp((a * a + distance * distance - b * b) / (2.0f * a * distance), -1.0f, 1.0f);
+			const JPH::Vec3 pointing = turn * leg.Bend;
+			const JPH::Vec3 bend = (pointing - toward * pointing.Dot(toward)).NormalizedOr(toward.GetNormalizedPerpendicular());
+			const JPH::Vec3 knee = a * (cosine * toward + std::sqrt(1.0f - cosine * cosine) * bend);
+			upperTurn = JPH::Quat::sFromTo(upper, knee);
+			lowerTurn = JPH::Quat::sFromTo(lower, distance * toward - knee);
+		}
+		// From the hip down, each relative to where the one above is to be; the foot keeps the animation's own turn.
+		const int hip = record.Doll->GetRagdollSettings()->GetSkeleton()->GetJoint(static_cast<int>(leg.Parts[top])).mParentJointIndex;
+		JPH::Quat above = bodies.GetRotation(record.Doll->GetBodyID(hip));
+		for (size_t i = leg.Parts.size(); i-- > 0;)
+		{
+			const JPH::Quat part = (i == 0 ? turn : i > leg.Knee ? upperTurn * turn
+																 : lowerTurn * turn) *
+								   leg.Rotations[i];
+			DriveJointMotor(*record.Doll, static_cast<int>(leg.Parts[i]), (above.Conjugated() * part).Normalized(), leg.Torques[i], drive.MotorFrequency * StrideStiffness, drive.MotorDamping);
+			above = part;
+		}
+	}
+
+	void PhysicsWorld::Impl::StepRagdollFoot(UUID uuid, RagdollRecord& record, const RagdollRecord::BalanceDrive& drive, const RagdollStance& stance, float fixedStep)
+	{
+		JPH::BodyInterface& bodies = System->GetBodyInterface();
+		const float gravity = System->GetGravity().Length();
+		const JPH::Vec3 up = stance.Up;
+		const auto jointOf = [&](size_t part) { return bodies.GetPosition(record.Doll->GetBodyID(static_cast<int>(part))); };
+		const auto flat = [&](JPH::Vec3Arg vector) { return vector - up * vector.Dot(up); };
+		// Where the center of mass will come to rest, which the feet belong around: over the point an inverted pendulum with
+		// this velocity stops at (the capture point), or sooner when the feet's grip stops it first, and never farther than a
+		// leg can stand.
+		const float speed = stance.Velocity.Length();
+		const float stopping = std::min(std::sqrt(std::max(drive.StandHeight, 0.0f) / gravity), speed / (2.0f * PartFriction * gravity));
+		const float reach = MaxStrideReach * drive.StandHeight;
+		const JPH::RVec3 rest = stance.Center + stance.Velocity * (speed * stopping > reach ? reach / speed : stopping);
+		const auto goalOf = [&](const RagdollRecord::Leg& leg) { return rest + stance.Turn * leg.Offset; };
+		std::optional<RagdollRecord::Stride>& step = record.Live.Step;
+		std::vector<RagdollRecord::Landing>& landings = record.Live.Landings;
+		for (RagdollRecord::Landing& landing : landings)
+		{
+			landing.At += stance.Support * fixedStep;
+			landing.Goal += stance.Support * fixedStep;
+		}
+		const auto stuck = [&](const RagdollRecord::Leg& leg) {
+			const auto landing = std::ranges::find(landings, leg.Parts.front(), &RagdollRecord::Landing::Foot);
+			const float moved = 0.5f * drive.StepDistance;
+			return landing != landings.end() && flat(JPH::Vec3(goalOf(leg) - landing->Goal)).Length() < moved && flat(JPH::Vec3(jointOf(leg.Parts.front()) - landing->At)).Length() < moved;
+		};
+		auto stepping = drive.Legs.end();
+		if (step)
+		{
+			stepping = std::ranges::find(drive.Legs, step->Foot, [](const RagdollRecord::Leg& leg) { return leg.Parts.front(); });
+			step->Elapsed += fixedStep;
+			step->From += stance.Support * fixedStep;
+			// Once its time is up the leg holds the foot over its goal until it stands on something.
+			const bool landed = step->Elapsed >= drive.StepTime && (step->Elapsed >= MaxStrideTime * drive.StepTime || FindRagdollSupport(uuid, record, stance.Center, up, [&](size_t part) { return part == step->Foot; }));
+			if (stepping == drive.Legs.end() || landed)
+			{
+				std::erase_if(landings, [&](const RagdollRecord::Landing& landing) { return landing.Foot == step->Foot; });
+				if (stepping != drive.Legs.end())
+					landings.push_back({ .Foot = step->Foot, .At = jointOf(step->Foot), .Goal = goalOf(*stepping) });
+				step.reset();
+			}
+		}
+		if (!step)
+		{
+			// The farthest foot that something else can stand in for.
+			float farthest = drive.StepDistance;
+			stepping = drive.Legs.end();
+			for (auto leg = drive.Legs.begin(); leg != drive.Legs.end(); ++leg)
+			{
+				const float distance = flat(JPH::Vec3(goalOf(*leg) - jointOf(leg->Parts.front()))).Length();
+				if (distance > farthest && !stuck(*leg) && FindRagdollSupport(uuid, record, stance.Center, up, [&](size_t part) { return !leg->Holds(part); }))
+				{
+					farthest = distance;
+					stepping = leg;
+				}
+			}
+			if (stepping == drive.Legs.end())
+				return;
+			const JPH::RVec3 from = jointOf(stepping->Parts.front());
+			const std::optional<float> ground = FindRagdollGround(record, from, up, drive.StandHeight);
+			if (!ground)
+				return;
+			step = RagdollRecord::Stride{ .Foot = stepping->Parts.front(), .From = from, .FromGround = *ground, .Heading = stance.Turn };
+		}
+		step->Support = stance.Support;
+
+		const JPH::Vec3 way = flat(JPH::Vec3(goalOf(*stepping) - step->From));
+		const std::optional<float> ground = FindRagdollGround(record, step->From + way, up, drive.StandHeight);
+		// Over a ledge there is nothing to step on: the foot comes down where it was.
+		const float rise = ground ? *ground - step->FromGround : 0.0f;
+		const JPH::Vec3 across = ground ? way : JPH::Vec3::sZero();
+		// Smoothly across, and over the higher end by StepHeight. Where the foot is to be at the end of this step.
+		const float t = std::min((step->Elapsed + fixedStep) / drive.StepTime, 1.0f);
+		const float eased = t * t * (3.0f - 2.0f * t);
+		const float arc = 4.0f * t * (1.0f - t) * (drive.StepHeight + 0.5f * std::abs(rise));
+		// The legs that stand keep their feet where they are meanwhile: the animation's pose would drag them along with the body.
+		for (const RagdollRecord::Leg& leg : drive.Legs)
+			if (&leg != &*stepping)
+				AimRagdollLeg(record, drive, leg, jointOf(leg.Parts.front()), stance.Turn);
+		AimRagdollLeg(record, drive, *stepping, step->From + across * eased + up * (rise * eased + arc), stance.Turn);
 	}
 
 	bool PhysicsWorld::SetRagdollMotorStrength(Entity entity, float strength, float seconds)
@@ -1197,6 +1539,11 @@ namespace Suevite {
 		return IsRagdollActive(entity) && m_Impl->Ragdolls.at(entity.GetUUID()).Live.Balanced;
 	}
 
+	bool PhysicsWorld::IsRagdollStepping(Entity entity) const
+	{
+		return IsRagdollActive(entity) && m_Impl->Ragdolls.at(entity.GetUUID()).Live.Step.has_value();
+	}
+
 	bool PhysicsWorld::HasRagdollPose(Entity entity) const
 	{
 		if (!m_Impl->Owns(entity) || !entity.HasComponent<RagdollComponent>() || !entity.HasComponent<AnimatorComponent>())
@@ -1256,7 +1603,10 @@ namespace Suevite {
 			pose.Powered = ForEachSwingTwist(*record.Doll, [](const JPH::SwingTwistConstraint& joint) { return joint.GetSwingMotorState() != JPH::EMotorState::Off || joint.GetTwistMotorState() != JPH::EMotorState::Off; });
 		const glm::mat4 inverse = glm::inverse(world);
 		for (size_t i = 0; i < record.Nodes.size(); i++)
+		{
 			pose.Joints.emplace_back(record.Nodes[i], inverse * matrices[i]);
+			pose.Kinematic.push_back(record.IsKinematic(i));
+		}
 		return pose;
 	}
 

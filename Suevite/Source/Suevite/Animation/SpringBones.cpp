@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace Suevite {
 
@@ -133,6 +134,136 @@ namespace Suevite {
 			return position;
 		}
 
+		// The nearest points of the segments a0..a1 and b0..b1, as fractions along each.
+		std::pair<float, float> ClosestFractions(const glm::vec3& a0, const glm::vec3& a1, const glm::vec3& b0, const glm::vec3& b1)
+		{
+			const glm::vec3 a = a1 - a0, b = b1 - b0, between = a0 - b0;
+			const float aa = glm::dot(a, a), bb = glm::dot(b, b), ab = glm::dot(a, b), ar = glm::dot(a, between), br = glm::dot(b, between);
+			const auto onto = [](float along, float lengthSquared) { return lengthSquared > 0 ? std::clamp(along / lengthSquared, 0.0f, 1.0f) : 0.0f; };
+			const float determinant = aa * bb - ab * ab;
+			// Parallel (or vanishing) segments: any point of the overlap is as near, so from the far end of `a`, where a push
+			// turns the bone most gently.
+			const float first = determinant > Epsilon * aa * bb ? std::clamp((ab * br - ar * bb) / determinant, 0.0f, 1.0f) : 1.0f;
+			const float second = onto(ab * first + br, bb);
+			// Again from there, as the clamp may have moved it.
+			return { aa > 0 ? onto(ab * second - ar, aa) : 0.0f, second };
+		}
+
+		// How the bone `head` to `end`, grown by `radius`, lies to the shape.
+		SpringBoneContact TouchBone(const SpringCollisionShape& shape, const glm::vec3& head, const glm::vec3& end, float radius)
+		{
+			const auto [along, onAxis] = ClosestFractions(head, end, shape.A, shape.B);
+			const glm::vec3 offset = glm::mix(head, end, along) - glm::mix(shape.A, shape.B, onAxis);
+			const float distance = glm::length(offset);
+			SpringBoneContact contact{ .Distance = distance - shape.Radius - radius, .Fraction = along };
+			if (distance >= Epsilon)
+				contact.Normal = offset / distance;
+			else
+			{
+				// Through the axis: out across both, as PushOut does for a point.
+				const glm::vec3 axis = shape.B - shape.A, bone = end - head;
+				const bool capsule = glm::dot(axis, axis) > 0;
+				const glm::vec3 across = AcrossIfVanished(capsule ? glm::cross(axis, bone) : glm::vec3(0), capsule ? axis : bone);
+				contact.Normal = glm::length(across) < Epsilon ? glm::vec3(0, 1, 0) : glm::normalize(across);
+			}
+			return contact;
+		}
+
+		// What the bone is nearest to (or deepest inside) among the colliders and the world, no farther than `within`.
+		std::optional<SpringBoneContact> NearestToBone(const SpringSimulationRequest& request, const glm::vec3& head, const glm::vec3& end, float within)
+		{
+			std::optional<SpringBoneContact> nearest = request.WorldBone ? request.WorldBone(head, end, within) : std::nullopt;
+			for (const SpringCollisionShape& shape : request.Colliders)
+				if (const SpringBoneContact contact = TouchBone(shape, head, end, request.Radius); contact.Distance <= within && (!nearest || contact.Distance < nearest->Distance))
+					nearest = contact;
+			return nearest;
+		}
+
+		// `end` swung about `head`, at its distance, just far enough toward `normal` that the bone's point at `fraction` lies
+		// `height` along it from `head`; nullopt when no swing reaches that.
+		std::optional<glm::vec3> SwingBone(const glm::vec3& head, const glm::vec3& end, const glm::vec3& normal, float fraction, float height)
+		{
+			const glm::vec3 bone = end - head;
+			const float length = glm::length(bone);
+			if (length < Epsilon)
+				return end;
+			const glm::vec3 direction = bone / length;
+			const float along = glm::dot(direction, normal);
+			const float arm = fraction * length;
+			// At the first point itself a swing changes nothing.
+			if (arm < Epsilon)
+				return height <= 0 ? std::optional(end) : std::nullopt;
+			const float wanted = height / arm;
+			if (along >= wanted)
+				return end;
+			if (wanted > 1.0f)
+				return std::nullopt;
+			// Any side for a bone straight against the normal.
+			const glm::vec3 side = glm::normalize(AcrossIfVanished(direction - normal * along, normal));
+			return head + (normal * wanted + side * std::sqrt(std::max(1.0f - wanted * wanted, 0.0f))) * length;
+		}
+
+		// `end` swung about `head` out of what the bone is deepest inside, or nullopt when it is clear of everything or only a
+		// move of `head` could clear it.
+		std::optional<glm::vec3> PushBoneOut(const SpringSimulationRequest& request, const glm::vec3& head, const glm::vec3& end)
+		{
+			const auto contact = NearestToBone(request, head, end, 0);
+			if (!contact || contact->Distance >= 0)
+				return std::nullopt;
+			float height = glm::dot(end - head, contact->Normal) * contact->Fraction - contact->Distance;
+			// The bone's first point is where it is (the animation's or the bone's before). When that is inside, the rest can
+			// only lie along the surface: rising out of it would stand every bone after the first on end.
+			if (const auto start = NearestToBone(request, head, head, 0); start && start->Distance < 0)
+				height = std::min(height, 0.0f);
+			const auto swung = SwingBone(head, end, contact->Normal, contact->Fraction, height);
+			return swung && *swung != end ? swung : std::nullopt;
+		}
+
+		// Where a bone moving from `fromHead`..`fromEnd` ends when its first point goes to `head` and its second wants to go to
+		// `end`: conservative advancement, as SweepShape, with the farther-moving end's way as the step's bound, and then a
+		// swing that keeps the point that touched on its side of the surface. nullopt when no swing does: the chain's head went
+		// through what holds the bone, which lets go.
+		std::optional<glm::vec3> SweepBone(const SpringSimulationRequest& request, const glm::vec3& fromHead, const glm::vec3& fromEnd, const glm::vec3& head, glm::vec3 end)
+		{
+			for (uint32_t iteration = 0; iteration < SpringSweepIterations; iteration++)
+			{
+				const float distance = std::max(glm::length(head - fromHead), glm::length(end - fromEnd));
+				if (distance < Epsilon)
+					return end;
+				std::optional<glm::vec3> swung;
+				float travelled = 0;
+				for (uint32_t step = 0; step < SpringBoneSweepSteps && travelled <= distance; step++)
+				{
+					const float progress = travelled / distance;
+					const glm::vec3 atHead = glm::mix(fromHead, head, progress), atEnd = glm::mix(fromEnd, end, progress);
+					const auto contact = NearestToBone(request, atHead, atEnd, distance - travelled + SpringContactGap);
+					if (!contact)
+						break;
+					if (contact->Distance > SpringContactGap)
+					{
+						travelled += contact->Distance;
+						continue;
+					}
+					// The touching point must not end deeper than here; one that started inside may stay as deep and move out.
+					const glm::vec3 touching = glm::mix(atHead, atEnd, contact->Fraction);
+					const float height = glm::dot(touching - head, contact->Normal);
+					if (glm::dot(end - head, contact->Normal) * contact->Fraction < height - SpringContactGap)
+					{
+						swung = SwingBone(head, end, contact->Normal, contact->Fraction, height);
+						if (!swung)
+							return std::nullopt;
+						break;
+					}
+					// It slides along this or leaves it: on past it, in steps that end the move in time.
+					travelled += std::max(contact->Distance, distance / 8.0f);
+				}
+				if (!swung)
+					return end;
+				end = *swung;
+			}
+			return end;
+		}
+
 		// `point` turned about `head` to within the angle whose cosine and sine are given of the direction `head` to `target`,
 		// at its distance from head.
 		glm::vec3 LimitAngle(const glm::vec3& head, const glm::vec3& point, const glm::vec3& target, float cosMax, float sinMax)
@@ -159,6 +290,7 @@ namespace Suevite {
 		SV_CORE_ASSERT(request.Stiffness >= 0 && request.Stiffness <= SpringChain::MaxStiffness && request.Damping >= 0 && request.Radius >= 0, "settings outside their ranges add energy or overflow");
 		SV_CORE_ASSERT(request.MaxAngle >= 0 && request.MaxAngle <= std::numbers::pi_v<float>, "MaxAngle is between 0 and pi");
 		SV_CORE_ASSERT(!request.Continuous || !request.World || request.WorldSweep, "a world that points are kept out of must also stop them");
+		SV_CORE_ASSERT(!request.WholeBones || !request.World || request.WorldBone, "a world that points are kept out of must also keep the bones out");
 		constexpr float longest = static_cast<float>(MaxSpringSteps) / SpringStepRate;
 		// The buffers below hold MaxChainLength joints: a longer chain (only C++ callers past the assert) is not
 		// simulated.
@@ -190,6 +322,8 @@ namespace Suevite {
 			for (size_t i = 0; i <= count; i++)
 				animated[i] = glm::mix(start[i], request.Animated[i], progress);
 			glm::vec3 head = animated[0];
+			// Where that was before this substep.
+			glm::vec3 previousHead = glm::mix(start[0], request.Animated[0], static_cast<float>(substep - 1) / static_cast<float>(steps));
 			// How far the simulated chain so far turned away from the animated one: the animated shape below follows it.
 			glm::quat turn(1, 0, 0, 0);
 			for (size_t i = 0; i < count; i++)
@@ -219,17 +353,27 @@ namespace Suevite {
 							next = *out;
 							pushed = true;
 						}
+					if (pushed)
+						next = KeepLength(head, next, length, target);
+					// Swinging keeps the length, so it comes after.
+					if (request.WholeBones)
+						if (const auto out = PushBoneOut(request, head, next))
+						{
+							next = *out;
+							pushed = true;
+						}
 					if (!pushed)
 						break;
-					next = KeepLength(head, next, length, target);
 				}
 				// Last: keeping the bone's length can carry a point across what the sweep stopped it at.
-				if (request.Continuous)
+				if (request.Continuous && request.WholeBones)
+					next = SweepBone(request, previousHead, point.Position, head, next).value_or(next);
+				else if (request.Continuous)
 					if (const glm::vec3 swept = SweepPoint(request, point.Position, next); glm::length(swept - head) <= length * SpringSweepStretch)
 						next = swept;
 				// The constraints' corrections become velocity, as in position-based dynamics.
 				point.Velocity = (next - point.Position) / step;
-				point.Position = next;
+				previousHead = std::exchange(point.Position, next);
 				const glm::vec3 swung = next - head;
 				if (length > Epsilon && glm::length(swung) > Epsilon)
 					turn = RotationBetween(bone / length, glm::normalize(swung));

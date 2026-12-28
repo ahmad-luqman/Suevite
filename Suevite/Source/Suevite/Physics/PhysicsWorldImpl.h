@@ -32,6 +32,7 @@
 
 #include <limits>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -121,6 +122,26 @@ namespace Suevite {
 			float RecoveryDuration = 0;
 			// For each entry of Settings.Bones, the part it names. Read against live Bones only where the joint still matches.
 			std::vector<int> BoneParts;
+			// The parts that follow the animation, the root first: none for a rig that owns its root.
+			std::vector<size_t> KinematicParts;
+			bool IsKinematic(size_t part) const { return std::ranges::find(KinematicParts, part) != KinematicParts.end(); }
+			// One leg that may step: its foot, and the parts from there up to where the legs meet (the foot first).
+			struct Leg
+			{
+				std::vector<size_t> Parts;
+				// The animated pose, for each of Parts: where its joint is from the leg's topmost one, how it is turned, and how
+				// strong its motor is.
+				std::vector<JPH::Vec3> Joints;
+				std::vector<JPH::Quat> Rotations;
+				std::vector<float> Torques;
+				// Which of Parts bends as the knee; 0 when the leg has none.
+				size_t Knee = 0;
+				// The way the knee points, across the leg.
+				JPH::Vec3 Bend = JPH::Vec3::sZero();
+				// From the animated pose's center of mass to the foot's joint, across up.
+				JPH::Vec3 Offset = JPH::Vec3::sZero();
+				bool Holds(size_t part) const { return std::ranges::find(Parts, part) != Parts.end(); }
+			};
 			// BalanceRagdoll's settings for one frame, in the terms it uses.
 			struct BalanceDrive
 			{
@@ -131,6 +152,38 @@ namespace Suevite {
 				float CosMaxTilt = 1;
 				// The parts' mass-weighted height above the lowest part's origin in the animated pose.
 				float StandHeight = 0;
+				// Empty when stepping is off.
+				std::vector<Leg> Legs;
+				float StepDistance = 0;
+				float StepTime = 0;
+				float StepHeight = 0;
+				// The motors' spring, which a stepping leg uses too.
+				float MotorFrequency = 0;
+				float MotorDamping = 0;
+			};
+			// A step being taken.
+			struct Stride
+			{
+				// The foot's part.
+				size_t Foot = 0;
+				float Elapsed = 0;
+				// Where the foot's joint left the ground, carried along by what the rig stands on, and how high the
+				// ground was there along up.
+				JPH::RVec3 From = JPH::RVec3::sZero();
+				float FromGround = 0;
+				// The way the rig faced as it began, from the animated pose's heading: a goal that turned with the rig would chase
+				// it around.
+				JPH::Quat Heading = JPH::Quat::sIdentity();
+				// How fast what the rig stands on moves, as last felt.
+				JPH::Vec3 Support = JPH::Vec3::sZero();
+			};
+			// Where a foot's last step ended and where it was to go, carried along by what the rig stands on. A foot that could
+			// not get there steps again only once one of them moved, not on the spot forever.
+			struct Landing
+			{
+				size_t Foot = 0;
+				JPH::RVec3 At = JPH::RVec3::sZero();
+				JPH::RVec3 Goal = JPH::RVec3::sZero();
 			};
 			// What only a rig with live bodies has: reset with them (StopRagdollBodies).
 			struct LiveState
@@ -143,12 +196,16 @@ namespace Suevite {
 				UUID Character = 0;
 				// Where the animation puts the root in model space, read once per physics frame; empty while it cannot say.
 				std::optional<glm::mat4> AnimatedRoot;
-				// Where the root was last sent in model space, so a frame with several steps divides the animated move among them.
-				std::optional<glm::mat4> FollowedRoot;
+				// The same for each of KinematicParts, all of them or none.
+				std::vector<glm::mat4> AnimatedParts;
+				// Where those were last sent in model space, so a frame with several steps divides the animated move among them.
+				std::vector<glm::mat4> FollowedParts;
 				// This frame's balance; empty while balance is off.
 				std::optional<BalanceDrive> Balance;
 				// Whether the last step's balance held the rig up.
 				bool Balanced = false;
+				std::optional<Stride> Step;
+				std::vector<Landing> Landings;
 			};
 			LiveState Live;
 			// A KinematicRoot rig leaves the entity's body or character in place and root motion to the animation.
@@ -192,14 +249,33 @@ namespace Suevite {
 		};
 		std::map<UUID, MotorStrength> RagdollStrength;
 		void SyncRagdolls(PhysicsWorld& world, float seconds);
-		// Once per fixed step, before Jolt's: root bodies follow the animation (the character has moved by now) and balance
+		// Once per fixed step, before Jolt's: kinematic parts follow the animation (the character has moved by now) and balance
 		// forces, which Jolt clears after each step, are applied. `stepsLeft` counts this step and the frame's remaining ones.
 		void StepRagdolls(float fixedStep, uint32_t stepsLeft);
-		void FollowRagdollRoot(Entity entity, RagdollRecord& record, float fixedStep, uint32_t stepsLeft);
+		void FollowRagdollParts(Entity entity, RagdollRecord& record, float fixedStep, uint32_t stepsLeft);
 		void BalanceRagdoll(Entity entity, RagdollRecord& record, float fixedStep);
+		// What a balanced rig's stepping needs to know about it: `center` and its `velocity` over what it stands on, and `turn`,
+		// from the animated pose's heading to the rig's.
+		struct RagdollStance
+		{
+			JPH::RVec3 Center;
+			JPH::Vec3 Velocity;
+			JPH::Vec3 Support;
+			JPH::Vec3 Up;
+			JPH::Quat Turn;
+		};
+		// Turns the motors of `leg` so that they carry its foot's joint to `target`, bending the knee: a foot is lifted by its leg,
+		// so the body feels only what the hip passes on. `turn` is which way the rig faces next to the animation. Square roots
+		// only, as this reaches the determinism hashes.
+		void AimRagdollLeg(RagdollRecord& record, const RagdollRecord::BalanceDrive& drive, const RagdollRecord::Leg& leg, JPH::RVec3Arg target, JPH::QuatArg turn) const;
+		// Starts, carries on or ends the rig's step.
+		void StepRagdollFoot(UUID uuid, RagdollRecord& record, const RagdollRecord::BalanceDrive& drive, const RagdollStance& stance, float fixedStep);
+		// How high along `up` the ground a rig's part could stand on is, near `point`: within `range` above and below it.
+		std::optional<float> FindRagdollGround(const RagdollRecord& record, JPH::RVec3Arg point, JPH::Vec3Arg up, float range) const;
 		// The velocity (at the part) of a body holding the rig up: touched by a part below `center` along `up`, by a surface
-		// that faces up, and no trigger. Empty when nothing does.
-		std::optional<JPH::Vec3> FindRagdollSupport(UUID uuid, const RagdollRecord& record, JPH::RVec3Arg center, JPH::Vec3Arg up) const;
+		// that faces up, and no trigger. Empty when nothing does. Only parts that `counts`
+		// accepts are asked, when it is given.
+		std::optional<JPH::Vec3> FindRagdollSupport(UUID uuid, const RagdollRecord& record, JPH::RVec3Arg center, JPH::Vec3Arg up, const std::function<bool(size_t)>& counts = {}) const;
 		// Whether the entity's rig took over from its body or character (a KinematicRoot rig leaves them in place).
 		bool RagdollReplacesBody(UUID uuid) const;
 		// The character controller a rig on `entity` belongs to: on it or the nearest ancestor with one.
@@ -207,8 +283,8 @@ namespace Suevite {
 		// Whether `body` is a part of a rig belonging to that character.
 		bool IsRagdollPartOf(const JPH::Body& body, UUID character) const;
 		// Advances motor strengths, turns every active rig's joint motors toward its animated pose (or off at strength 0),
-		// and records the AnimatedRoot and Balance that this frame's fixed steps use (a rig without motors that follows a root
-		// still gets its AnimatedRoot).
+		// and records the AnimatedRoot, AnimatedParts and Balance that this frame's fixed steps use (a rig without motors that follows a root
+		// still gets where the animation puts it).
 		void DriveRagdollMotors(float seconds);
 		void ApplyRagdollMotors(Entity entity, RagdollRecord& record, const RagdollComponent& component, float strength);
 		// The entity's motor strength, created from (and configured by) its MotorStrength.

@@ -181,7 +181,7 @@ namespace Suevite {
 		ResolveSpringColliders(playback.Source, component, state, world, globals, colliders, colliderSources, problems);
 		// Physics bodies: the entity's own bodies are not obstacles, nor those of the character controller it belongs to (on
 		// it or an ancestor) and that controller's descendants, as for IK ground rays. A preview has no physics world, so
-		// it reads the scene's static bodies and any controller above the entity.
+		// it reads the scene's bodies that stay in place and any controller above the entity.
 		// The entity or an ancestor of it, so the entity and its descendants are below it.
 		const Entity body = FindCharacter(entity, physics).value_or(entity);
 		const auto obstacle = [&](UUID id) {
@@ -287,7 +287,7 @@ namespace Suevite {
 			}
 			else
 			{
-				SpringSimulationRequest request{ .Animated = animated, .PreviousAnimated = chain.Sim->Animated, .Colliders = chainColliders, .Continuous = config.Continuous, .Stiffness = stiffness, .Damping = damping, .Radius = radius * entityScale, .MaxAngle = maxAngle, .Acceleration = acceleration, .Seconds = seconds };
+				SpringSimulationRequest request{ .Animated = animated, .PreviousAnimated = chain.Sim->Animated, .Colliders = chainColliders, .Continuous = config.Continuous, .WholeBones = config.WholeBones, .Stiffness = stiffness, .Damping = damping, .Radius = radius * entityScale, .MaxAngle = maxAngle, .Acceleration = acceleration, .Seconds = seconds };
 				PhysicsShapeSnapshot nearby;
 				if (meetsBodies)
 				{
@@ -312,6 +312,10 @@ namespace Suevite {
 						request.WorldSweep = [&nearby](const glm::vec3& from, const glm::vec3& to) -> std::optional<SpringSweepHit> {
 							const auto hit = nearby.Sweep(from, to);
 							return hit ? std::optional(SpringSweepHit{ .Fraction = hit->Fraction, .Normal = hit->Normal }) : std::nullopt;
+						};
+						request.WorldBone = [&nearby](const glm::vec3& from, const glm::vec3& to, float within) -> std::optional<SpringBoneContact> {
+							const auto contact = nearby.NearestToCapsule(from, to, within);
+							return contact ? std::optional(SpringBoneContact{ .Distance = contact->Distance, .Normal = contact->Normal, .Fraction = contact->Fraction }) : std::nullopt;
 						};
 					}
 				}
@@ -378,7 +382,7 @@ namespace Suevite {
 	StaticPhysicsShapes& AnimationSystem::GetStaticShapes()
 	{
 		if (!m_StaticShapes)
-			m_StaticShapes = CreateScope<StaticPhysicsShapes>(m_Scene);
+			m_StaticShapes = CreateScope<StaticPhysicsShapes>(m_Scene, StaticPhysicsBodies::StaticAndStill);
 		else if (!m_StaticShapesFresh)
 			m_StaticShapes->Refresh();
 		m_StaticShapesFresh = true;

@@ -639,6 +639,10 @@ function Entity:IsRagdollActive() end
 ---@return boolean
 function Entity:IsRagdollBalanced() end
 
+---Whether a balancing Ragdoll with a StepDistance is lifting a foot to a new place.
+---@return boolean
+function Entity:IsRagdollStepping() end
+
 ---Fades the Ragdoll's motor strength (0..1, scaling MotorTorque; 0 is passive) linearly over seconds (default 0).
 ---False (logged once) for an invalid strength or time. Raises without a Ragdoll component.
 ---@param strength number
@@ -1839,6 +1843,9 @@ function SueviteScript:StopAllCoroutines() end
 ---@field BalanceFrequency number
 ---@field BalanceDamping number
 ---@field BalanceMaxTilt number
+---@field StepDistance number
+---@field StepTime number
+---@field StepHeight number
 
 ---Material data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class MaterialComponent
@@ -2411,6 +2418,7 @@ function SueviteScript:StopAllCoroutines() end
 ---@field CollidePhysics boolean
 ---@field Layer string
 ---@field Continuous boolean
+---@field WholeBones boolean
 
 ---An element of a component list field.
 ---@class SpringChainCollider
@@ -2434,6 +2442,8 @@ function SueviteScript:StopAllCoroutines() end
 ---@field TwistMin number
 ---@field TwistMax number
 ---@field MotorStrength number
+---@field Kinematic boolean
+---@field Foot boolean
 
 ---An element of a component list field.
 ---@class MaterialParameterValue

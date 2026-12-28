@@ -34,8 +34,7 @@ namespace Suevite {
 			// TwoBone: upper, middle, end. LookAt: the aiming joint, then its ancestors. Fabrik: the chain root first, down to
 			// the end joint.
 			std::vector<uint32_t> Joints;
-			// Fabrik: one per turned joint, or empty.
-			std::vector<FabrikJointLimit> Limits;
+			ResolvedIKLimits Limits;
 			// World space while resolving; model space once in the solve list. nullopt: nothing to reach for.
 			std::optional<glm::vec3> Target;
 			std::optional<glm::quat> Rotation;
@@ -59,8 +58,8 @@ namespace Suevite {
 				problems.emplace_back("Pole is not finite; keeping the animated bend");
 			if (!Math::IsFinite(chain.Axis) || glm::length(chain.Axis) <= 0)
 				problems.emplace_back("Axis must be finite and nonzero");
-			if (chain.Type != IKChainType::Fabrik && HasIKJointLimits(chain))
-				problems.emplace_back("joint limits only apply to Fabrik chains; ignoring them");
+			if (!IKChainReaches(chain.Type) && HasIKJointLimits(chain))
+				problems.emplace_back("joint limits only apply to TwoBone and Fabrik chains; ignoring them");
 		}
 	}
 
@@ -228,8 +227,8 @@ namespace Suevite {
 				ReportProblem(chain.Problem, JoinProblems(chainProblems), entity, Owner, &config.Name);
 				continue;
 			}
-			if (config.Type == IKChainType::Fabrik)
-				ResolveFabrikLimits(source, config, resolved.Joints, resolved.Limits, chainProblems);
+			if (IKChainReaches(config.Type))
+				resolved.Limits = ResolveIKLimits(source, config, resolved.Joints, chainProblems);
 			if (const auto* position = std::get_if<IKChainState::PositionTarget>(&chain.Target))
 			{
 				resolved.Target = position->Position;
@@ -375,7 +374,7 @@ namespace Suevite {
 			const uint32_t upper = chain.Joints.front();
 			const auto movesLeg = [&](uint32_t node) { return std::ranges::find(chain.Joints, node) != chain.Joints.end() || IsAncestor(source, node, upper); };
 			// A limited chain still has a pose to bring inside its limits.
-			if (chain.Settled && chain.Limits.empty() && std::ranges::none_of(touched, movesLeg))
+			if (chain.Settled && chain.Limits.Empty() && std::ranges::none_of(touched, movesLeg))
 			{
 				report();
 				continue;
@@ -385,9 +384,9 @@ namespace Suevite {
 			// non-finite one was reported and does too.
 			const std::optional<glm::vec3> pole = Math::IsFinite(config.Pole) ? std::optional<glm::vec3>(config.Pole) : std::nullopt;
 			if (config.Type == IKChainType::TwoBone)
-				result = SolveTwoBoneIK(source, pose, globals, { .Upper = chain.Joints[0], .Middle = chain.Joints[1], .End = chain.Joints[2], .Target = *chain.Target, .Pole = pole, .EndRotation = chain.Rotation, .Weight = chain.Weight });
+				result = SolveTwoBoneIK(source, pose, globals, { .Upper = chain.Joints[0], .Middle = chain.Joints[1], .End = chain.Joints[2], .Target = *chain.Target, .Pole = pole, .EndRotation = chain.Rotation, .Weight = chain.Weight, .Limits = chain.Limits.Turned, .EndLimit = chain.Limits.End });
 			else if (config.Type == IKChainType::Fabrik)
-				result = SolveFabrikIK(source, pose, globals, { .Joints = chain.Joints, .Target = *chain.Target, .Pole = pole, .EndRotation = chain.Rotation, .Weight = chain.Weight, .Limits = chain.Limits, .Settled = chain.Settled });
+				result = SolveFabrikIK(source, pose, globals, { .Joints = chain.Joints, .Target = *chain.Target, .Pole = pole, .EndRotation = chain.Rotation, .Weight = chain.Weight, .Limits = chain.Limits.Turned, .Settled = chain.Settled, .EndLimit = chain.Limits.End });
 			else
 			{
 				const float maxAngle = std::isfinite(config.MaxAngle) ? std::clamp(config.MaxAngle, 0.0f, 180.0f) : 0.0f;

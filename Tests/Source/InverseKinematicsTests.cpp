@@ -1795,7 +1795,7 @@ TEST_SUITE("Animation")
 
 namespace {
 	// The swing of `joint`'s bone away from where the rest pose points it, and its twist about the bone, in degrees: how
-	// ResolveFabrikLimits's limits read a pose.
+	// ResolveIKLimits's limits read a pose.
 	struct JointTurn
 	{
 		float Swing = 0, Twist = 0;
@@ -1814,9 +1814,9 @@ namespace {
 	{
 		return { Node(source, "Hips"), Node(source, "Spine"), Node(source, "Chest"), Node(source, "LeftUpperArm"), Node(source, "LeftForeArm"), Node(source, "LeftHand") };
 	}
-	std::vector<FabrikJointLimit> Limits(size_t count, float cone, float minTwist = -180, float maxTwist = 180)
+	std::vector<IKLimitRadians> Limits(size_t count, float cone, float minTwist = -180, float maxTwist = 180)
 	{
-		return std::vector<FabrikJointLimit>(count, { .SwingAngle = glm::radians(cone), .TwistMin = glm::radians(minTwist), .TwistMax = glm::radians(maxTwist) });
+		return std::vector<IKLimitRadians>(count, { .SwingAngle = glm::radians(cone), .TwistMin = glm::radians(minTwist), .TwistMax = glm::radians(maxTwist) });
 	}
 }
 
@@ -1869,7 +1869,7 @@ TEST_SUITE("Animation")
 		CHECK(before.Swing == doctest::Approx(70).epsilon(1e-3));
 		CHECK(before.Twist == doctest::Approx(80).epsilon(1e-3));
 		const glm::vec3 target = Position(rig.Globals, joints.back());
-		std::vector<FabrikJointLimit> limits = Limits(3, 180);
+		std::vector<IKLimitRadians> limits = Limits(3, 180);
 		limits[2] = Limits(1, 30, -20, 40)[0];
 		REQUIRE(SolveFabrikIK(*source, rig.Pose, rig.Globals, { .Joints = joints, .Target = target, .Limits = limits }) == IKSolveResult::Solved);
 		const JointTurn after = MeasureTurn(rig, elbow, joints[3]);
@@ -2010,7 +2010,7 @@ TEST_SUITE("Animation")
 			Rig rig(biped);
 			rig.Pose.Nodes[joints[2]].Rotation = sign * AxisAngle(bone, 80);
 			REQUIRE(ComposeAnimationPose(*biped, rig.Pose, rig.Globals));
-			std::vector<FabrikJointLimit> one = Limits(3, 180);
+			std::vector<IKLimitRadians> one = Limits(3, 180);
 			one[2] = Limits(1, 180, -20, 40)[0];
 			REQUIRE(SolveFabrikIK(*biped, rig.Pose, rig.Globals, { .Joints = joints, .Target = Position(rig.Globals, joints.back()), .Limits = one }) == IKSolveResult::Solved);
 			CHECK(MeasureTurn(rig, joints[2], joints[3]).Twist == doctest::Approx(40).epsilon(1e-3));
@@ -2076,33 +2076,42 @@ TEST_SUITE("Animation")
 	{
 		const auto source = LoadBiped();
 		std::vector<uint32_t> joints;
-		std::vector<FabrikJointLimit> limits;
+		std::vector<IKLimitRadians> limits;
 		std::vector<std::string> problems;
 		auto chain = Chain("Arm", IKChainType::Fabrik, "LeftHand");
 		chain.ChainLength = 3;
 		REQUIRE(ResolveIKChain(*source, chain, joints).empty());
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		CHECK(limits.empty());
 		chain.SwingAngle = 30;
 		chain.TwistMin = -10;
 		chain.TwistMax = 20;
 		chain.JointLimits = { { .Joint = "LeftForeArm", .SwingAngle = 5, .TwistMin = 0, .TwistMax = 1 }, { .Joint = "" }, { .Joint = "LeftHand" }, { .Joint = "RightHand" } };
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		REQUIRE(limits.size() == 3);
 		CHECK(limits[0].SwingAngle == doctest::Approx(glm::radians(30.0f)));
 		CHECK(limits[0].TwistMin == doctest::Approx(glm::radians(-10.0f)));
 		CHECK(limits[1].TwistMax == doctest::Approx(glm::radians(20.0f)));
 		CHECK(limits[2].SwingAngle == doctest::Approx(glm::radians(5.0f)));
 		CHECK(limits[2].TwistMax == doctest::Approx(glm::radians(1.0f)));
-		// The end joint is not turned, and an entry without a name is an inspector's addition.
-		REQUIRE(problems.size() == 2);
-		CHECK(problems[0] == "JointLimits: 'LeftHand' is not a joint the chain turns");
-		CHECK(problems[1] == "JointLimits: 'RightHand' is not a joint the chain turns");
+		// An entry without a name is an inspector's addition, and the end joint's leaves it as free as it was.
+		REQUIRE(problems.size() == 1);
+		CHECK(problems[0] == "JointLimits: 'RightHand' is not a joint of the chain");
+		CHECK_FALSE(ResolveIKLimits(*source, chain, joints, problems).End);
+		// The end is limited by its own entry alone, never by what the chain says for the joints it turns.
+		chain.JointLimits = { { .Joint = "LeftHand", .SwingAngle = 15 } };
+		problems.clear();
+		const ResolvedIKLimits ended = ResolveIKLimits(*source, chain, joints, problems);
+		CHECK(problems.empty());
+		CHECK(ended.Turned.size() == 3);
+		REQUIRE(ended.End);
+		CHECK(ended.End->SwingAngle == doctest::Approx(glm::radians(15.0f)));
+		CHECK(ended.End->TwistMax == doctest::Approx(glm::pi<float>()));
 
 		// An entry leaves out nothing it names: what it does not set is free, not the chain's.
 		chain.JointLimits = { { .Joint = "LeftForeArm", .SwingAngle = 5 } };
 		problems.clear();
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		CHECK(problems.empty());
 		CHECK(limits[2].SwingAngle == doctest::Approx(glm::radians(5.0f)));
 		CHECK(limits[2].TwistMax == doctest::Approx(glm::pi<float>()));
@@ -2110,7 +2119,7 @@ TEST_SUITE("Animation")
 
 		// A bad entry leaves its own joint free even while the chain's limits are good.
 		chain.JointLimits = { { .Joint = "LeftForeArm", .SwingAngle = 500 } };
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		REQUIRE(problems.size() == 1);
 		CHECK(limits[2].SwingAngle == doctest::Approx(glm::pi<float>()));
 		CHECK(limits[1].SwingAngle == doctest::Approx(glm::radians(30.0f)));
@@ -2121,7 +2130,7 @@ TEST_SUITE("Animation")
 		chain.TwistMin = 50;
 		chain.TwistMax = 20;
 		problems.clear();
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		CHECK(limits.empty());
 		REQUIRE(problems.size() == 2);
 		CHECK(problems[0] == "SwingAngle, TwistMin or TwistMax is out of range; those joints stay free");
@@ -2218,9 +2227,9 @@ TEST_SUITE("Animation")
 		auto rig = AddBiped(warned, { look, arm, twoBone });
 		const auto warnings = GetAnimationWarnings(rig);
 		const auto has = [&](const std::string& text) { return std::ranges::find(warnings, text) != warnings.end(); };
-		CHECK(has("InverseKinematics chain 'Look': SwingAngle, TwistMin, TwistMax and JointLimits only apply to Fabrik chains"));
-		CHECK(has("InverseKinematics chain 'Leg': SwingAngle, TwistMin, TwistMax and JointLimits only apply to Fabrik chains"));
-		CHECK(has("InverseKinematics chain 'Arm': JointLimits: 'Head' is not a joint the chain turns"));
+		CHECK(has("InverseKinematics chain 'Look': SwingAngle, TwistMin, TwistMax and JointLimits only apply to TwoBone and Fabrik chains"));
+		CHECK(std::ranges::none_of(warnings, [](const std::string& line) { return line.find("'Leg'") != std::string::npos; }));
+		CHECK(has("InverseKinematics chain 'Arm': JointLimits: 'Head' is not a joint of the chain"));
 		// A chain the limits do apply to, and one with none, draw no such warning.
 		Scene clean;
 		auto fine = Chain("Fine", IKChainType::Fabrik, "LeftHand");
@@ -2228,7 +2237,7 @@ TEST_SUITE("Animation")
 		fine.SwingAngle = 30;
 		auto plain = Chain("Plain", IKChainType::TwoBone, "LeftFoot");
 		const auto cleanWarnings = GetAnimationWarnings(AddBiped(clean, { fine, plain }));
-		CHECK(std::ranges::none_of(cleanWarnings, [](const std::string& line) { return line.find("only apply to Fabrik") != std::string::npos || line.find("JointLimits") != std::string::npos; }));
+		CHECK(std::ranges::none_of(cleanWarnings, [](const std::string& line) { return line.find("only apply to TwoBone and Fabrik") != std::string::npos || line.find("JointLimits") != std::string::npos; }));
 
 		// The same problems reach the log once, from the solve, for chains the check cannot stop.
 		const auto since = Log::GetHistory().GetTotalCount();
@@ -2237,8 +2246,8 @@ TEST_SUITE("Animation")
 		REQUIRE(warned.GetAnimationSystem()->SetIKTarget(rig, "Arm", glm::vec3(0.5f, 1.2f, 0.3f), std::nullopt));
 		RunAnimation(warned, 1);
 		RunAnimation(warned, 1);
-		CHECK(CountLogMessages(since, "joint limits only apply to Fabrik chains; ignoring them") == 2);
-		CHECK(CountLogMessages(since, "JointLimits: 'Head' is not a joint the chain turns") == 1);
+		CHECK(CountLogMessages(since, "joint limits only apply to TwoBone and Fabrik chains; ignoring them") == 1);
+		CHECK(CountLogMessages(since, "JointLimits: 'Head' is not a joint of the chain") == 1);
 		warned.OnRuntimeStop();
 	}
 
@@ -2413,7 +2422,7 @@ TEST_SUITE("Animation")
 			Rig rig(source);
 			rig.Pose.Nodes[elbow].Rotation = AxisAngle(bone, start);
 			REQUIRE(ComposeAnimationPose(*source, rig.Pose, rig.Globals));
-			std::vector<FabrikJointLimit> limits = Limits(3, 180);
+			std::vector<IKLimitRadians> limits = Limits(3, 180);
 			limits[2] = Limits(1, 180, minimum, maximum)[0];
 			REQUIRE(SolveFabrikIK(*source, rig.Pose, rig.Globals, { .Joints = joints, .Target = Position(rig.Globals, joints.back()), .Limits = limits }) == IKSolveResult::Solved);
 			CHECK(MeasureTurn(rig, elbow, joints[3]).Twist == doctest::Approx(wanted).epsilon(1e-3));
@@ -2431,7 +2440,7 @@ TEST_SUITE("Animation")
 		Rig rig(source);
 		rig.Pose.Nodes[elbow].Rotation = AxisAngle(axis, 50);
 		REQUIRE(ComposeAnimationPose(*source, rig.Pose, rig.Globals));
-		std::vector<FabrikJointLimit> limits = Limits(3, 180);
+		std::vector<IKLimitRadians> limits = Limits(3, 180);
 		limits[2] = Limits(1, 180, -10, 10)[0];
 		REQUIRE(SolveFabrikIK(*source, rig.Pose, rig.Globals, { .Joints = joints, .Target = Position(rig.Globals, joints.back()), .Limits = limits }) == IKSolveResult::Solved);
 		CHECK(AngleOf(rig.Pose.Nodes[elbow].Rotation) == doctest::Approx(10).epsilon(0.02));
@@ -2450,7 +2459,7 @@ TEST_SUITE("Animation")
 		Rig rig(source);
 		rig.Pose.Nodes[elbow].Rotation = AxisAngle(axis, 50);
 		REQUIRE(ComposeAnimationPose(*source, rig.Pose, rig.Globals));
-		std::vector<FabrikJointLimit> limits = Limits(3, 180);
+		std::vector<IKLimitRadians> limits = Limits(3, 180);
 		limits[2] = Limits(1, 180, -10, 10)[0];
 		REQUIRE(SolveFabrikIK(*source, rig.Pose, rig.Globals, { .Joints = joints, .Target = Position(rig.Globals, joints.back()), .Limits = limits }) == IKSolveResult::Solved);
 		CHECK(AngleOf(rig.Pose.Nodes[elbow].Rotation) == doctest::Approx(10).epsilon(0.02));
@@ -2461,14 +2470,14 @@ TEST_SUITE("Animation")
 	{
 		const auto source = LoadBiped();
 		std::vector<uint32_t> joints;
-		std::vector<FabrikJointLimit> limits;
+		std::vector<IKLimitRadians> limits;
 		std::vector<std::string> problems;
 		auto chain = Chain("Arm", IKChainType::Fabrik, "LeftHand");
 		chain.ChainLength = 3;
 		REQUIRE(ResolveIKChain(*source, chain, joints).empty());
 		chain.SwingAngle = 30;
 		chain.JointLimits = { { .Joint = "LeftForeArm", .SwingAngle = std::numeric_limits<float>::quiet_NaN() } };
-		ResolveFabrikLimits(*source, chain, joints, limits, problems);
+		limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 		REQUIRE(limits.size() == 3);
 		CHECK(limits[0].SwingAngle == doctest::Approx(glm::radians(30.0f)));
 		CHECK(limits[2].SwingAngle == doctest::Approx(glm::pi<float>()));
@@ -2482,7 +2491,7 @@ TEST_SUITE("Animation")
 			chain.TwistMin = minimum;
 			chain.TwistMax = maximum;
 			problems.clear();
-			ResolveFabrikLimits(*source, chain, joints, limits, problems);
+			limits = ResolveIKLimits(*source, chain, joints, problems).Turned;
 			CHECK(limits.empty());
 			CHECK(problems.size() == 1);
 		}
@@ -2503,5 +2512,110 @@ TEST_SUITE("Animation")
 		twisting.TwistMax = 30;
 		const auto warnings = GetAnimationWarnings(AddBiped(scene, { twisting }));
 		CHECK(std::ranges::none_of(warnings, [](const std::string& line) { return line.find("hold every joint at the rest pose") != std::string::npos; }));
+	}
+}
+
+TEST_SUITE("Animation")
+{
+	TEST_CASE("Two-bone limits change nothing they allow, and hold what they do not")
+	{
+		const auto source = LoadBiped();
+		const auto [upper, middle, end] = LeftLeg(*source);
+		const glm::vec3 target(0.1f, 0.3f, 0.25f), pole(0.3f, 0, 1);
+		Rig free(source);
+		REQUIRE(TwoBone(free, upper, middle, end, target, pole));
+		const JointTurn knee = MeasureTurn(free, middle, end);
+		REQUIRE(knee.Swing > 60);
+
+		// Wide enough for the free solution: the same pose.
+		Rig wide(source);
+		const auto roomy = Limits(2, knee.Swing + 5);
+		REQUIRE(SolveTwoBoneIK(*source, wide.Pose, wide.Globals, { .Upper = upper, .Middle = middle, .End = end, .Target = target, .Pole = pole, .Limits = roomy }) == IKSolveResult::Solved);
+		for (const uint32_t joint : { middle, end })
+			CHECK(glm::distance(Position(wide.Globals, joint), Position(free.Globals, joint)) < 1e-4f);
+
+		// Too tight for the knee: it stops at its limit on the pole's side, and the hip still brings the foot as near as the
+		// straighter leg can come.
+		for (const float cone : { 40.0f, 10.0f, 0.0f })
+		{
+			CAPTURE(cone);
+			Rig held(source);
+			auto limits = Limits(2, 180);
+			limits[1] = Limits(1, cone, -5, 5)[0];
+			REQUIRE(SolveTwoBoneIK(*source, held.Pose, held.Globals, { .Upper = upper, .Middle = middle, .End = end, .Target = target, .Pole = glm::vec3(0, 0, 1), .Limits = limits }) == IKSolveResult::Solved);
+			const JointTurn turn = MeasureTurn(held, middle, end);
+			CHECK(turn.Swing <= doctest::Approx(cone).epsilon(0.01).scale(1));
+			CHECK(std::abs(turn.Twist) <= 5.1f);
+			const glm::vec3 hip = Position(held.Globals, upper);
+			const float thigh = glm::distance(hip, Position(held.Globals, middle)), shin = glm::distance(Position(held.Globals, middle), Position(held.Globals, end));
+			// The shortest a leg bent by `cone` can be, all of it toward the target.
+			const float shortest = std::sqrt(thigh * thigh + shin * shin + 2 * thigh * shin * std::cos(glm::radians(cone)));
+			CHECK(glm::distance(Position(held.Globals, end), target) == doctest::Approx(shortest - glm::distance(hip, target)).epsilon(0.05));
+			if (cone > 0)
+				CHECK(glm::dot(Position(held.Globals, middle) - hip, glm::vec3(0, 0, 1)) > glm::dot(glm::normalize(target - hip) * thigh, glm::vec3(0, 0, 1)));
+		}
+
+		// Out of reach, a leg its limits let straighten stretches as a free one does.
+		Rig stretched(source), limitedStretch(source);
+		const glm::vec3 below(0.4f, -3, 0.2f);
+		REQUIRE(TwoBone(stretched, upper, middle, end, below));
+		REQUIRE(SolveTwoBoneIK(*source, limitedStretch.Pose, limitedStretch.Globals, { .Upper = upper, .Middle = middle, .End = end, .Target = below, .Limits = roomy }) == IKSolveResult::Solved);
+		CHECK(glm::distance(Position(stretched.Globals, end), Position(limitedStretch.Globals, end)) < 1e-4f);
+	}
+
+	TEST_CASE("The end joint keeps its own limit whatever rotation its target asks for")
+	{
+		const auto source = LoadBiped();
+		const auto [upper, middle, end] = LeftLeg(*source);
+		const glm::vec3 axis = EndBoneAxis(*source, end);
+		REQUIRE(glm::length(axis) == doctest::Approx(1));
+		const auto measure = [&](const Rig& rig) { return SplitSwingTwist(rig.Pose.Nodes[end].Rotation, source->Nodes[end].Rotation, axis); };
+		const glm::vec3 target(0.1f, 0.3f, 0.25f);
+		const glm::quat asked = glm::angleAxis(glm::radians(110.0f), glm::normalize(glm::vec3(1, 0.4f, 0.3f)));
+		const IKLimitRadians limit{ .SwingAngle = glm::radians(25.0f), .TwistMin = glm::radians(-10.0f), .TwistMax = glm::radians(10.0f) };
+		Rig exact(source), limited(source);
+		REQUIRE(TwoBone(exact, upper, middle, end, target, glm::vec3(0), asked));
+		REQUIRE(measure(exact).SwingAngle > limit.SwingAngle);
+		REQUIRE(SolveTwoBoneIK(*source, limited.Pose, limited.Globals, { .Upper = upper, .Middle = middle, .End = end, .Target = target, .EndRotation = asked, .EndLimit = limit }) == IKSolveResult::Solved);
+		CHECK(Near(Position(limited.Globals, end), target));
+		CHECK(measure(limited).SwingAngle == doctest::Approx(limit.SwingAngle).epsilon(1e-3));
+		CHECK(std::abs(measure(limited).Twist) <= limit.TwistMax + 1e-3f);
+
+		// Fabrik chains too, and an animated end outside its limit comes back inside with no rotation asked for.
+		Rig fabrik(source);
+		const std::vector<uint32_t> joints{ upper, middle, end };
+		fabrik.Pose.Nodes[end].Rotation = source->Nodes[end].Rotation * asked;
+		REQUIRE(ComposeAnimationPose(*source, fabrik.Pose, fabrik.Globals));
+		REQUIRE(SolveFabrikIK(*source, fabrik.Pose, fabrik.Globals, { .Joints = joints, .Target = target, .EndLimit = limit }) == IKSolveResult::Solved);
+		CHECK(measure(fabrik).SwingAngle <= limit.SwingAngle + 1e-3f);
+		CHECK(glm::distance(Position(fabrik.Globals, end), target) < 1e-3f);
+
+		// A joint with nothing below it goes on along the bone that ends in it.
+		const uint32_t leaf = static_cast<uint32_t>(FindNode(*source, "Head"));
+		if (ChildCount(*source, leaf) == 0)
+			CHECK(glm::length(EndBoneAxis(*source, leaf)) == doctest::Approx(1));
+	}
+
+	TEST_CASE("Limited two-bone legs stand on steep ground without snapping the ankle")
+	{
+		ClearAssetCache clear;
+		Scene scene;
+		AddBox(scene, "Slope", glm::vec3(0, -0.5f, 0), glm::vec3(4, 0.5f, 4), glm::vec3(-35, 0, 0));
+		auto leg = Chain("Leg", IKChainType::TwoBone, "LeftFoot");
+		leg.Ground = true;
+		auto biped = AddBiped(scene, { leg });
+		scene.OnRuntimeStart();
+		const auto tilt = [&] {
+			RunAnimation(scene, 1);
+			const glm::quat knee = BoneWorldRotation(scene, biped, "LeftLowerLeg"), foot = BoneWorldRotation(scene, biped, "LeftFoot");
+			return glm::degrees(glm::angle(glm::normalize(glm::inverse(knee) * foot)));
+		};
+		for (int i = 0; i < 120; i++)
+			scene.OnUpdate(Step);
+		const float free = tilt();
+		REQUIRE(free > 20);
+		biped.GetComponent<InverseKinematicsComponent>().Chains[0].JointLimits = { { .Joint = "LeftFoot", .SwingAngle = 10, .TwistMin = -1, .TwistMax = 1 } };
+		CHECK(tilt() < 11.5f);
+		scene.OnRuntimeStop();
 	}
 }

@@ -154,7 +154,7 @@ namespace Suevite {
 		}
 	}
 
-	std::optional<JPH::Vec3> PhysicsWorld::Impl::FindRagdollSupport(UUID uuid, const RagdollRecord& record, JPH::RVec3Arg center, JPH::Vec3Arg up) const
+	std::optional<JPH::Vec3> PhysicsWorld::Impl::FindRagdollSupport(UUID uuid, const RagdollRecord& record, JPH::RVec3Arg center, JPH::Vec3Arg up, const std::function<bool(size_t)>& counts) const
 	{
 		const uint64_t id = static_cast<uint64_t>(uuid);
 		const JPH::BodyInterface& bodies = System->GetBodyInterface();
@@ -169,6 +169,8 @@ namespace Suevite {
 			// The normal pushes the first entity out; this is what it does to the rig.
 			const float facing = ToJolt(normal).Dot(up) * (rigIsFirst ? 1.0f : -1.0f);
 			if (facing < MinSupportFacing || IsTrigger(other) || !record.HasPart(part))
+				continue;
+			if (counts && !counts(static_cast<size_t>(std::ranges::find(record.Doll->GetBodyIDs(), part) - record.Doll->GetBodyIDs().begin())))
 				continue;
 			// At the center of mass is below it too: a rig of one part stands on that part.
 			const JPH::RVec3 position = bodies.GetCenterOfMassPosition(part);

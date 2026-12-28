@@ -35,7 +35,10 @@ namespace Suevite {
 	struct RagdollPose
 	{
 		Ref<MeshSource> Source;
+		// The rig's root first.
 		std::vector<std::pair<uint32_t, glm::mat4>> Joints;
+		// For each of Joints, whether it follows the animation (a KinematicRoot rig's root and its Kinematic bones).
+		std::vector<bool> Kinematic;
 		float Weight = 0;
 		bool Active = false;
 		bool Sleeping = false;
@@ -76,6 +79,15 @@ namespace Suevite {
 		glm::vec3 Normal = glm::vec3(0);
 	};
 
+	// What a capsule comes closest to, or is deepest inside: the distance between the surfaces (negative inside), the
+	// body's surface normal toward the capsule, and where along the capsule's axis (0..1).
+	struct PhysicsCapsuleContact
+	{
+		float Distance = 0;
+		glm::vec3 Normal = glm::vec3(0);
+		float Fraction = 0;
+	};
+
 	// Bodies near a region, gathered once (PhysicsWorld::CollectShapes, or StaticPhysicsShapes without a world) for many
 	// sphere queries, such as spring bone points against walls and floors: each body's shape and transform as they were when
 	// gathered, so queries never lock bodies. It must not outlive the last PhysicsWorld or StaticPhysicsShapes: it is meant
@@ -108,6 +120,9 @@ namespace Suevite {
 		// a shape meets it only if it moves deeper (Fraction 0); moving out, it is free. Mesh triangles stop it from their
 		// front faces only.
 		std::optional<PhysicsSweepHit> Sweep(const glm::vec3& from, const glm::vec3& to) const;
+		// What the capsule of GetRadius around the segment is deepest inside, else what is nearest within `within` (at least 0)
+		// of it; nullopt when nothing is. Mesh triangles are seen from their front faces only.
+		std::optional<PhysicsCapsuleContact> NearestToCapsule(const glm::vec3& from, const glm::vec3& to, float within) const;
 
 	private:
 		friend class PhysicsWorld;
@@ -305,7 +320,7 @@ namespace Suevite {
 		bool SetCharacterState(Entity entity, const CharacterState& state);
 
 		// Enables skeleton physics, inheriting body linear/angular and tangential motion (controller: linear), and
-		// distributing a total world impulse over the parts it can move (not a KinematicRoot). Returns false with a diagnostic for invalid rigs/settings,
+		// distributing a total world impulse over the parts it can move (not those that follow the animation). Returns false with a diagnostic for invalid rigs/settings,
 		// overflowing impulses or cancellation by contact callbacks. Repeated activation adds the impulse.
 		bool ActivateRagdoll(Entity entity, const glm::vec3& impulse = glm::vec3(0));
 		// Freezes the physical pose, removes its bodies, optionally starts a get-up clip, and blends over seconds.
@@ -330,6 +345,8 @@ namespace Suevite {
 		// Whether balance held the rig up in the last physics step: false when it is off, without gravity, when nothing
 		// supports the rig or when it tilted past BalanceMaxTilt.
 		bool IsRagdollBalanced(Entity entity) const;
+		// Whether a foot is on its way to a new place (RagdollComponent::StepDistance).
+		bool IsRagdollStepping(Entity entity) const;
 		// Model-space joint transforms and physical weight, with their owning source for identity checks after reload.
 		std::optional<RagdollPose> GetRagdollPose(Entity entity) const;
 		bool GetRagdollPose(Entity entity, const MeshSource& source, std::vector<std::pair<uint32_t, glm::mat4>>& joints, float& weight) const;
