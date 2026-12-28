@@ -5,7 +5,7 @@ sessions retained for reference. The order follows the roadmap's priorities (P0 
 P2 scale, P3 debugging and editor workflow, P4 rendering, P5 gameplay systems, P6 follow-ups), adjusted so that work a
 later session depends on comes first. Sessions 1–24 were planned against the earlier roadmap; sessions 26 onward follow
 the maturity assessment (`Docs/MaturityAssessment.md`) and the scope settled in `ROADMAP.md`.
-Updated on 28 December 2026: sessions 1–44 have shipped, and session 45 is next.
+Updated on 28 December 2026: sessions 1–45 have shipped.
 
 Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or more.
 
@@ -55,7 +55,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
 | 42 | **Global illumination** ✅ | One MoltenVK-friendly technique: baked irradiance probes or compute-updated DDGI-style probes (L) | Shipped in [PR #124](https://github.com/ahmad-luqman/Suevite/pull/124): `IrradianceVolume`s of baked probes with DDGI-style visibility, pictured by the engine's own renderer with several bounces (`lighting.bake`) ([Docs/Rendering.md](Docs/Rendering.md#baked-indirect-light)). |
 | 43 | **Reflection probes and SSR** ✅ | Box-projected cubemap probes captured in the editor, then screen-space reflections (L) | Shipped in [PR #125](https://github.com/ahmad-luqman/Suevite/pull/125): `ReflectionProbe`s pictured by `lighting.bake` with the baked indirect light, and `PostProcess.SSREnabled` tracing the picture's depths without history, falling back to them ([Docs/Rendering.md](Docs/Rendering.md#reflection-probes)). |
 | 44 | **Navigation** ✅ | Recast/Detour behind a component: navmesh baking in the editor and through automation, agents with avoidance, Lua path queries, debug drawing (L) | Shipped in [PR #126](https://github.com/ahmad-luqman/Suevite/pull/126): `NavMesh`es baked from static colliders (`navigation.bake`, or Lua for built levels) into a checked file, and `NavAgent`s walking on them through characters or by themselves ([Docs/Navigation.md](Docs/Navigation.md)). |
-| 45 | **Character follow-ups** | IK and retargeting follow-ups III (S); spring bone follow-ups III (S); powered ragdoll follow-ups II (M) | P6. The follow-ups of sessions 17–24, which had no session. The real game (session 33) may reorder them. |
+| 45 | **Character follow-ups** ✅ | IK and retargeting follow-ups III (S); spring bone follow-ups III (S); powered ragdoll follow-ups II (M) | Shipped in [PR #127](https://github.com/ahmad-luqman/Suevite/pull/127): joint limits for `TwoBone` chains and end joints with viewport gizmos, skeleton pictures in the mask and joint map windows, `WholeBones` springs, still kinematic bodies in the edit preview, ragdolls that step to keep their balance and several kinematic joints. |
 
 ## Status (28 December 2026)
 
@@ -73,7 +73,7 @@ Size estimates: **S** = a day or less, **M** = a few days, **L** = a week or mor
   the [v0.1.0 release](https://github.com/ahmad-luqman/Suevite/releases/tag/v0.1.0), four PRs from [#90](https://github.com/ahmad-luqman/Suevite/pull/90) on, [#95](https://github.com/ahmad-luqman/Suevite/pull/95), three from [#97](https://github.com/ahmad-luqman/Suevite/pull/97) on, six from [#100](https://github.com/ahmad-luqman/Suevite/pull/100) on, three from [#107](https://github.com/ahmad-luqman/Suevite/pull/107) on, three from [#111](https://github.com/ahmad-luqman/Suevite/pull/111) on, [#114](https://github.com/ahmad-luqman/Suevite/pull/114), [#115](https://github.com/ahmad-luqman/Suevite/pull/115) and [PR #116](https://github.com/ahmad-luqman/Suevite/pull/116).
   Session 25's pipeline signs once the certificates are set up (`Docs/Shipping.md`); until then it signs macOS ad hoc and
   leaves Windows unsigned.
-- **Next:** character follow-ups (session 45), or the networking session gaps.
+- **Next:** the networking session gaps, or a session from the list below.
 
 ## Later (one session each)
 

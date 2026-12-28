@@ -251,7 +251,7 @@ Entity handles store an ID and stay safe to hold: using a destroyed entity raise
 | `e:GetGroundNormal()` | Normal of the ground the character touches (walkable or too steep); nil in the air or without a character |
 | `e:GetJointPosition()` | Hinge angle (degrees) or slider offset (meters) of the Joint this entity holds, from its rest pose; nil otherwise |
 | `e:GetJointRotation()` | Rotation (Euler degrees, like `Rotation`) of a cone or six-DOF Joint this entity holds, in the joint frame from its rest pose; nil otherwise |
-| `e:ActivateRagdoll([impulse])`, `e:RecoverRagdoll(clip, seconds)`, `e:IsRagdollActive()`, `e:SetRagdollMotorStrength(strength, [seconds])`, `e:GetRagdollMotorStrength()`, `e:IsRagdollBalanced()` | Passive or powered skeleton physics, active balance and get-up recovery; see Ragdolls |
+| `e:ActivateRagdoll([impulse])`, `e:RecoverRagdoll(clip, seconds)`, `e:IsRagdollActive()`, `e:SetRagdollMotorStrength(strength, [seconds])`, `e:GetRagdollMotorStrength()`, `e:IsRagdollBalanced()`, `e:IsRagdollStepping()` | Passive or powered skeleton physics, active balance and get-up recovery; see Ragdolls |
 | `e:HasJoint()` | Whether the Joint this entity holds is a live constraint (false before both bodies exist, when it is invalid, and after it broke) |
 | `e:PlayAudio()`, `e:StopAudio()`, `e:IsAudioPlaying()` | The entity's AudioSource |
 | `e:GetAudioDopplerPitch()` | The Doppler pitch factor of the AudioSource from the last update (the shift its next mix applies): 1 = unshifted, also while it is not playing or for a non-spatial source |
@@ -1646,9 +1646,10 @@ the selected clip is held at time 0 until played. Edit mode shows the authored r
 **Edit-mode preview.** With the Animator's `Preview` on, the editor plays it in the scene view while editing (regardless
 of `PlayOnStart`): its clip or state machine (a state machine at its parameters' defaults, so its blend-space states
 sample at those values; a `Clip` naming a blend space plays it at (0, 0)), layers (clips and graphs), inverse kinematics
-(script-free targets: `FollowTarget` chains follow `Target`; foot locks work, and `Ground` chains stand on the scene's static
+(script-free targets: `FollowTarget` chains follow `Target`; foot locks work, and `Ground` chains stand on the scene's still
 bodies, as they will in Play, without a physics world) and spring bones (they swing as the entity is moved in the editor and stay outside the component's colliders
-and, with `CollidePhysics`, the scene's static bodies; bodies that move wait for Play). The preview never changes the scene: root motion plays in place (the entity stays where
+and, with `CollidePhysics`, those same bodies). Still bodies are the static ones, and the kinematic ones that nothing on them or above them moves:
+no script, timeline, navigation agent, character, bone attachment, root motion or dynamic body. Bodies that move wait for Play. The preview never changes the scene: root motion plays in place (the entity stays where
 it was authored), events are not delivered, and ragdolls and bone attachments wait for Play. Component edits
 apply at the next frame; turning `Preview` off returns the rest pose, and Play starts every Animator afresh.
 
@@ -1720,8 +1721,10 @@ The Joint Map window edits these files: double-click one in the Content Browser,
 lists the pairs with combo boxes over the joints of a library model and an Animator's model (those of an Animator that uses
 the map, else the selection's), says what those models make of the unsaved pairs (joints mapped, humanoid bones unmatched,
 warnings), and List Automatic Matches adds what name and humanoid matching find to the unsaved draft as pairs, saying what it
-left out (a joint another pair already names, the 256-pair limit, a name two nodes share). `editor.joint_map` opens it
-for agents, and `animator.match_joints` reads the same matching from two models and a saved map with no Animator.
+left out (a joint another pair already names, the 256-pair limit, a name two nodes share). Both skeletons are drawn side by
+side, matched joints green and unmatched humanoid bones orange: at rest, the source as its offsets turn it, so that the two
+should strike the same pose, or playing a clip of the source (Preview Clip), the model's as retargeted by the unsaved pairs. Drag to turn them, use the
+wheel to zoom, and click a joint to see its match. `editor.joint_map` opens it for agents, and `animator.match_joints` reads the same matching from two models and a saved map with no Animator.
 
 Every entry names both joints, and each source and each target appears once (`asset.write` and `project.validate` reject
 other files). The file's pairs follow the entry's own `Joints`: an inline pair overrides every file pair that names one
@@ -1892,7 +1895,8 @@ validates it, as `project.validate` does; edits apply to every layer naming it o
 
 The Animation Mask window edits these files: double-click one in the Content Browser, or New Animation Mask... in its context
 menu. It shows the skeleton of a preview model (the first Animator's that uses the mask, else the selection's) with each
-joint's weight as layers read it: tick a joint to list it at a weight of its own, and the joints below follow. Entries the
+joint's weight as layers read it, as a picture colored by weight (drag to turn, wheel to zoom, click a joint to find it in the
+list) over a list: tick a joint to list it at a weight of its own, and the joints below follow. Entries the
 model does not have are listed apart, with a button to remove them. `editor.animation_mask` opens it for agents.
 
 **State machine layers.** A layer with a `StateMachine` plays its own instance of the graph: states (clips or the
@@ -1977,8 +1981,8 @@ actor:SetIKWeight("RightHand", 1, 0.25)
 | `Ground` | TwoBone, Fabrik (rejected on LookAt): foot placement while no other target is set |
 | `FollowTarget` | Reach for (aim at) the component's `Target` entity's position while no script target is set |
 | `FootLock` | TwoBone, Fabrik (rejected on LookAt): hold the joint where it was planted (see Foot locking) |
-| `SwingAngle`, `TwistMin`, `TwistMax` | Fabrik: what each joint the chain turns may do, in degrees from its rest rotation (see Joint limits). 180, -180 and 180 leave it free |
-| `JointLimits` | Fabrik: what replaces the three above for single joints, `{ Joint = "Elbow", SwingAngle = 120, TwistMin = -10, TwistMax = 10 }` (at most 16). An entry replaces all three: what it leaves out is free, not inherited from the chain |
+| `SwingAngle`, `TwistMin`, `TwistMax` | TwoBone, Fabrik: what each joint the chain turns may do, in degrees from its rest rotation (see Joint limits). 180, -180 and 180 leave it free |
+| `JointLimits` | TwoBone, Fabrik: what replaces the three above for single joints, and what bounds the end joint, `{ Joint = "Elbow", SwingAngle = 120, TwistMin = -10, TwistMax = 10 }` (at most 16). An entry replaces all three: what it leaves out is free, not inherited from the chain |
 | `Weight` | 0..1, the starting weight; a changed value applies at once |
 
 | Component field | Meaning |
@@ -1996,7 +2000,7 @@ approximate. A Fabrik chain starts from the animated pose (so it keeps the anima
 toward `Pole`, else +Z), iterates up to 32 times until its end is within 0.01% of the chain's length of the target,
 and, without limits, stretches straight toward targets beyond its reach.
 
-**Joint limits.** `SwingAngle`, `TwistMin` and `TwistMax` bound what a Fabrik chain does to every joint it turns, and a
+**Joint limits.** `SwingAngle`, `TwistMin` and `TwistMax` bound what a TwoBone or Fabrik chain does to every joint it turns, and a
 `JointLimits` entry replaces them for one joint. They are measured from the joint's rest rotation in the model, not from the
 animation: `SwingAngle` is how far its bone (the direction of its child) may swing away from where the rest pose points it, and
 `TwistMin`..`TwistMax` how far it may turn about the bone. `SwingAngle = 0` keeps the bone on its rest direction, and a twist
@@ -2006,9 +2010,13 @@ A target they allow is nearly always reached, though it can fall short: under ab
 the limits, about 7% right at their edge, as measured. A lower weight blends the limited rotations with the animated ones, which
 may lie outside, and a later chain on the same joints is not held by them. While a chain has no target or no weight the
 animation plays untouched.
-The end joint is not limited: its target rotation stays exact. A joint whose child lies on it has no bone and stays free, and
-a `JointLimits` entry for a joint the chain does not turn is warned about, as are limits that hold every joint at rest and
-limits on other chain types. Scripts can compare `GetBoneTransform` with the target to see how close a chain came (see Bones:
+The cone is round, so it cannot tell the front of a knee from its back: `Pole` picks the side a TwoBone chain bends toward.
+The end joint is only limited by a `JointLimits` entry that names it: its target rotation, or its turn onto the ground, then
+stops at that limit, measured about the direction of its first child (without one, about the bone that ends in it). Otherwise
+its target rotation stays exact. A joint whose child lies on it has no bone and stays free, and
+a `JointLimits` entry for any other joint is warned about, as are limits that hold every joint at rest and
+limits on LookAt chains. The scene view draws the limits of the selected entity (View > Animation Gizmos): each joint's cone
+and, across its bone, the arc of its twist, red where the joint is outside. Scripts can compare `GetBoneTransform` with the target to see how close a chain came (see Bones:
 outside `OnAnimationEvent` it reads the previous frame's solve).
 
 **Foot locking.** A `FootLock` chain whose joint follows its animation (or the ground: no script or `FollowTarget`
@@ -2136,6 +2144,7 @@ hero:SetComponent("SpringBone", springs)
 | `CollidePhysics` | Also stay outside physics bodies (default false): see below |
 | `Layer` | With `CollidePhysics`, the physics layer the chain counts as: it meets bodies on the layers the collision matrix lets this one collide with. Empty (default): every layer |
 | `Continuous` | Also check the way each point moved, not only where it ended, so a fast point stops at colliders and bodies too thin to catch it (default false): see below |
+| `WholeBones` | Keep the bones between the points outside colliders and bodies too, not only the points (default false): see below |
 
 `Colliders` are spheres or capsules attached to joints (`Joint`; empty: the entity itself), optionally named (`Name`, for
 chains' `Colliders` lists), at `Offset` in the joint's space, with `Radius` (default 0.1) and `HalfHeight` (0: a sphere; otherwise a capsule along the joint's local Y axis,
@@ -2148,7 +2157,7 @@ matches no collider is warned about, as are unnamed entries in a list and, when 
 colliders (no list can pick them). `Wind` is a world-space acceleration (m/s²) added to every point.
 
 With `CollidePhysics`, a chain's points also stay outside physics bodies (a cape against walls, hair on the ground; while
-the scene plays or simulates, and against static bodies in the editor's preview): every body whose bounds come within the chain's reach of its first joint, at most the nearest
+the scene plays or simulates, and against still bodies in the editor's preview): every body whose bounds come within the chain's reach of its first joint, at most the nearest
 32 (a warning is logged once per chain when more are near), except triggers, the entity's own bodies and its descendants', and the
 character controller it belongs to (on it or an ancestor) and that controller's descendants. Each point is pushed out
 of the body it penetrates most deeply along the shortest way out, then back to its bone length, as for colliders; mesh
@@ -2156,8 +2165,8 @@ triangles push from their front faces only, and dynamic bodies are not pushed ba
 where physics left them. Each substep, the angle limit applies first, then the colliders, then the bodies. A chain's
 `Layer` (like a body's, a name the project does not define counts as Default, warned about) filters them through the
 project's collision matrix, so hair can ignore props the body itself walks into. In the editor's preview, which has no
-physics world, the chain collides with the same components' shapes for the scene's static bodies only: dynamic and kinematic
-bodies move once the game runs. Their shapes are rebuilt when their colliders, scale, layer or mesh change; a moved body
+physics world, the chain collides with the same components' shapes for the scene's still bodies only (see Edit-mode preview):
+the others move once the game runs. Their shapes are rebuilt when their colliders, scale, layer or mesh change; a moved body
 rebuilds nothing.
 
 A fast point can cross what is thinner than one substep's move: at 120 substeps a second a point moving 12 m/s crosses
@@ -2167,6 +2176,10 @@ A point starting inside something leaves freely. A point an obstacle holds more 
 lets go (it comes through): that happens when the chain's head went past the obstacle, and a point left behind would only
 stretch the bone across it. The sweep costs up to three rounds of queries per point and substep, so it stays off unless a
 chain is fast and its obstacles thin.
+
+A bone can cut through what fits between two points: a pole, a railing, a corner. With `WholeBones` each bone is a capsule of `Radius`
+that stays outside as well, by swinging about its first point; with `Continuous` the whole bone's way is swept. It costs several
+times what points do, so use it for chains of few, long bones.
 
 Points simulate in world space in equal substeps of at most 1/120 s, so a moving or turning character swings its
 chains, and every bone keeps its animated length (scaled with the entity). A frame longer than 1/15 s (a hitch)
@@ -2449,7 +2462,16 @@ is for spring chains and IK rays.
 IK and spring chains run as usual outside the rig. On the rig's joints below its root the rig wins and a spring chain
 restarts when it lets go (the inspector warns); chains on nodes below the rig (not skin joints, or they would be part of it)
 hang from the physical joints. `RecoverRagdoll` leaves the entity where it is. With no motor strength, the limbs hang limp
-from the animated root. The rig needs a skin joint below `RootJoint`: a root with nothing to simulate is rejected (and warned about in the
+from the animated root. More joints can follow the animation: `Kinematic` on a `Bones` entry holds that joint's body to the animation as the root's is, whatever
+hangs between them, such as a quadruped's front and hind legs walking with a free spine between them. It is not inherited, so
+every joint of a walking leg needs it, and without `KinematicRoot` it does nothing (warned about).
+
+```lua
+horse:SetComponent("Ragdoll", { RootJoint = "Hips", KinematicRoot = true, MotorStrength = 0.3, Bones = {
+    { Joint = "FrontLeftLeg", Kinematic = true }, { Joint = "FrontRightLeg", Kinematic = true } } }) -- and the joints below them
+```
+
+The rig needs a skin joint below `RootJoint` that does not follow: a rig with nothing to simulate is rejected (and warned about in the
 inspector). A root the animation shears holds still and catches up when it can follow again; a limb that shears only turns
 the motors off. Contacts
 of the entity's own body are unaffected by the rig coming or going, and the other way around.
@@ -2475,8 +2497,26 @@ and falls, until something rights it; at 0 it would need to be exactly upright, 
 stumble with a low strength and let it recover, or fade to 0 for a knockdown. `IsRagdollBalanced() -> boolean` reports whether
 balance held the rig up in the last physics step: false when it is off, without gravity (logged), with nothing underneath
 (in the air, on triggers, against a wall, hanging by an arm) and past the tilt. A `KinematicRoot` rig cannot fall, so it never
-balances. Balance settings apply live and never rebuild, and a `BalanceStrength` of 0 applies no forces. The balance has no
-stepping: a rig pushed far stands where its feet slid to.
+balances. Balance settings apply live and never rebuild, and a `BalanceStrength` of 0 applies no forces.
+
+**Stepping.** Without steps a pushed rig stands where its feet slid to. With `StepDistance` (meters, 0..10, default 0: off) a balanced rig
+lifts a foot that is farther than this from where it is needed (its place under the body, around the point where the moving
+center of mass will come to rest) and sets it down there. Mark the feet with `Foot` on their `Bones` entries: at least two, each on
+a leg of its own with at least one more joint below the rig's root.
+
+```lua
+character:AddComponent("Ragdoll", { MotorStrength = 1, BalanceStrength = 1, StepDistance = 0.2,
+    Bones = { { Joint = "LeftFoot", Foot = true }, { Joint = "RightFoot", Foot = true } } })
+```
+
+One foot moves at a time, the farthest first, and only while another part stands. Its leg's motors carry it over `StepTime` seconds
+(0.05..5, default 0.3), `StepHeight` meters (0..10, default 0.1) above the higher end of the step, onto whatever ground is there: up
+or down a stair, but not over a ledge. The step follows the body while it moves, ends when the foot stands (at the
+latest after twice `StepTime`), and is given up when balance is lost. `IsRagdollStepping() -> boolean` says whether a foot is
+on its way, for a sound or an animation. A step only uses the strength the motors have (`MotorTorque`, `MotorFrequency`), and
+it reaches about a third of the body's standing height, so a hard shove can still leave a rig low or bring it down: as a guide, a 70 kg
+biped recovers from pushes of about 150 N·s and often falls at 250. Step settings apply live and never rebuild. What
+is missing (feet, legs, balance) is warned about.
 
 `ActivateRagdoll` writes `Ragdoll.Enabled = true`; recovery writes it back to false. A stale component table with
 `Enabled = false` therefore starts recovery when passed to `SetComponent`. The original rigid body or character

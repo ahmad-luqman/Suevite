@@ -168,22 +168,15 @@ those too.
 
 Skeletal playback, crossfades, two-clip blends, 1D/2D blend spaces with phase sync and velocity matching,
 animation events, bone attachments, data-driven state machines and per-state root motion, layers with joint masks,
-shared mask assets and a mask editor, additive clips and their own state machines with events and private parameters,
+shared mask assets and a mask editor with a skeleton preview, additive clips and their own state machines with events and private parameters,
 inverse kinematics (two-bone, look-at and FABRIK chains with joint limits, foot placement and foot locking, in the edit
 preview too), spring bones (angle limits, per-chain colliders, physics-body collisions with layers,
-continuous collision and edit-mode static bodies), powered ragdolls (per-bone strengths, partial rigs on a kinematic root,
-active balance), morph targets, retargeted clip libraries (shared joint maps with an editor, reference poses from clips or per-joint offsets), property
+continuous and whole-bone collision and edit-mode still bodies), powered ragdolls (per-bone strengths, partial rigs on kinematic
+joints, active balance that steps), morph targets, retargeted clip libraries (shared joint maps with an editor, reference poses from clips or per-joint offsets), property
 animation of numeric and discrete fields (nested in lists too) and an edit-mode preview (`AnimationSystem`) are implemented;
 physics provides character controllers (`MoveCharacter`, `IsCharacterGrounded`, ground normal) and raycasts. The items
 below extend character movement, in order of impact.
 
-- **IK and retargeting follow-ups III — S.** Cone and twist gizmos in the viewport, joint limits for TwoBone chains and the end
-  joint's target rotation, and a live skeleton preview of the Animation Mask and Joint Map windows (their offsets and
-  weights are read from Animators in the scene view today).
-- **Spring bone follow-ups III — S.** Sweeping whole bones as well as their points, and kinematic bodies in the edit preview
-  where they stay at their authored place.
-- **Powered ragdoll follow-ups II — M.** Balance that steps (replanting feet toward the center of mass after a push), and
-  several kinematic roots (both legs walking and a free spine between them).
 - **Clip compression — M.** Keyframe reduction and quantized tracks for large clip libraries.
 - **Later: motion matching and procedural creatures — L each.** Motion matching (search a mocap database
   every few frames for the pose and future trajectory that best match the desired movement); procedural

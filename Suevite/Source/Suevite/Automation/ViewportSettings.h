@@ -41,7 +41,7 @@ namespace Suevite {
 		GizmoSpace Space;
 		bool Snap, VertexSnap;
 		float TranslationStep, RotationStep, ScaleStep;
-		bool Grid, Colliders, LightGizmos, CameraGizmos, AudioGizmos, ParticleGizmos, NavigationGizmos;
+		bool Grid, Colliders, LightGizmos, CameraGizmos, AudioGizmos, ParticleGizmos, NavigationGizmos, AnimationGizmos;
 		bool UIBounds, DebugLines, SelectionOutline, SelectionBounds;
 		float StepFor(GizmoOperation operation) const;
 	};

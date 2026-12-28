@@ -117,12 +117,12 @@ namespace Suevite::EditorCommandSchemas {
 	}
 	nlohmann::json AnimationMask()
 	{
-		return Schema::Object({ { "path", Schema::String("Project-relative .banimmask to open, optional", true) }, { "model", Schema::String("Project-relative model to show its joints on; empty clears it") }, { "close", Schema::Boolean("Close the window, discarding unsaved edits") } });
+		return Schema::Object({ { "path", Schema::String("Project-relative .banimmask to open, optional", true) }, { "model", Schema::String("Project-relative model to show its joints on; empty clears it") }, { "select", Schema::String("Joint of that model to mark; empty marks none") }, { "close", Schema::Boolean("Close the window, discarding unsaved edits") } });
 	}
 
 	nlohmann::json JointMap()
 	{
-		return Schema::Object({ { "path", Schema::String("Project-relative .bjointmap to open, optional", true) }, { "source", Schema::String("Project-relative library model; empty clears it") }, { "target", Schema::String("Project-relative Animator model; empty clears it") }, { "listMatches", Schema::Boolean("Add the automatic matches of the two models to the unsaved draft, as the window's button does") }, { "close", Schema::Boolean("Close the window, discarding unsaved edits") } });
+		return Schema::Object({ { "path", Schema::String("Project-relative .bjointmap to open, optional", true) }, { "source", Schema::String("Project-relative library model; empty clears it") }, { "target", Schema::String("Project-relative Animator model; empty clears it") }, { "clip", Schema::String("Clip of the source to play on both skeletons; empty shows their rest poses") }, { "listMatches", Schema::Boolean("Add the automatic matches of the two models to the unsaved draft, as the window's button does") }, { "close", Schema::Boolean("Close the window, discarding unsaved edits") } });
 	}
 
 	nlohmann::json MaterialEditor()
