@@ -327,7 +327,7 @@ namespace Suevite {
 	float DecalTextures::LayerArray::Find(const Ref<TextureSource>& source) const
 	{
 		const auto layer = source ? std::ranges::find(Layers, source) : Layers.end();
-		return layer == Layers.end() ? -1.0f : static_cast<float>(std::distance(Layers.begin(), layer));
+		return layer == Layers.end() || std::ranges::find(Rejected, source) != Rejected.end() ? -1.0f : static_cast<float>(std::distance(Layers.begin(), layer));
 	}
 
 	nvrhi::TextureHandle DecalTextures::CreateArray(uint32_t size, uint32_t mips, uint32_t layers, const LayerArray& array, const char* suffix) const
@@ -399,6 +399,7 @@ namespace Suevite {
 		if (!changed && added.empty())
 			return !array.Failed;
 		array.Failed = false;
+		std::erase_if(array.Rejected, [&](const Ref<TextureSource>& source) { return std::ranges::find(sources, source) == sources.end(); });
 		if (sources.empty())
 		{
 			array.Texture = nullptr;
@@ -418,6 +419,7 @@ namespace Suevite {
 			array.Texture = CreateArray(size, static_cast<uint32_t>(std::bit_width(size)), layers, array, "");
 			array.Memory.Resize(array.Texture ? static_cast<size_t>(GetArrayBytes(size, layers)) : 0);
 			array.Layers.assign(layers, nullptr);
+			array.Rejected.clear();
 			added = std::move(sources);
 		}
 
@@ -451,9 +453,8 @@ namespace Suevite {
 			if (pictures[i].empty())
 			{
 				SV_CORE_ERROR("SceneRenderer: '{}' cannot be a decal's map: {}", added[i]->Key, errors[i]);
-				// Transparent, flat and unlit: it shows nothing.
-				for (uint32_t side = size; side > 0; side /= 2)
-					pictures[i].emplace_back(size_t{ side } * side * 4, array.IsColor ? uint8_t{ 0 } : uint8_t{ 128 });
+				array.Rejected.push_back(added[i]);
+				continue;
 			}
 			for (uint32_t mip = 0; mip < pictures[i].size(); mip++)
 				commands->writeTexture(array.Texture, places[i], mip, pictures[i][mip].data(), size_t{ size >> mip } * 4);
@@ -466,9 +467,11 @@ namespace Suevite {
 		GpuDecal data = decal.Data;
 		data.Color.w *= fade;
 		data.Layers = glm::vec4(m_Colors.Find(decal.Albedo), m_Data.Find(decal.Normal), m_Data.Find(decal.MetallicRoughness), m_Colors.Find(decal.Emissive));
-		// One whose picture did not fit shows nothing instead of a plain box.
+		// One whose picture did not fit or cannot be used shows nothing instead of a plain box, and does not glow all over.
 		if (decal.Albedo && data.Layers.x < 0.0f)
 			data.Color.w = 0.0f;
+		if (decal.Emissive && data.Layers.w < 0.0f)
+			data.Emissive = glm::vec4(0.0f, 0.0f, 0.0f, data.Emissive.w);
 		return data;
 	}
 

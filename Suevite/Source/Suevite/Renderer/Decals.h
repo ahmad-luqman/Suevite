@@ -116,11 +116,14 @@ namespace Suevite {
 			nvrhi::TextureHandle Fallback, Texture;
 			// By layer; null for a free one.
 			std::vector<Ref<TextureSource>> Layers;
+			// Those among them that cannot be shown. They keep their layer, so that each is reported once.
+			std::vector<Ref<TextureSource>> Rejected;
 			bool Failed = false;
 			bool ReportedTooMany = false;
 			MemoryAllocation Memory{ MemoryCategory::GpuTextures };
 
 			nvrhi::ITexture* Get() const { return Texture ? Texture : Fallback; }
+			// -1 for one that has no layer or cannot be shown.
 			float Find(const Ref<TextureSource>& source) const;
 		};
 

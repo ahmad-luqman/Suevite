@@ -345,6 +345,38 @@ TEST_CASE("Decals change normals, roughness and metallic, and glow")
 	CHECK(stage.At(stage.Draw(), glm::vec3(0.0f)).r == doctest::Approx(plain).epsilon(0.001));
 }
 
+TEST_CASE("Maps that cannot be used change nothing")
+{
+	Stage stage;
+	const glm::vec3 albedo(0.2f, 0.4f, 0.6f);
+	stage.Wall(albedo);
+	stage.World.GetRendererSettings().AmbientColor = glm::vec3(0.0f);
+	Entity sun = stage.World.CreateEntity("Sun");
+	sun.AddComponent<DirectionalLightComponent>().CastShadows = false;
+	sun.GetTransform().SetRotationEuler(glm::radians(glm::vec3(0.0f, 60.0f, 0.0f)));
+	Entity entity = stage.Decal(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(1.0f));
+	auto& decal = entity.GetComponent<DecalComponent>();
+	decal.AlbedoStrength = decal.SurfaceStrength = 0.0f;
+	const Image plain = stage.Draw();
+	// A Radiance picture, which loads but has no place among 8-bit maps.
+	const std::string hdr = "Assets/Bright.hdr";
+	stage.Project.WriteFile(hdr, "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n" + std::string(64, '\x80'));
+	REQUIRE(AssetManager::GetTexture(hdr));
+	REQUIRE(AssetManager::GetTexture(hdr)->Format == TextureFormat::RGBA32F);
+	decal.NormalMap = hdr;
+	CHECK(Same(stage.Draw(), plain));
+	CHECK(Same(stage.Draw(), plain));
+	decal.NormalMap.clear();
+	decal.EmissiveColor = glm::vec3(1.0f);
+	decal.EmissiveMap = hdr;
+	CHECK(Same(stage.Draw(), plain));
+	decal.EmissiveMap.clear();
+	decal.EmissiveColor = glm::vec3(0.0f);
+	decal.AlbedoStrength = 1.0f;
+	decal.AlbedoMap = hdr;
+	CHECK(Same(stage.Draw(), plain));
+}
+
 TEST_CASE("A mesh decides whether decals show on it")
 {
 	Stage stage;
