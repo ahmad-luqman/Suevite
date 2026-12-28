@@ -238,7 +238,7 @@ are available through `help` / `tools/list`; they are editor-only and are not pa
   `height`, logical `logicalWidth`/`logicalHeight`, plus active `renderWidth`/`renderHeight` (which can shrink with dynamic resolution). A patch can set `operation` (`None`, `Translate`, `Rotate`, `Scale`), `space` (`Local`,
   `World`), `snap`, `translationStep` (0.0001–10000 units), `rotationStep` (0.0001–360 degrees),
   `scaleStep` (0.0001–100), or `vertexSnap`. Independent overlay switches are `grid`, `colliders`,
-  `lightGizmos`, `cameraGizmos`, `audioGizmos`, `particleGizmos`, `uiBounds`, `debugLines`,
+  `lightGizmos`, `cameraGizmos`, `audioGizmos`, `particleGizmos`, `navigationGizmos`, `uiBounds`, `debugLines`,
   `selectionOutline`, and `selectionBounds`. Selection bounds are off by default; enable them for
   mesh AABB feedback alongside or instead of the visible-surface outline. Collider visibility applies
   to selected entities too; particle emitter shapes have their own switch. Invalid patches are

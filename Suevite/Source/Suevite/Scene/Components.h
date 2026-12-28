@@ -1604,6 +1604,73 @@ namespace Suevite {
 		bool operator==(const NetworkedComponent&) const = default;
 	};
 
+	// A box in which agents of one size find their way over the static colliders in it. navigation.bake computes where they can
+	// stand and writes it to a file. The mesh is in the entity's own space, so it moves and turns with the entity; the
+	// entity's scale stretches the box, never the agents. Ranges are checked by ValidateNavMesh (Navigation/NavMeshBaker.h).
+	struct NavMeshComponent
+	{
+		static constexpr float MaxSize = 10000.0f;
+		static constexpr float MaxAgentRadius = 100.0f;
+		static constexpr float MaxAgentHeight = 100.0f;
+		static constexpr float MaxSlopeLimit = 85.0f;
+		static constexpr float MinCellSize = 0.01f;
+		static constexpr float MaxCellSize = 10.0f;
+
+		bool Enabled = true;
+		// The box in meters, centered on the entity.
+		glm::vec3 Size = { 50.0f, 10.0f, 50.0f };
+		// The mesh keeps this far from walls and edges, and needs this much room above it.
+		float AgentRadius = 0.5f;
+		float AgentHeight = 2.0f;
+		// The steepest ground, in degrees, and the highest step agents walk over.
+		float MaxSlope = 45.0f;
+		float StepHeight = 0.3f;
+		// The detail the ground is measured with, in meters; half of it vertically. Smaller fits doors and walls more closely,
+		// and bakes longer.
+		float CellSize = 0.15f;
+		// Colliders on physics layers that do not collide with this one are left out.
+		std::string Layer = "Default";
+		// The baked mesh (.bnavmesh); navigation.bake sets it. Without it the component does nothing.
+		std::string Mesh;
+	};
+
+	enum class NavAvoidance
+	{
+		Off = 0,
+		Low,
+		Medium,
+		High
+	};
+
+	// Walks where a script sends it (NavigateTo) over the scene's navigation meshes, around walls and other agents: through its
+	// CharacterController when it has one, otherwise by moving the entity. Ranges are checked by ValidateNavAgent
+	// (Navigation/NavigationSystem.h).
+	struct NavAgentComponent
+	{
+		static constexpr float MaxSpeed = 1000.0f;
+		static constexpr float MaxAcceleration = 10000.0f;
+		static constexpr float MaxTurnSpeed = 36000.0f;
+		static constexpr float MaxStoppingDistance = 1000.0f;
+		static constexpr float MaxBaseOffset = 100.0f;
+
+		// Off: it neither moves nor is avoided.
+		bool Enabled = true;
+		// Meters per second, and per second squared.
+		float Speed = 3.5f;
+		float Acceleration = 12.0f;
+		// Degrees per second the entity's forward (-Z) turns towards where it walks; 0 leaves its rotation alone.
+		float TurnSpeed = 360.0f;
+		// It has arrived this close to its destination.
+		float StoppingDistance = 0.1f;
+		// What other agents keep clear of. The distance to walls is the NavMesh's AgentRadius.
+		float Radius = 0.5f;
+		float Height = 2.0f;
+		// How far the entity's origin is above its feet: 1 for a two meter capsule whose origin is in its middle.
+		float BaseOffset = 0.0f;
+		// How carefully it plans around other agents. Off still keeps agents from standing in each other.
+		NavAvoidance Avoidance = NavAvoidance::Medium;
+	};
+
 	template<typename... Component>
 	struct ComponentGroup
 	{
@@ -1656,6 +1723,8 @@ namespace Suevite {
 		UINavigationComponent,
 		UIFocusRingComponent,
 		PrefabComponent,
-		NetworkedComponent>;
+		NetworkedComponent,
+		NavMeshComponent,
+		NavAgentComponent>;
 
 }

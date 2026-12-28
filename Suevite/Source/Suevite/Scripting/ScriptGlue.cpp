@@ -10,6 +10,7 @@
 #include "Suevite/Core/Input.h"
 #include "Suevite/Core/InputActions.h"
 #include "Suevite/Core/Log.h"
+#include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Network/NetworkSystem.h"
 #include "Suevite/Particles/ParticleSystem.h"
 #include "Suevite/Physics/PhysicsWorld.h"
@@ -438,6 +439,50 @@ namespace Suevite {
 			if (!physics)
 				throw std::runtime_error("physics is not running");
 			return *physics;
+		}
+
+		NavigationSystem& RequireNavigation(ScriptContext& context)
+		{
+			NavigationSystem* navigation = RequireScene(context).GetNavigationSystem();
+			if (!navigation)
+				throw std::runtime_error("navigation is not running");
+			return *navigation;
+		}
+
+		sol::table MakePoints(sol::state_view lua, const std::vector<glm::vec3>& points)
+		{
+			sol::table result = lua.create_table();
+			for (const glm::vec3& point : points)
+				result.add(point);
+			return result;
+		}
+
+		struct NavigationOptions
+		{
+			float MaxDistance = NavMeshSet::DefaultReach;
+			float AgentRadius = 0.0f;
+		};
+
+		// The optional last argument of Navigation's queries: { MaxDistance = number, AgentRadius = number }, as strict as
+		// ParseQueryOptions.
+		NavigationOptions ParseNavigationOptions(const sol::object& options)
+		{
+			NavigationOptions result;
+			if (IsNil(options))
+				return result;
+			if (options.get_type() != sol::type::table)
+				throw std::runtime_error("navigation options must be a table");
+			for (const auto& [key, value] : options.as<sol::table>())
+			{
+				const std::string name = key.get_type() == sol::type::string ? key.as<std::string>() : std::string();
+				if (name != "MaxDistance" && name != "AgentRadius")
+					throw std::runtime_error("unknown navigation option '" + name + "' (valid: MaxDistance, AgentRadius)");
+				const float number = value.get_type() == sol::type::number ? value.as<float>() : -1.0f;
+				if (!std::isfinite(number) || number < 0.0f)
+					throw std::runtime_error("navigation option '" + name + "' must be a number of at least 0");
+				(name == "MaxDistance" ? result.MaxDistance : result.AgentRadius) = number;
+			}
+			return result;
 		}
 
 		struct QueryOptions
@@ -948,6 +993,25 @@ namespace Suevite {
 				if (!system->Control(entity, action, OptionalNumber(time, "ControlPropertyAnimation: time", 0.0f), error))
 					throw std::runtime_error(error);
 				return true;
+			};
+			entityType["NavigateTo"] = [&context](const ScriptEntity& self, const glm::vec3& destination) {
+				const Entity entity = RequireEntityWith<NavAgentComponent>(self, "NavigateTo", "NavAgent");
+				RequireFiniteVector("NavigateTo", "destination", destination);
+				RequireNavigation(context).SetDestination(entity, destination);
+			};
+			entityType["StopNavigation"] = [&context](const ScriptEntity& self) {
+				RequireNavigation(context).Stop(RequireEntityWith<NavAgentComponent>(self, "StopNavigation", "NavAgent"));
+			};
+			entityType["GetNavigationStatus"] = [&context](const ScriptEntity& self, sol::this_state state) {
+				const NavigationSystem::Status status = RequireNavigation(context).GetStatus(RequireEntityWith<NavAgentComponent>(self, "GetNavigationStatus", "NavAgent"));
+				sol::table result = sol::state_view(state).create_table();
+				result["State"] = GetNavAgentStateName(status.State);
+				if (status.Destination)
+					result["Destination"] = *status.Destination;
+				result["Velocity"] = status.Velocity;
+				result["RemainingDistance"] = status.RemainingDistance;
+				result["Path"] = MakePoints(state, status.Path);
+				return result;
 			};
 			entityType["SetAnimationTrigger"] = [&context](const ScriptEntity& self, const std::string& name) {
 				return RequireAnimations(context).SetTrigger(RequireAnimator(self, "SetAnimationTrigger"), name);
@@ -1891,6 +1955,67 @@ namespace Suevite {
 			return std::make_tuple(true, sol::make_object(lua, sol::lua_nil));
 		}
 
+		void RegisterNavigation(sol::state& lua, ScriptContext& context)
+		{
+			sol::table navigation = lua.create_named_table("Navigation");
+			navigation["FindPath"] = [&context](sol::this_state state, const glm::vec3& from, const glm::vec3& to, const sol::object& options) -> sol::object {
+				RequireFiniteVector("Navigation.FindPath", "from", from);
+				RequireFiniteVector("Navigation.FindPath", "to", to);
+				const NavigationOptions query = ParseNavigationOptions(options);
+				const auto path = RequireNavigation(context).GetMeshes().FindPath(from, to, query.MaxDistance, query.AgentRadius);
+				if (!path)
+					return sol::lua_nil;
+				sol::table result = sol::state_view(state).create_table();
+				result["Points"] = MakePoints(state, path->Points);
+				result["Complete"] = path->Complete;
+				result["Length"] = path->Length;
+				return result;
+			};
+			navigation["FindNearest"] = [&context](const glm::vec3& position, const sol::object& options) {
+				RequireFiniteVector("Navigation.FindNearest", "position", position);
+				const NavigationOptions query = ParseNavigationOptions(options);
+				const auto place = RequireNavigation(context).GetMeshes().FindNearest(position, query.MaxDistance, query.AgentRadius);
+				return place ? sol::optional<glm::vec3>(place->Position) : sol::optional<glm::vec3>();
+			};
+			navigation["Raycast"] = [&context](sol::this_state state, const glm::vec3& from, const glm::vec3& to, const sol::object& options) -> sol::object {
+				RequireFiniteVector("Navigation.Raycast", "from", from);
+				RequireFiniteVector("Navigation.Raycast", "to", to);
+				const NavigationOptions query = ParseNavigationOptions(options);
+				const auto hit = RequireNavigation(context).GetMeshes().Raycast(from, to, query.MaxDistance, query.AgentRadius);
+				if (!hit)
+					return sol::lua_nil;
+				sol::table result = sol::state_view(state).create_table();
+				result["Hit"] = hit->Hit;
+				result["Point"] = hit->Position;
+				result["Normal"] = hit->Normal;
+				return result;
+			};
+			navigation["RandomPoint"] = [&context](const sol::object& center, const sol::object& radius) {
+				const NavMeshSet& meshes = RequireNavigation(context).GetMeshes();
+				std::optional<glm::vec3> point;
+				if (IsNil(center) && IsNil(radius))
+					point = meshes.GetRandomPoint(context.Rng);
+				else
+				{
+					if (!center.is<glm::vec3>())
+						throw std::runtime_error("Navigation.RandomPoint: center must be a Vec3");
+					const float distance = OptionalNumber(radius, "Navigation.RandomPoint: radius", 0.0f);
+					RequireFiniteVector("Navigation.RandomPoint", "center", center.as<glm::vec3>());
+					RequirePositive("Navigation.RandomPoint", "radius", distance);
+					point = meshes.GetRandomPoint(center.as<glm::vec3>(), distance, context.Rng);
+				}
+				return point ? sol::optional<glm::vec3>(*point) : sol::optional<glm::vec3>();
+			};
+			navigation["Bake"] = [&context](sol::this_state state, const ScriptEntity& self) -> std::tuple<bool, sol::object> {
+				const Entity entity = RequireEntityWith<NavMeshComponent>(self, "Navigation.Bake", "NavMesh");
+				std::string error;
+				if (!RequireNavigation(context).Bake(entity, error))
+					return { false, sol::make_object(state, error) };
+				return { true, sol::make_object(state, sol::lua_nil) };
+			};
+			navigation["Draw"] = [&context]() { RequireNavigation(context).DrawDebug(); };
+		}
+
 		void RegisterNetwork(sol::state& lua, ScriptContext& context)
 		{
 			sol::table network = lua.create_named_table("Network");
@@ -2058,6 +2183,7 @@ namespace Suevite {
 		RegisterGraphics(lua, context);
 		RegisterSystems(lua, context);
 		RegisterGameplay(lua, context);
+		RegisterNavigation(lua, context);
 		RegisterNetwork(lua, context);
 	}
 

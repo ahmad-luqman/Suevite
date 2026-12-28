@@ -131,6 +131,10 @@
 			"Material": { "AlbedoMap": "Assets/Textures/Checker.png", "NormalMap": "Assets/Textures/FlatNormal.png", "Roughness": 0.7 },
 			"RigidBody": { "Type": "Dynamic", "Mass": 2, "GravityFactor": 0, "LinearDamping": 0, "AngularDamping": 0 },
 			"BoxCollider": {} } },
+		{ "ID": 940, "Name": "NavFloor", "Components": { "Transform": { "Translation": [2000, -0.5, 0] }, "RigidBody": {}, "BoxCollider": { "HalfExtents": [6, 0.5, 6] } } },
+		{ "ID": 941, "Name": "NavWall", "Components": { "Transform": { "Translation": [1999, 1, 0] }, "RigidBody": {}, "BoxCollider": { "HalfExtents": [5, 1, 0.25] } } },
+		{ "ID": 942, "Name": "NavMeshProbe", "Components": { "Transform": { "Translation": [2000, 1, 0] }, "NavMesh": { "Size": [12, 4, 12] } } },
+		{ "ID": 943, "Name": "NavWalker", "Components": { "Transform": { "Translation": [2002, 0, 2] }, "NavAgent": { "Speed": 10, "Acceleration": 40 } } },
 		{ "ID": 14, "Name": "Turntable", "Components": {
 			"Transform": { "Translation": [6, 0.25, -4], "Scale": [3, 0.5, 3] },
 			"Mesh": { "Mesh": "builtin://Cylinder" },

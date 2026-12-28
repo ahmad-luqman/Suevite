@@ -456,6 +456,24 @@ function Entity:GetAnimationClips() end
 ---@return boolean
 function Entity:SetAnimationParameter(name, value) end
 
+---Sends the NavAgent there over the navigation meshes. The way is found in the next update; a new destination every frame,
+---as in a chase, is fine, and an agent that arrived stays so while it is within StoppingDistance.
+---@param destination Vec3
+function Entity:NavigateTo(destination) end
+
+---Ends the NavAgent's walk where it is.
+function Entity:StopNavigation() end
+
+---@class NavigationStatus
+---@field State "Idle"|"Moving"|"Arrived"|"Blocked" Blocked: no way there; it went as near as it could
+---@field Destination? Vec3
+---@field Velocity Vec3
+---@field RemainingDistance number Along the way; 0 when not moving
+---@field Path Vec3[] The way ahead; empty when not moving
+
+---@return NavigationStatus
+function Entity:GetNavigationStatus() end
+
 ---Latches a declared trigger on every graph declaring it (OwnParameters layers aside) until a successful transition consumes it; false for an unknown/wrong-type parameter or inactive graph.
 ---@param name string
 ---@return boolean
@@ -917,6 +935,60 @@ function Input.GetGamepadAxis(index, axis) end
 ---@field Point Vec3
 ---@field Normal Vec3
 ---@field Distance number
+
+---Options of the Navigation queries (all optional; unknown keys are errors).
+---@class NavigationOptions
+---@field MaxDistance? number How far places may be from the mesh, in meters (default 5)
+---@field AgentRadius? number Prefer meshes for agents at least this large (default 0)
+
+---Ways over the scene's baked NavMeshes (Docs/Navigation.md).
+---@class Navigation
+Navigation = {}
+
+---@class NavigationPath
+---@field Points Vec3[] The start, the corners around walls, and the end
+---@field Complete boolean False when it only leads as near as one can get
+---@field Length number
+
+---The way from one place to another; nil when either is off the mesh.
+---@param from Vec3
+---@param to Vec3
+---@param options? NavigationOptions
+---@return NavigationPath?
+function Navigation.FindPath(from, to, options) end
+
+---The nearest ground that agents reach, or nil.
+---@param position Vec3
+---@param options? NavigationOptions
+---@return Vec3?
+function Navigation.FindNearest(position, options) end
+
+---@class NavigationHit
+---@field Hit boolean Whether a wall or an edge is in between
+---@field Point Vec3 Where it is, or the end
+---@field Normal Vec3 Of the wall, level
+
+---Whether one can walk straight there, whatever the height; nil when `from` is off the mesh.
+---@param from Vec3
+---@param to Vec3
+---@param options? NavigationOptions
+---@return NavigationHit?
+function Navigation.Raycast(from, to, options) end
+
+---A random place on the meshes, or within `radius` of `center` with a way there. Nil without a mesh there.
+---@param center? Vec3
+---@param radius? number
+---@return Vec3?
+function Navigation.RandomPoint(center, radius) end
+
+---Bakes an entity's NavMesh from the static colliders as they are now and uses it until the scene ends. The game waits.
+---@param entity Entity
+---@return boolean ok
+---@return string? reason
+function Navigation.Bake(entity) end
+
+---Draws the meshes and the agents' ways this frame.
+function Navigation.Draw() end
 
 ---Options of the Physics queries (all optional; unknown keys are errors).
 ---@class PhysicsQueryOptions
@@ -1662,6 +1734,8 @@ function SueviteScript:StopAllCoroutines() end
 ---| "Fog"
 ---| "IrradianceVolume"
 ---| "ReflectionProbe"
+---| "NavMesh"
+---| "NavAgent"
 
 ---Tag data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
 ---@class TagComponent
@@ -2198,6 +2272,30 @@ function SueviteScript:StopAllCoroutines() end
 ---@field BlendDistance number
 ---@field Cubemap string
 
+---NavMesh data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class NavMeshComponent
+---@field Enabled boolean
+---@field Size number[]
+---@field AgentRadius number
+---@field AgentHeight number
+---@field MaxSlope number
+---@field StepHeight number
+---@field CellSize number
+---@field Layer string
+---@field Mesh string
+
+---NavAgent data as Entity:GetComponent returns it and SetComponent/AddComponent accept it.
+---@class NavAgentComponent
+---@field Enabled boolean
+---@field Speed number
+---@field Acceleration number
+---@field TurnSpeed number
+---@field StoppingDistance number
+---@field Radius number
+---@field Height number
+---@field BaseOffset number
+---@field Avoidance "Off"|"Low"|"Medium"|"High"
+
 ---An element of a component list field.
 ---@class AnimationEvent
 ---@field Clip string
@@ -2401,5 +2499,7 @@ function SueviteScript:StopAllCoroutines() end
 ---@overload fun(self: Entity, name: "Fog"): FogComponent?
 ---@overload fun(self: Entity, name: "IrradianceVolume"): IrradianceVolumeComponent?
 ---@overload fun(self: Entity, name: "ReflectionProbe"): ReflectionProbeComponent?
+---@overload fun(self: Entity, name: "NavMesh"): NavMeshComponent?
+---@overload fun(self: Entity, name: "NavAgent"): NavAgentComponent?
 function Entity:GetComponent(name) end
 -- END GENERATED: components

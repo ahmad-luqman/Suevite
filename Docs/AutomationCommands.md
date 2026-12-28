@@ -2584,6 +2584,151 @@ Returns logical retained CPU asset payload bytes, requested GPU buffer bytes, th
 
 </details>
 
+## navigation
+
+### `navigation.bake`
+
+Finds where agents can walk on the static colliders (RigidBody of Type Static) in the box of every enabled NavMesh of the edit scene, or of one. Writes a .bnavmesh file per NavMesh into '<scene>_Navigation/' beside the scene and points each Mesh at its file; save the scene to keep that. Colliders that change later need another bake: navigation.info tells. Needs no GPU.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `entity` | ID or name of one NavMesh, enabled or not (default: every enabled one) |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "entity": {
+      "anyOf": [
+        {
+          "anyOf": [
+            {
+              "description": "",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "description": "",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "description": "ID or name of one NavMesh, enabled or not (default: every enabled one)"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "ID or name of one NavMesh, enabled or not (default: every enabled one)"
+    }
+  },
+  "required": [],
+  "type": "object"
+}
+```
+
+</details>
+
+### `navigation.info`
+
+Lists the current scene's NavMeshes with what is baked for them: path, polygons, area in square meters, and problem (null, or why it is not right: not baked, or its box, agents or the static colliders in it changed since). While the game runs, also its NavAgents: state (Idle, Moving, Arrived or Blocked), position, destination, velocity and remainingDistance.
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {},
+  "required": [],
+  "type": "object"
+}
+```
+
+</details>
+
+### `navigation.path`
+
+Finds the way from one place to another over the current scene's baked navigation meshes. 'points' are the corners around walls, both ends included; 'complete' is false when there is no way all along, and the points then lead as near as one can get. Fails when either end is farther than maxDistance from the mesh.
+
+| Parameter | Type / description |
+|-----------|--------------------|
+| `agentRadius` | number, prefer meshes for agents at least this large (default 0) |
+| `from` | [x, y, z] |
+| `maxDistance` | number, how far the ends may be from ground that agents reach (default 5) |
+| `to` | [x, y, z] |
+
+<details><summary>Parameter JSON Schema</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "agentRadius": {
+      "anyOf": [
+        {
+          "description": "number, prefer meshes for agents at least this large (default 0)",
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "number, prefer meshes for agents at least this large (default 0)"
+    },
+    "from": {
+      "description": "[x, y, z]",
+      "items": {
+        "description": "",
+        "maximum": 3.4028234663852886e+38,
+        "minimum": -3.4028234663852886e+38,
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "maxDistance": {
+      "anyOf": [
+        {
+          "description": "number, how far the ends may be from ground that agents reach (default 5)",
+          "maximum": 1000.0,
+          "minimum": 0.01,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "number, how far the ends may be from ground that agents reach (default 5)"
+    },
+    "to": {
+      "description": "[x, y, z]",
+      "items": {
+        "description": "",
+        "maximum": 3.4028234663852886e+38,
+        "minimum": -3.4028234663852886e+38,
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    }
+  },
+  "required": [
+    "from",
+    "to"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
 ## net
 
 ### `net.command`

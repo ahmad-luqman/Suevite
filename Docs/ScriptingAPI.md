@@ -813,6 +813,18 @@ end
   character, which keeps its velocity and ground. Out-of-range values are
   clamped with one warning; `SlopeLimit` is at least 1 degree.
 
+## Navigation
+
+A `NavAgent` walks around walls and other agents on a baked `NavMesh` ([Navigation.md](Navigation.md)):
+
+- `entity:NavigateTo(position)`, `entity:StopNavigation()` and `entity:GetNavigationStatus()` → `{ State, Destination, Velocity,
+  RemainingDistance, Path }`, with `State` one of `Idle`, `Moving`, `Arrived` and `Blocked`. They need a `NavAgent`.
+- `Navigation.FindPath(from, to, options)` → `{ Points, Complete, Length }`, `Navigation.FindNearest(position, options)` → a place,
+  `Navigation.Raycast(from, to, options)` → `{ Hit, Point, Normal }`: nil when a place is off the mesh. `options` is `{ MaxDistance = 5, AgentRadius = 0 }`.
+- `Navigation.RandomPoint()`, `Navigation.RandomPoint(center, radius)` → a place, or nil.
+- `Navigation.Bake(entity)` → `true`, or `false` and the reason: bakes a `NavMesh` for a level that scripts built.
+- `Navigation.Draw()` draws meshes and ways this frame.
+
 ## Particles
 
 A `ParticleEmitter` component emits camera-facing billboards while the scene plays (and while the editor

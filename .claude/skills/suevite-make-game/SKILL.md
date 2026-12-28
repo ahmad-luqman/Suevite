@@ -64,6 +64,8 @@ broken version leaves the old one running). Typical patterns:
 - Interiors: put an `IrradianceVolume` and, for shiny things, a `ReflectionProbe` with its box at the walls over each room and run `lighting.bake` once the level and its lights are done (again after
   changes; Docs/Rendering.md), or the sky lights rooms evenly through their walls.
   Wet or polished floors: `PostProcess.SSREnabled`.
+- Enemies and companions that must find a way: a `NavMesh` over the level (`navigation.bake`, again after moving walls), a `NavAgent` beside their
+  `CharacterController`, and `entity:NavigateTo(target)` (Docs/Navigation.md). Check ways with `navigation.path`.
 - Physics games: `RigidBody` (`Dynamic`/`Static`/`Kinematic`, `IsTrigger`) + a collider; react in
   `OnCollisionBegin`/`OnTriggerEnter`. Give walking characters (platformers, first-person) a
   `CapsuleCollider` + `CharacterController` (no RigidBody) and call `self.Entity:Move(velocity)` every

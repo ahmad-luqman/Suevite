@@ -4,6 +4,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
+#include "Suevite/Asset/NavMeshData.h"
 #include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/SurfaceShader.h"
@@ -27,9 +28,12 @@
 #include "Suevite/Core/Log.h"
 #include "Suevite/Core/MemoryTracker.h"
 #include "Suevite/Core/PackArchive.h"
+#include "Suevite/Navigation/NavMeshBaker.h"
+#include "Suevite/Navigation/NavigationSystem.h"
 #include "Suevite/Network/NetworkSystem.h"
 #include "Suevite/Network/SimulatedNetwork.h"
 #include "Suevite/Physics/PhysicsWorld.h"
+#include "Suevite/Physics/StaticPhysicsShapes.h"
 #include "Suevite/Project/Exporter.h"
 #include "Suevite/Project/Packaging.h"
 #include "Suevite/Project/Project.h"
@@ -3291,13 +3295,13 @@ namespace Suevite {
 				CommandPolicy::Normal, { "actual", "diff" });
 		}
 
-		// --- Baked light ---------------------------------------------------------------------------
+		// --- Baked light and navigation ------------------------------------------------------------
 
-		// A folder per scene and a file per volume or probe, named by its ID: names repeat, and a copy of a scene bakes its own files.
-		std::string GetBakePath(const std::string& scenePath, UUID entity, std::string_view extension)
+		// A folder per scene and kind, and a file per volume, probe or mesh, named by its ID: names repeat, and a copy of a scene bakes its own files.
+		std::string GetBakePath(const std::string& scenePath, UUID entity, std::string_view extension, std::string_view kind = "Lighting")
 		{
 			const std::string base = scenePath.substr(0, scenePath.rfind('.'));
-			return fmt::format("{}_Lighting/{}{}", base, static_cast<uint64_t>(entity), extension);
+			return fmt::format("{}_{}/{}{}", base, kind, static_cast<uint64_t>(entity), extension);
 		}
 
 		json DescribeBake(const IrradianceProbes& probes)
@@ -3310,11 +3314,16 @@ namespace Suevite {
 			return { { "insideShare", cubemap.InsideShare }, { "insideGeometry", cubemap.IsInsideGeometry() } };
 		}
 
+		json DescribeBake(const NavMeshData& mesh)
+		{
+			return { { "polygons", mesh.GetPolygonCount() }, { "tiles", mesh.Tiles.size() }, { "area", mesh.GetArea() } };
+		}
+
 		template<typename Baked>
-		void WriteBake(AutomationSession& session, UUID entity, const Baked& baked)
+		void WriteBake(AutomationSession& session, UUID entity, const Baked& baked, std::string_view kind = "Lighting")
 		{
 			const std::vector<uint8_t> data = baked.Serialize();
-			const std::string path = GetBakePath(session.GetScenePath(), entity, Baked::Extension);
+			const std::string path = GetBakePath(session.GetScenePath(), entity, Baked::Extension, kind);
 			std::string error;
 			if (!FileSystem::WriteBinaryFile(Project::ResolvePath(path), data.data(), data.size(), error))
 				throw CommandError(fmt::format("cannot write '{}': {}", path, error));
@@ -3322,9 +3331,9 @@ namespace Suevite {
 
 		// Points the component at the file WriteBake wrote and describes that.
 		template<typename Component, typename Baked>
-		json AssignBake(AutomationSession& session, UUID id, const Baked& baked, std::string Component::* file)
+		json AssignBake(AutomationSession& session, UUID id, const Baked& baked, std::string Component::* file, std::string_view kind = "Lighting")
 		{
-			const std::string path = GetBakePath(session.GetScenePath(), id, Baked::Extension);
+			const std::string path = GetBakePath(session.GetScenePath(), id, Baked::Extension, kind);
 			session.OnFileWritten(path);
 			Entity entity = session.GetEditScene()->GetEntityByUUID(id);
 			auto& component = entity.GetComponent<Component>();
@@ -3406,6 +3415,114 @@ namespace Suevite {
 					{ "volumes", DescribeBakes(scene, &IrradianceVolumeComponent::Probes, &AssetManager::GetIrradianceProbes) },
 					{ "reflectionProbes", DescribeBakes(scene, &ReflectionProbeComponent::Cubemap, &AssetManager::GetReflectionCubemap) },
 				};
+			});
+		}
+
+		json PointToJson(const glm::vec3& point)
+		{
+			return { point.x, point.y, point.z };
+		}
+
+		void RegisterNavigation(CommandRegistry& registry)
+		{
+			constexpr const char* Folder = "Navigation";
+			Add(registry, "navigation.bake", "Finds where agents can walk on the static colliders (RigidBody of Type Static) in the box of every enabled NavMesh of the edit scene, or of one. Writes a .bnavmesh file per NavMesh into '<scene>_Navigation/' beside the scene and points each Mesh at its file; save the scene to keep that. Colliders that change later need another bake: navigation.info tells. Needs no GPU.", Schema::Object({ { "entity", Schema::Nullable(Schema::Entity("ID or name of one NavMesh, enabled or not (default: every enabled one)")) } }), [](AutomationSession& session, const json& params) {
+				const auto project = RequireProject();
+				if (session.IsPlaying())
+					throw CommandError("stop Play or Simulate before baking navigation: it is baked for the edit scene");
+				if (session.IsEditingPrefab())
+					throw CommandError("close the open prefab before baking navigation: it is baked for the scene around a NavMesh");
+				if (session.GetScenePath().empty())
+					throw CommandError("save the scene first (scene.save): the baked files go beside it");
+				RequireAssetsPath(*project, session.GetScenePath(), "baked navigation");
+				Scene& scene = *session.GetEditScene();
+				std::vector<BakedNavMesh> meshes;
+				std::string error;
+				if (params.contains("entity") && !params["entity"].is_null())
+				{
+					const Entity entity = RequireEntity(session, params);
+					if (!entity.HasComponent<NavMeshComponent>())
+						throw CommandError("'" + entity.GetName() + "' has no NavMesh");
+					if (auto mesh = BakeNavMesh(scene, entity, error))
+						meshes.push_back({ entity.GetUUID(), std::move(mesh) });
+				}
+				else if (auto baked = BakeNavMeshes(scene, error))
+					meshes = std::move(*baked);
+				if (meshes.empty())
+					throw CommandError("cannot bake navigation: " + error);
+				// Every file before any component, so that a failure leaves the scene as it was.
+				for (const BakedNavMesh& mesh : meshes)
+					WriteBake(session, mesh.Entity, *mesh.Mesh, Folder);
+				json described = json::array();
+				for (const BakedNavMesh& mesh : meshes)
+					described.push_back(AssignBake(session, mesh.Entity, *mesh.Mesh, &NavMeshComponent::Mesh, Folder));
+				return json{ { "meshes", std::move(described) } };
+			});
+
+			Add(registry, "navigation.info", "Lists the current scene's NavMeshes with what is baked for them: path, polygons, area in square meters, and problem (null, or why it is not right: not baked, or its box, agents or the static colliders in it changed since). While the game runs, also its NavAgents: state (Idle, Moving, Arrived or Blocked), position, destination, velocity and remainingDistance.", Schema::Object(), [](AutomationSession& session, const json&) {
+				Scene& scene = RequireScene(session);
+				json meshes = json::array(), agents = json::array();
+				std::optional<StaticPhysicsShapes> shapes;
+				NavigationSystem* system = scene.GetNavigationSystem();
+				const NavMeshSet* running = system ? &system->GetMeshes() : nullptr;
+				for (Entity entity : scene.GetAllEntitiesOrdered())
+				{
+					const json summary = { { "entity", static_cast<uint64_t>(entity.GetUUID()) }, { "name", entity.GetName() } };
+					if (const auto* component = entity.TryGetComponent<NavMeshComponent>())
+					{
+						if (!shapes)
+							shapes.emplace(scene);
+						Ref<const NavMeshData> mesh = AssetManager::GetNavMesh(component->Mesh);
+						// A script may have baked another one.
+						if (running)
+							if (const auto used = std::ranges::find(running->GetMeshes(), entity.GetUUID(), &NavMeshSet::Mesh::Entity); used != running->GetMeshes().end())
+								mesh = used->Surface->GetData();
+						std::string problem = DescribeNavMeshProblem(entity, mesh.get(), &*shapes);
+						if (!mesh && !component->Mesh.empty())
+							problem = "has a mesh that cannot be loaded: " + AssetManager::GetError(component->Mesh);
+						json entry = mesh ? DescribeBake(*mesh) : json::object();
+						entry.update(summary);
+						entry.update({ { "enabled", component->Enabled }, { "path", component->Mesh }, { "problem", problem.empty() ? json() : json(problem) } });
+						meshes.push_back(std::move(entry));
+					}
+					if (system && entity.HasComponent<NavAgentComponent>())
+					{
+						const NavigationSystem::Status status = system->GetStatus(entity);
+						const glm::vec3 position(scene.GetWorldTransform(entity)[3]);
+						json entry = summary;
+						entry.update({ { "state", GetNavAgentStateName(status.State) }, { "position", PointToJson(position) }, { "destination", status.Destination ? PointToJson(*status.Destination) : json() }, { "velocity", PointToJson(status.Velocity) }, { "remainingDistance", status.RemainingDistance } });
+						agents.push_back(std::move(entry));
+					}
+				}
+				json result = { { "meshes", std::move(meshes) } };
+				if (system)
+					result["agents"] = std::move(agents);
+				return result;
+			});
+
+			Add(registry, "navigation.path", "Finds the way from one place to another over the current scene's baked navigation meshes. 'points' are the corners around walls, both ends included; 'complete' is false when there is no way all along, and the points then lead as near as one can get. Fails when either end is farther than maxDistance from the mesh.", Schema::Object({ { "from", Schema::Vector("[x, y, z]", 3) }, { "to", Schema::Vector("[x, y, z]", 3) }, { "maxDistance", Schema::Nullable(Schema::Number("number, how far the ends may be from ground that agents reach (default 5)", 0.01, 1000.0)) }, { "agentRadius", Schema::Nullable(Schema::Number("number, prefer meshes for agents at least this large (default 0)", 0.0, 100.0)) } }, { "from", "to" }), [](AutomationSession& session, const json& params) {
+				Scene& scene = RequireScene(session);
+				NavMeshSet own;
+				if (!scene.GetNavigationSystem())
+					own.Refresh(scene);
+				const NavMeshSet& meshes = scene.GetNavigationSystem() ? scene.GetNavigationSystem()->GetMeshes() : own;
+				if (meshes.GetMeshes().empty())
+					throw CommandError("the scene has no enabled, baked NavMesh (navigation.bake)");
+				const auto place = [&](const char* name) {
+					glm::vec3 position;
+					for (glm::length_t axis = 0; axis < 3; axis++)
+						if (!JsonToFloat(params.at(name)[static_cast<size_t>(axis)], position[axis]))
+							throw CommandError(fmt::format("'{}' is out of range", name));
+					return position;
+				};
+				const auto maxDistance = static_cast<float>(OptionalNumber(params, "maxDistance", NavMeshSet::DefaultReach, 0.01, 1000.0));
+				const auto path = meshes.FindPath(place("from"), place("to"), maxDistance, static_cast<float>(OptionalNumber(params, "agentRadius", 0.0, 0.0, 100.0)));
+				if (!path)
+					throw CommandError(fmt::format("'from' or 'to' is more than {} m from ground that agents reach, or they are on two meshes", maxDistance));
+				json points = json::array();
+				for (const glm::vec3& point : path->Points)
+					points.push_back(PointToJson(point));
+				return json{ { "points", std::move(points) }, { "complete", path->Complete }, { "length", path->Length } };
 			});
 		}
 
@@ -3984,6 +4101,7 @@ namespace Suevite {
 		RegisterAnimationAuthoring(registry);
 		RegisterPlay(registry);
 		RegisterLighting(registry);
+		RegisterNavigation(registry);
 		RegisterNetwork(registry);
 		RegisterAssertions(registry);
 		RegisterEvents(registry);

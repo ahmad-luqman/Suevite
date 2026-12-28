@@ -151,7 +151,7 @@ local function TestEntities(self)
 	ExpectError("SetComponent on missing component", function() probe:SetComponent("Camera", {}) end, "no Camera")
 
 	-- Every component type round-trips through Lua.
-	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "ReflectionProbe", "PostProcess", "RigidBody",
+	for _, name in ipairs({ "Camera", "Mesh", "Animator", "PropertyAnimation", "Material", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "Fog", "IrradianceVolume", "ReflectionProbe", "NavMesh", "NavAgent", "PostProcess", "RigidBody",
 		"BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "Joint", "CharacterController", "AudioSource", "AudioListener", "AudioReverbZone", "ParticleEmitter", "UIRect", "UIImage", "UIText", "UIButton", "UISlider", "UICheckbox", "UITextInput", "UIDropdown", "UIScrollView", "UIPanel", "UINavigation", "UIFocusRing", "Prefab", "BoneAttachment", "InverseKinematics", "SpringBone", "Ragdoll", "Networked" }) do
 		local holder = Scene.CreateEntity("Holder" .. name)
 		Expect("AddComponent " .. name, function() holder:AddComponent(name) end)
@@ -834,6 +834,30 @@ local function TestGraphics()
 	Check("ReflectionProbe settings", not unseen.Enabled and mirror.Enabled and mirror.Size[3] == 8 and mirror.Offset[3] == -2 and mirror.Intensity == 2 and mirror.BlendDistance == 0.5 and mirror.Priority == 2 and mirror.Cubemap == "")
 	ExpectError("ReflectionProbe offset outside", function() reflection:SetComponent("ReflectionProbe", { Offset = { 0, 2, 0 } }) end, "Offset")
 	reflection:SetComponent("ReflectionProbe", unseen)
+	local navMesh = Scene.FindEntityByName("NavMeshProbe")
+	local walker = Scene.FindEntityByName("NavWalker")
+	local settings = navMesh:GetComponent("NavMesh")
+	Check("NavMesh settings", settings.Enabled and settings.Size[1] == 12 and settings.AgentRadius == 0.5 and settings.Layer == "Default" and settings.Mesh == "")
+	ExpectError("NavMesh invalid slope", function() navMesh:SetComponent("NavMesh", { MaxSlope = 90 }) end, "MaxSlope")
+	Check("NavAgent settings", walker:GetComponent("NavAgent").Speed == 10 and walker:GetComponent("NavAgent").Avoidance == "Medium")
+	ExpectError("NavAgent invalid radius", function() walker:SetComponent("NavAgent", { Radius = 0 }) end, "Radius")
+	Check("Navigation without a mesh", Navigation.FindPath(Vec3(2002, 0, 2), Vec3(2002, 0, -2)) == nil and Navigation.RandomPoint() == nil)
+	Check("Navigation.Bake", Navigation.Bake(navMesh))
+	local way = Navigation.FindPath(Vec3(1998, 0, 2), Vec3(1998, 0, -2), { AgentRadius = 0.5 })
+	Check("Navigation.FindPath", way.Complete and #way.Points >= 4 and way.Length > 10)
+	local ground = Navigation.FindNearest(Vec3(2002, 1, 2), { MaxDistance = 2 })
+	Check("Navigation.FindNearest", ground and Near(ground.x, 2002, 0.01) and math.abs(ground.y) < 0.2)
+	local blocked = Navigation.Raycast(Vec3(1998, 0, 2), Vec3(1998, 0, -2))
+	Check("Navigation.Raycast", blocked.Hit and blocked.Point.z > 0.5 and blocked.Normal.z > 0.9)
+	local wander = Navigation.RandomPoint(Vec3(2002, 0, 2), 1)
+	Check("Navigation.RandomPoint", Navigation.RandomPoint() ~= nil and wander and (wander - Vec3(2002, 0, 2)):Length() < 1.1)
+	Navigation.Draw()
+	Check("Entity:GetNavigationStatus idle", walker:GetNavigationStatus().State == "Idle")
+	walker:NavigateTo(Vec3(1998, 0, -2))
+	Check("Entity:NavigateTo", walker:GetNavigationStatus().State == "Moving")
+	walker:StopNavigation()
+	Check("Entity:StopNavigation", walker:GetNavigationStatus().Destination == nil)
+	walker:NavigateTo(Vec3(1998, 0, -2))
 	entity:SetComponent("PostProcess", { SSREnabled = true, SSRMaxDistance = 12, SSRThickness = 0.5, SSRMaxRoughness = 0.25 })
 	local screen = entity:GetComponent("PostProcess")
 	Check("PostProcess reflections", not before.SSREnabled and screen.SSREnabled and screen.SSRMaxDistance == 12 and screen.SSRThickness == 0.5 and screen.SSRMaxRoughness == 0.25)
@@ -1254,6 +1278,9 @@ function Driver:OnUpdate(dt)
 	end
 
 	if frame == 160 then
+		local walker = Scene.FindEntityByName("NavWalker")
+		local status = walker:GetNavigationStatus()
+		Check("NavAgent walks around the wall", status.State == "Arrived" and (walker.WorldPosition - Vec3(1998, 0, -2)):Length() < 0.3)
 		Check("Collision end", (FeatureTestEvents.CollisionEnd or 0) >= 1)
 		-- It left the ground upward, just above where it rested.
 		local parted = FeatureTestEvents.CollisionEndContact

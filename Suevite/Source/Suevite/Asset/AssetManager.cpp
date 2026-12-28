@@ -8,6 +8,7 @@
 #include "Suevite/Asset/IrradianceProbes.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/MeshImporter.h"
+#include "Suevite/Asset/NavMeshData.h"
 #include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Asset/SurfaceShader.h"
 #include "Suevite/Core/Assert.h"
@@ -65,6 +66,7 @@ namespace Suevite {
 		std::unordered_map<std::string, CacheEntry<const AnimationJointMap>> s_JointMaps;
 		std::unordered_map<std::string, CacheEntry<const IrradianceProbes>> s_Probes;
 		std::unordered_map<std::string, CacheEntry<const ReflectionCubemap>> s_Reflections;
+		std::unordered_map<std::string, CacheEntry<const NavMeshData>> s_NavMeshes;
 		// Material files and imported "<model>#material/<n>" materials (the latter alias their published model).
 		std::unordered_map<std::string, CacheEntry<const MaterialData>> s_Materials;
 
@@ -217,7 +219,7 @@ namespace Suevite {
 
 		// The same for a binary file of baked light.
 		template<typename T>
-		Ref<const T> GetBakedLight(std::unordered_map<std::string, CacheEntry<const T>>& cache, const std::string& key, const char* kind)
+		Ref<const T> GetBaked(std::unordered_map<std::string, CacheEntry<const T>>& cache, const std::string& key, const char* kind)
 		{
 			CheckProject();
 			if (key.empty())
@@ -263,12 +265,17 @@ namespace Suevite {
 
 	Ref<const IrradianceProbes> AssetManager::GetIrradianceProbes(const std::string& key)
 	{
-		return GetBakedLight(s_Probes, key, "Light probes");
+		return GetBaked(s_Probes, key, "Light probes");
 	}
 
 	Ref<const ReflectionCubemap> AssetManager::GetReflectionCubemap(const std::string& key)
 	{
-		return GetBakedLight(s_Reflections, key, "Reflection cubemap");
+		return GetBaked(s_Reflections, key, "Reflection cubemap");
+	}
+
+	Ref<const NavMeshData> AssetManager::GetNavMesh(const std::string& key)
+	{
+		return GetBaked(s_NavMeshes, key, "Navigation mesh");
 	}
 
 	Ref<const MaterialData> AssetManager::RequestMaterial(const std::string& key)
@@ -438,6 +445,7 @@ namespace Suevite {
 				s_JointMaps.clear();
 				s_Probes.clear();
 				s_Reflections.clear();
+				s_NavMeshes.clear();
 				s_Materials.clear();
 				s_Shaders.clear();
 				s_Project = project;
@@ -677,6 +685,8 @@ namespace Suevite {
 			return it->second.Error;
 		if (auto it = s_Reflections.find(key); it != s_Reflections.end())
 			return it->second.Error;
+		if (auto it = s_NavMeshes.find(key); it != s_NavMeshes.end())
+			return it->second.Error;
 		if (auto it = s_Materials.find(key); it != s_Materials.end())
 			return it->second.Error;
 		if (auto it = s_Shaders.find(key); it != s_Shaders.end())
@@ -692,6 +702,7 @@ namespace Suevite {
 		s_JointMaps.erase(key);
 		s_Probes.erase(key);
 		s_Reflections.erase(key);
+		s_NavMeshes.erase(key);
 		s_Meshes.erase(key);
 		s_Textures.erase(key);
 		s_Materials.erase(key);
@@ -738,6 +749,7 @@ namespace Suevite {
 		byPath(s_JointMaps);
 		byPath(s_Probes);
 		byPath(s_Reflections);
+		byPath(s_NavMeshes);
 		// What a shader being compiled includes is not known yet.
 		const bool includeChanged = std::ranges::any_of(paths, [](const std::string& path) { return Extension(path) == SurfaceShaderCompiler::IncludeExtension; });
 		for (const auto& [key, entry] : s_Shaders)
@@ -779,6 +791,7 @@ namespace Suevite {
 		s_JointMaps.clear();
 		s_Probes.clear();
 		s_Reflections.clear();
+		s_NavMeshes.clear();
 		s_Meshes.clear();
 		s_Textures.clear();
 		s_Materials.clear();
@@ -842,6 +855,7 @@ namespace Suevite {
 		release(s_JointMaps);
 		release(s_Probes);
 		release(s_Reflections);
+		release(s_NavMeshes);
 		release(s_Materials);
 		release(s_Shaders);
 		std::sort(released.begin(), released.end());
@@ -852,7 +866,7 @@ namespace Suevite {
 	{
 		CheckProject();
 		std::vector<std::string> keys;
-		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Probes.size() + s_Reflections.size() + s_Materials.size() + s_Shaders.size());
+		keys.reserve(s_Meshes.size() + s_Textures.size() + s_Graphs.size() + s_Masks.size() + s_JointMaps.size() + s_Probes.size() + s_Reflections.size() + s_NavMeshes.size() + s_Materials.size() + s_Shaders.size());
 		for (const auto& [key, entry] : s_Meshes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Textures)
@@ -866,6 +880,8 @@ namespace Suevite {
 		for (const auto& [key, entry] : s_Probes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Reflections)
+			keys.push_back(key);
+		for (const auto& [key, entry] : s_NavMeshes)
 			keys.push_back(key);
 		for (const auto& [key, entry] : s_Materials)
 			keys.push_back(key);
@@ -909,6 +925,7 @@ namespace Suevite {
 		m_JointMaps = SortedKeys(s_JointMaps);
 		m_Probes = SortedKeys(s_Probes);
 		m_Reflections = SortedKeys(s_Reflections);
+		m_NavMeshes = SortedKeys(s_NavMeshes);
 		m_Materials = SortedKeys(s_Materials);
 		m_Shaders = SortedKeys(s_Shaders);
 	}
@@ -922,6 +939,7 @@ namespace Suevite {
 		EraseAddedSince(s_JointMaps, m_JointMaps);
 		EraseAddedSince(s_Probes, m_Probes);
 		EraseAddedSince(s_Reflections, m_Reflections);
+		EraseAddedSince(s_NavMeshes, m_NavMeshes);
 		EraseAddedSince(s_Materials, m_Materials);
 		EraseAddedSince(s_Shaders, m_Shaders);
 	}

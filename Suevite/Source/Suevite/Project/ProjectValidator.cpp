@@ -6,6 +6,7 @@
 #include "Suevite/Asset/AssetKey.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Asset/IrradianceProbes.h"
+#include "Suevite/Asset/NavMeshData.h"
 #include "Suevite/Asset/ReflectionCubemap.h"
 #include "Suevite/Asset/MaterialAsset.h"
 #include "Suevite/Asset/SurfaceShader.h"
@@ -14,6 +15,8 @@
 #include "Suevite/Audio/AudioEngine.h"
 #include "Suevite/Core/FileSystem.h"
 #include "Suevite/Core/JsonUtils.h"
+#include "Suevite/Navigation/NavMeshBaker.h"
+#include "Suevite/Physics/StaticPhysicsShapes.h"
 #include "Suevite/Project/Packaging.h"
 #include "Suevite/Project/Project.h"
 #include "Suevite/Project/ProjectValidator.h"
@@ -42,7 +45,7 @@ namespace Suevite {
 	namespace {
 
 		// File types components reference by path. A string ending in one of these is treated as an asset path.
-		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial", ".bshader", std::string(IrradianceProbes::Extension), std::string(ReflectionCubemap::Extension) };
+		const std::set<std::string> s_AssetExtensions = { ".gltf", ".glb", ".ktx2", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".wav", ".mp3", ".ogg", ".opus", ".flac", ".ttf", ".otf", ".lua", ".bscene", ".bprefab", AnimationGraph::Extension, AnimationMask::Extension, AnimationJointMap::Extension, ".bmaterial", ".bshader", std::string(IrradianceProbes::Extension), std::string(ReflectionCubemap::Extension), std::string(NavMeshData::Extension) };
 
 		bool HasAssetExtension(const std::string& value)
 		{
@@ -117,9 +120,11 @@ namespace Suevite {
 				for (const auto& path : files.JointMaps)
 					CheckJsonAsset<AnimationJointMap>(path, "joint map");
 				for (const auto& path : files.Probes)
-					CheckBakedLight<IrradianceProbes>(path, "light probes");
+					CheckBakedFile<IrradianceProbes>(path, "light probes");
 				for (const auto& path : files.Reflections)
-					CheckBakedLight<ReflectionCubemap>(path, "reflection cubemap");
+					CheckBakedFile<ReflectionCubemap>(path, "reflection cubemap");
+				for (const auto& path : files.NavMeshes)
+					CheckBakedFile<NavMeshData>(path, "navigation mesh");
 				for (const auto& [script, file] : m_ReferencedScripts)
 					CheckScriptClass(script, file);
 				return std::move(m_Report);
@@ -225,10 +230,10 @@ namespace Suevite {
 			// The files the validator parses, by type, each list sorted.
 			struct AssetLists
 			{
-				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Probes, Reflections, Shaders, Materials;
+				std::vector<std::filesystem::path> Scenes, Prefabs, Scripts, Graphs, Masks, JointMaps, Probes, Reflections, NavMeshes, Shaders, Materials;
 
 				// Every list, so a new one cannot miss the sort.
-				std::array<std::vector<std::filesystem::path>*, 10> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Probes, &Reflections, &Shaders, &Materials }; }
+				std::array<std::vector<std::filesystem::path>*, 11> All() { return { &Scenes, &Prefabs, &Scripts, &Graphs, &Masks, &JointMaps, &Probes, &Reflections, &NavMeshes, &Shaders, &Materials }; }
 			};
 
 			AssetLists ListAssets()
@@ -271,6 +276,8 @@ namespace Suevite {
 						lists.Probes.push_back(it->path());
 					else if (extension == ReflectionCubemap::Extension)
 						lists.Reflections.push_back(it->path());
+					else if (extension == NavMeshData::Extension)
+						lists.NavMeshes.push_back(it->path());
 					else if (extension == SurfaceShaderCompiler::Extension)
 						lists.Shaders.push_back(it->path());
 					else if (extension == MaterialAsset::Extension)
@@ -400,8 +407,27 @@ namespace Suevite {
 				CheckMaterialParameters(scene, file);
 				CheckBakes<IrradianceVolumeComponent, IrradianceProbes>(scene, file, "IrradianceVolume", &IrradianceVolumeComponent::Probes);
 				CheckBakes<ReflectionProbeComponent, ReflectionCubemap>(scene, file, "ReflectionProbe", &ReflectionProbeComponent::Cubemap);
+				CheckNavMeshes(scene, file);
 				for (const UnknownPhysicsLayerUse& use : FindUnknownPhysicsLayers(scene, m_Project.GetConfig().Physics))
 					m_Report.Add(ValidationSeverity::Warning, file, fmt::format("'{}' uses the undefined physics layer '{}' (it plays on Default)", use.EntityName, use.Layer));
+			}
+
+			void CheckNavMeshes(Scene& scene, const std::string& file)
+			{
+				std::optional<StaticPhysicsShapes> shapes;
+				for (const auto handle : scene.GetAllEntitiesWith<NavMeshComponent>())
+				{
+					const Entity entity(handle, &scene);
+					const auto& component = entity.GetComponent<NavMeshComponent>();
+					const auto mesh = AssetManager::GetNavMesh(component.Mesh);
+					// Files that are missing or damaged are reported on their own.
+					if (!component.Enabled || (!mesh && !component.Mesh.empty()))
+						continue;
+					if (!shapes)
+						shapes.emplace(scene);
+					if (const std::string problem = DescribeNavMeshProblem(entity, mesh.get(), &*shapes); !problem.empty())
+						m_Report.Add(ValidationSeverity::Warning, file, fmt::format("the NavMesh of '{}' {}", entity.GetName(), problem));
+				}
 			}
 
 			// A clip that exists but will not play fails only at runtime, and only in a log line. The decoders decide, not the
@@ -540,7 +566,7 @@ namespace Suevite {
 			}
 
 			template<typename Baked>
-			void CheckBakedLight(const std::filesystem::path& path, const char* what)
+			void CheckBakedFile(const std::filesystem::path& path, const char* what)
 			{
 				std::string error;
 				const auto data = FileSystem::ReadBinaryFile(path, &error);
@@ -706,6 +732,8 @@ namespace Suevite {
 			for (const SpringChain& chain : scene.GetRegistry().get<SpringBoneComponent>(handle).Chains)
 				if (!chain.Layer.empty())
 					check(Entity(handle, &scene), chain.Layer);
+		for (entt::entity handle : scene.GetAllEntitiesWith<NavMeshComponent>())
+			check(Entity(handle, &scene), scene.GetRegistry().get<NavMeshComponent>(handle).Layer);
 		return result;
 	}
 

@@ -124,6 +124,7 @@ namespace Suevite {
 		void DrawPrefabInstance(Entity entity);
 		// The inspector's Bake button and what is wrong with the volume's light.
 		void DrawIrradianceVolume(Entity entity);
+		void DrawNavMeshBake(Entity entity);
 		void DrawReflectionProbe(Entity entity);
 		void DrawBakeLighting();
 		// Runs a GUI command and shows its result's warnings in the status bar.

@@ -213,6 +213,15 @@ FetchContent_Declare(opusfile
 	GIT_TAG 6dfd29e7adb87f2e193575fc3fa88cbf1a0b27df
 	SOURCE_SUBDIR _SueviteNoCMake)
 
+# Navigation meshes: Recast bakes them, Detour finds paths and moves crowds (Navigation). Its CMake project would add a demo,
+# tests and install rules, so the target is defined below.
+FetchContent_Declare(recast
+	SYSTEM
+	GIT_REPOSITORY https://github.com/recastnavigation/recastnavigation.git
+	GIT_TAG v1.6.0
+	GIT_SHALLOW TRUE
+	SOURCE_SUBDIR _SueviteNoCMake)
+
 # Compiles projects' surface shaders (Renderer/ShaderCompiler). The engine's own shaders are compiled at build time by glslc.
 FetchContent_Declare(glslang
 	SYSTEM
@@ -309,7 +318,7 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(VulkanHeaders)
 FetchContent_MakeAvailable(glfw glm nvrhi spdlog entt json jolt sol2 doctest
 	lua imgui imguizmo miniaudio cgltf stb fsr1 meshoptimizer bc7enc basisu zstd enet
-	ogg vorbis opus opusfile glslang)
+	ogg vorbis opus opusfile glslang recast)
 # A universal macOS build (CMAKE_OSX_ARCHITECTURES with arm64 and x86_64) takes Jolt's arm64 branch, which sets no x86
 # flags, so the x86-64 half would get SSE2 only. SSE4.2 and POPCNT are what Jolt's own Xcode builds give it, and every Mac
 # the deployment target allows has them; PUBLIC, since Jolt's headers pick its SIMD paths from them (Core.h).
@@ -370,6 +379,22 @@ target_include_directories(SueviteCgltf SYSTEM INTERFACE "${cgltf_SOURCE_DIR}")
 
 add_library(SueviteStb INTERFACE)
 target_include_directories(SueviteStb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
+
+# Recast and Detour with its crowd. Agents move characters, so floats must round as in the engine itself (see
+# Suevite/CMakeLists.txt): no contraction.
+file(GLOB SUEVITE_RECAST_SOURCES "${recast_SOURCE_DIR}/Recast/Source/*.cpp" "${recast_SOURCE_DIR}/Detour/Source/*.cpp"
+	"${recast_SOURCE_DIR}/DetourCrowd/Source/*.cpp")
+add_library(SueviteRecast STATIC ${SUEVITE_RECAST_SOURCES})
+target_include_directories(SueviteRecast SYSTEM PUBLIC "${recast_SOURCE_DIR}/Recast/Include"
+	"${recast_SOURCE_DIR}/Detour/Include" "${recast_SOURCE_DIR}/DetourCrowd/Include")
+set_target_properties(SueviteRecast PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+	target_compile_options(SueviteRecast PRIVATE /fp:precise /clang:-ffp-contract=off)
+elseif(MSVC)
+	target_compile_options(SueviteRecast PRIVATE /fp:precise)
+else()
+	target_compile_options(SueviteRecast PRIVATE -ffp-contract=off)
+endif()
 
 # ENet (compiled as C). The feature macros are what its CMake project would detect on every supported system: POSIX has
 # all of them (macOS's poll() is skipped by unix.c itself, which uses select() there); Windows uses win32.c, which needs

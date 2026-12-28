@@ -37,6 +37,7 @@ namespace Suevite {
 	class PropertyAnimationSystem;
 	class UIInteraction;
 	class SceneEventListener;
+	class NavigationSystem;
 	class NetworkSystem;
 	class NetTransportFactory;
 
@@ -306,6 +307,8 @@ namespace Suevite {
 		void UpdateAnimationPreview(Timestep ts);
 		// Drops the preview's playback; the next UpdateAnimationPreview starts every previewed Animator afresh.
 		void ResetAnimationPreview();
+		// Null in Edit; owned by the current Play/Simulate session.
+		NavigationSystem* GetNavigationSystem() const { return m_NavigationSystem.get(); }
 		// Null in Edit; clocks belong to the current Play/Simulate session.
 		PropertyAnimationSystem* GetPropertyAnimationSystem() const { return m_PropertyAnimationSystem.get(); }
 		// Session particles, or the isolated edit preview created by UpdateParticlePreview.
@@ -477,6 +480,7 @@ namespace Suevite {
 		Scope<AnimationSystem> m_AnimationPreview;
 		Scope<AnimationSystem> m_AnimationSystem;
 		Scope<PropertyAnimationSystem> m_PropertyAnimationSystem;
+		Scope<NavigationSystem> m_NavigationSystem;
 		Scope<UIInteraction> m_UIInteraction;
 		Scope<NetworkSystem> m_NetworkSystem;
 		// Until the end of the frame: the session RequestNetworkStart attaches, and whether the current one ends (always

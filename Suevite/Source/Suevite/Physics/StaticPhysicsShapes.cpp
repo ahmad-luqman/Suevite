@@ -1,6 +1,7 @@
 #include "Suevite/Physics/StaticPhysicsShapes.h"
 
 #include "Suevite/Asset/AssetManager.h"
+#include "Suevite/Core/Hash.h"
 #include "Suevite/Math/Math.h"
 #include "Suevite/Physics/ColliderShapes.h"
 #include "Suevite/Physics/JoltUtils.h"
@@ -12,10 +13,14 @@
 
 #include <Jolt/Geometry/AABox.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -56,6 +61,40 @@ namespace Suevite {
 		{
 			return current ? std::optional<Component>(*current) : std::nullopt;
 		}
+
+		// What a collider's shape follows from, as numbers: which kind, then sizes and offsets.
+		std::vector<float> DescribeColliders(const BuiltColliders& built)
+		{
+			std::vector<float> values;
+			const auto add = [&](std::initializer_list<float> more) { values.insert(values.end(), more); };
+			if (built.Box)
+				add({ 1.0f, built.Box->HalfExtents.x, built.Box->HalfExtents.y, built.Box->HalfExtents.z, built.Box->Offset.x, built.Box->Offset.y, built.Box->Offset.z });
+			if (built.Sphere)
+				add({ 2.0f, built.Sphere->Radius, built.Sphere->Offset.x, built.Sphere->Offset.y, built.Sphere->Offset.z });
+			if (built.Capsule)
+				add({ 3.0f, built.Capsule->Radius, built.Capsule->HalfHeight, built.Capsule->Offset.x, built.Capsule->Offset.y, built.Capsule->Offset.z });
+			if (built.MeshCollider)
+			{
+				const uint32_t index = built.BorrowedMesh ? built.BorrowedMesh->second : built.MeshCollider->MeshIndex;
+				add({ 4.0f, static_cast<float>(index), built.MeshCollider->Convex ? 1.0f : 0.0f });
+				// Not the mesh's name, which a move changes.
+				if (const Ref<MeshSource> mesh = built.MeshAsset.lock())
+					add({ static_cast<float>(mesh->Vertices.size()), static_cast<float>(mesh->Indices.size()) });
+			}
+			add({ built.Scale.x, built.Scale.y, built.Scale.z });
+			return values;
+		}
+
+		class PointCollector final : public JPH::CollidePointCollector
+		{
+		public:
+			void AddHit(const JPH::CollidePointResult&) override
+			{
+				Hit = true;
+				ForceEarlyOut();
+			}
+			bool Hit = false;
+		};
 	}
 
 	struct StaticPhysicsShapes::Impl
@@ -83,6 +122,56 @@ namespace Suevite {
 		std::map<UUID, Body> Bodies;
 		WarningLog Warnings{ "entity", true };
 	};
+
+	struct StaticGeometry::Impl
+	{
+		struct Solid
+		{
+			JPH::TransformedShape Shape;
+			AABB Bounds;
+		};
+
+		glm::mat4 Frame = glm::mat4(1.0f);
+		std::vector<glm::vec3> Triangles;
+		std::vector<Solid> Solids;
+		uint64_t Hash = 0;
+	};
+
+	StaticGeometry::StaticGeometry()
+		: m_Impl(CreateScope<Impl>())
+	{
+	}
+
+	StaticGeometry::~StaticGeometry() = default;
+	StaticGeometry::StaticGeometry(StaticGeometry&&) noexcept = default;
+	StaticGeometry& StaticGeometry::operator=(StaticGeometry&&) noexcept = default;
+
+	const std::vector<glm::vec3>& StaticGeometry::GetTriangles() const
+	{
+		return m_Impl->Triangles;
+	}
+
+	size_t StaticGeometry::GetSolidCount() const
+	{
+		return m_Impl->Solids.size();
+	}
+
+	const AABB& StaticGeometry::GetSolidBounds(size_t solid) const
+	{
+		return m_Impl->Solids[solid].Bounds;
+	}
+
+	bool StaticGeometry::SolidContains(size_t solid, const glm::vec3& point) const
+	{
+		PointCollector collector;
+		m_Impl->Solids[solid].Shape.CollidePoint(ToJolt(glm::vec3(m_Impl->Frame * glm::vec4(point, 1.0f))), collector);
+		return collector.Hit;
+	}
+
+	uint64_t StaticGeometry::GetHash() const
+	{
+		return m_Impl->Hash;
+	}
 
 	StaticPhysicsShapes::StaticPhysicsShapes(Scene& scene)
 		: m_Impl(CreateScope<Impl>(scene))
@@ -113,7 +202,8 @@ namespace Suevite {
 		{
 			Entity entity(handle, &scene);
 			const auto& rigidBody = entity.GetComponent<RigidBodyComponent>();
-			if (rigidBody.Type != RigidBodyType::Static || rigidBody.IsTrigger || entity.HasComponent<CharacterControllerComponent>())
+			// Scripts bake navigation while they tear a level down and build the next.
+			if (rigidBody.Type != RigidBodyType::Static || rigidBody.IsTrigger || entity.HasComponent<CharacterControllerComponent>() || scene.IsEntityPendingDestruction(entity))
 				continue;
 			const auto* box = entity.TryGetComponent<BoxColliderComponent>();
 			const auto* sphere = entity.TryGetComponent<SphereColliderComponent>();
@@ -209,6 +299,65 @@ namespace Suevite {
 			}
 		}
 		return SortHits(std::move(hits));
+	}
+
+	StaticGeometry StaticPhysicsShapes::CollectGeometry(const glm::mat4& frame, const glm::vec3& halfSize, uint32_t layerMask, bool triangles) const
+	{
+		StaticGeometry geometry;
+		StaticGeometry::Impl& out = *geometry.m_Impl;
+		out.Frame = frame;
+		const glm::mat4 toFrame = glm::inverse(frame);
+		const AABB box{ -halfSize, halfSize };
+		const AABB worldBox = box.Transformed(frame);
+		const JPH::AABox region(ToJolt(worldBox.Min), ToJolt(worldBox.Max));
+		std::vector<int32_t> hashed;
+		for (const auto& [uuid, body] : m_Impl->Bodies)
+		{
+			if (!body.Shape || (layerMask & (1u << body.Layer)) == 0 || !body.Bounds.Overlaps(region))
+				continue;
+			const JPH::AABox& bounds = body.Bounds;
+			if (!AABB{ FromJolt(bounds.mMin), FromJolt(bounds.mMax) }.Transformed(toFrame).Intersects(box))
+				continue;
+			// Coarse steps, which rounding in the last bit practically never crosses.
+			const auto hash = [&](float value, float steps) { hashed.push_back(static_cast<int32_t>(std::lround(std::clamp(value * steps, -2.0e9f, 2.0e9f)))); };
+			for (const float value : DescribeColliders(body.Built))
+				hash(value, 256.0f);
+			const JPH::RMat44 placed = body.Placed.GetWorldTransform();
+			const glm::mat4 local = toFrame * glm::mat4(glm::vec4(FromJolt(placed.GetAxisX()), 0.0f), glm::vec4(FromJolt(placed.GetAxisY()), 0.0f), glm::vec4(FromJolt(placed.GetAxisZ()), 0.0f), glm::vec4(FromJolt(placed.GetTranslation()), 1.0f));
+			for (glm::length_t axis = 0; axis < 3; axis++)
+				for (glm::length_t row = 0; row < 3; row++)
+				{
+					hash(local[axis][row], 256.0f);
+					if (axis == 0)
+						hash(local[3][row], 64.0f);
+				}
+			if (!triangles)
+				continue;
+
+			// The parts of a compound shape, which has no triangles of its own.
+			JPH::AllHitCollisionCollector<JPH::TransformedShapeCollector> parts;
+			body.Placed.CollectTransformedShapes(region, parts);
+			for (const JPH::TransformedShape& part : parts.mHits)
+			{
+				if (part.mShape->GetType() == JPH::EShapeType::Convex)
+				{
+					const JPH::AABox partBounds = part.GetWorldSpaceBounds();
+					out.Solids.push_back({ part, AABB{ FromJolt(partBounds.mMin), FromJolt(partBounds.mMax) }.Transformed(toFrame) });
+				}
+				constexpr int Batch = 256;
+				std::array<JPH::Float3, size_t{ Batch } * 3> corners;
+				JPH::Shape::GetTrianglesContext context;
+				part.GetTrianglesStart(context, region, JPH::RVec3::sZero());
+				while (const int count = part.GetTrianglesNext(context, Batch, corners.data()))
+					for (int corner = 0; corner < count * 3; corner++)
+					{
+						const JPH::Float3& point = corners[static_cast<size_t>(corner)];
+						out.Triangles.emplace_back(toFrame * glm::vec4(point.x, point.y, point.z, 1.0f));
+					}
+			}
+		}
+		out.Hash = HashBytes64(hashed.data(), hashed.size() * sizeof(int32_t));
+		return geometry;
 	}
 
 }
