@@ -427,12 +427,7 @@ namespace Suevite {
 				for (Entity carrier = entity; carrier && carriers.insert(carrier.GetUUID()).second;)
 					carrier = carrier.GetParent();
 		// A timeline may animate other entities, and not the one that holds it.
-		std::unordered_set<UUID> animated;
-		for (Entity entity : entities)
-			if (const auto* animation = entity.TryGetComponent<PropertyAnimationComponent>())
-				for (const PropertyAnimationTrack& track : animation->Tracks)
-					if (Entity target = PropertyAnimation::ResolveTarget(entity, track.Target))
-						animated.insert(target.GetUUID());
+		const std::unordered_set<UUID> animated = PropertyAnimation::CollectTargets(scene);
 		std::vector<UUID> moving;
 		for (Entity entity : entities)
 			if ((IsMoving(entity) || animated.contains(entity.GetUUID())) && !carriers.contains(entity.GetUUID()))

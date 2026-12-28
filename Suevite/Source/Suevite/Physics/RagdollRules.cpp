@@ -42,6 +42,14 @@ namespace Suevite {
 		return *std::ranges::find_if(source.NodeOrder, [&](uint32_t node) { return selected.contains(node); });
 	}
 
+	bool IsRagdollSimulated(const MeshSource& source, const RagdollComponent& component, uint32_t node)
+	{
+		const std::set<uint32_t> selected = SelectRagdollJoints(source, component.RootJoint.empty() ? -1 : FindNode(source, component.RootJoint));
+		if (!selected.contains(node) || node == FindRagdollRoot(source, selected))
+			return false;
+		return std::ranges::none_of(component.Bones, [&](const RagdollBone& bone) { return bone.Kinematic && FindNode(source, bone.Joint) == static_cast<int32_t>(node); });
+	}
+
 	bool RagdollNeedsRebuild(const RagdollComponent& built, const RagdollComponent& current)
 	{
 		RagdollComponent structural = current;
@@ -55,9 +63,18 @@ namespace Suevite {
 		structural.BalanceFrequency = built.BalanceFrequency;
 		structural.BalanceDamping = built.BalanceDamping;
 		structural.BalanceMaxTilt = built.BalanceMaxTilt;
+		structural.StepDistance = built.StepDistance;
+		structural.StepTime = built.StepTime;
+		structural.StepHeight = built.StepHeight;
 		// Bones are matched by position: a list that gained, lost or reordered entries differs anyway.
 		for (size_t i = 0; i < std::min(structural.Bones.size(), built.Bones.size()); i++)
+		{
 			structural.Bones[i].MotorStrength = built.Bones[i].MotorStrength;
+			structural.Bones[i].Foot = built.Bones[i].Foot;
+			// Only a KinematicRoot rig reads it.
+			if (!structural.KinematicRoot && !built.KinematicRoot)
+				structural.Bones[i].Kinematic = built.Bones[i].Kinematic;
+		}
 		return structural != built;
 	}
 
@@ -95,6 +112,10 @@ namespace Suevite {
 			return fmt::format("BalanceDamping must be finite and in 0..{}", RagdollComponent::MaxMotorDamping);
 		if (!range(c.BalanceMaxTilt, 0, RagdollComponent::MaxTiltLimit))
 			return fmt::format("BalanceMaxTilt must be finite and in 0..{} degrees", RagdollComponent::MaxTiltLimit);
+		if (!range(c.StepDistance, 0, RagdollComponent::MaxStepDistance) || !range(c.StepHeight, 0, RagdollComponent::MaxStepDistance))
+			return fmt::format("StepDistance and StepHeight must be finite and in 0..{} m", RagdollComponent::MaxStepDistance);
+		if (!range(c.StepTime, RagdollComponent::MinStepTime, RagdollComponent::MaxStepTime))
+			return fmt::format("StepTime must be finite and in {}..{} seconds", RagdollComponent::MinStepTime, RagdollComponent::MaxStepTime);
 		if (c.Bones.size() > RagdollComponent::MaxBones)
 			return "Bones exceeds MaxBones (" + std::to_string(RagdollComponent::MaxBones) + ")";
 		std::unordered_set<std::string> joints;

@@ -805,7 +805,7 @@ TEST_SUITE("Ragdolls")
 		CHECK(Eval(scene, "return Scene.FindEntityByName('Ragdoll'):IsRagdollActive()") == "false");
 		const auto* info = ComponentRegistry::Find("Ragdoll");
 		REQUIRE(info);
-		CHECK(info->Serialize(rig).size() == 16);
+		CHECK(info->Serialize(rig).size() == 19);
 		CHECK(Eval(scene, "return pcall(function() Scene.FindEntityByName('Ragdoll'):ActivateRagdoll('bad') end)").starts_with("false"));
 		scene.CreateEntity("Plain");
 		CHECK(Eval(scene, "return pcall(function() Scene.FindEntityByName('Plain'):ActivateRagdoll() end)").starts_with("false"));
@@ -1191,7 +1191,7 @@ namespace {
 	// The Biped ragdolled whole on a floor with running motors, at `height`, standing as `rotation` turns it.
 	struct BalancingBiped
 	{
-		explicit BalancingBiped(float balance, float height = 0, const glm::quat& rotation = glm::quat(1, 0, 0, 0), const std::optional<glm::vec3>& gravity = std::nullopt)
+		explicit BalancingBiped(float balance, float height = 0, const glm::quat& rotation = glm::quat(1, 0, 0, 0), const std::optional<glm::vec3>& gravity = std::nullopt, const std::function<void(RagdollComponent&)>& configure = {}, const char* clip = "")
 		{
 			Entity floor = Floor(scene);
 			if (gravity)
@@ -1207,9 +1207,12 @@ namespace {
 			auto& animator = rig.AddComponent<AnimatorComponent>();
 			animator.Mesh = BipedPath().string();
 			animator.PlayOnStart = false;
+			animator.Clip = clip;
 			auto& ragdoll = rig.AddComponent<RagdollComponent>();
 			ragdoll.MotorStrength = 1;
 			ragdoll.BalanceStrength = balance;
+			if (configure)
+				configure(ragdoll);
 			scene.OnSimulationStart();
 			physics = scene.GetPhysicsWorld();
 			scene.GetAnimationSystem()->Update(0);
@@ -2816,5 +2819,334 @@ TEST_SUITE("Ragdolls")
 			CHECK(glm::degrees(2.0f * std::acos(std::min(1.0f, std::abs(error.w)))) < 3.0f);
 		}
 		scene.OnSimulationStop();
+	}
+}
+
+namespace {
+	RagdollBone Follows(const char* joint)
+	{
+		RagdollBone bone;
+		bone.Joint = joint;
+		bone.Kinematic = true;
+		return bone;
+	}
+	// The balancing Biped, with feet that step.
+	struct SteppingBiped : BalancingBiped
+	{
+		explicit SteppingBiped(float distance = 0.12f, const char* clip = "Breathe")
+			: BalancingBiped(1, 0.05f, glm::quat(1, 0, 0, 0), std::nullopt, [distance](RagdollComponent& ragdoll) {
+				for (const char* foot : { "LeftFoot", "RightFoot" })
+				{
+					// The Biped's feet have no toes to take a size from: these reach the floor below the ankles, 0.05 m up, so the
+					// legs are straight where the pose has them.
+					RagdollBone bone;
+					bone.Joint = foot;
+					bone.Foot = true;
+					bone.Radius = 0.05f;
+					bone.Length = 0.1f;
+					ragdoll.Bones.push_back(bone);
+				}
+				ragdoll.StepDistance = distance; }, clip)
+		{
+		}
+		// Runs `frames`, counting the steps begun and how high each foot rose over where it stood.
+		void Watch(int frames)
+		{
+			const float ground = std::min(Bone("LeftFoot").y, Bone("RightFoot").y);
+			for (int i = 0; i < frames; i++)
+			{
+				const bool before = physics->IsRagdollStepping(rig);
+				Run(1);
+				Steps += !before && physics->IsRagdollStepping(rig);
+				Lift = std::max({ Lift, Bone("LeftFoot").y - ground, Bone("RightFoot").y - ground });
+				Lowest = std::min(Lowest, Hips().y);
+				Leaning = std::min(Leaning, Upright());
+			}
+		}
+		// From between the feet to under the hips, across the ground.
+		float Off()
+		{
+			const glm::vec3 off = Hips() - (Bone("LeftFoot") + Bone("RightFoot")) * 0.5f;
+			return glm::length(glm::vec2(off.x, off.z));
+		}
+		int Steps = 0;
+		float Lift = 0, Lowest = 10, Leaning = 1;
+	};
+}
+
+TEST_SUITE("Ragdolls")
+{
+	TEST_CASE("Joints that follow the animation keep to it, with a free spine between them")
+	{
+		ClearAssetCache clear;
+		Scene scene;
+		Floor(scene);
+		Entity rig = scene.CreateEntity("Biped");
+		rig.GetTransform().Translation.y = 1;
+		auto& animator = rig.AddComponent<AnimatorComponent>();
+		animator.Mesh = BipedPath().string();
+		animator.Clip = "Wave";
+		auto& ragdoll = rig.AddComponent<RagdollComponent>();
+		ragdoll.KinematicRoot = true;
+		// The hips and the head and arms follow; the spine and chest hang between, and the legs hang free.
+		ragdoll.Bones = { Follows("Head"), Follows("LeftUpperArm"), Follows("LeftForeArm"), Follows("LeftHand") };
+		scene.OnSimulationStart();
+		PhysicsWorld& physics = *scene.GetPhysicsWorld();
+		scene.GetAnimationSystem()->Update(0);
+		REQUIRE(physics.ActivateRagdoll(rig, { 0, 0, 200 }));
+		const auto source = AssetManager::GetMesh(animator.Mesh);
+		const auto animated = [&](const char* joint) {
+			std::vector<glm::mat4> pose;
+			REQUIRE(scene.GetAnimationSystem()->GetAnimatedPose(rig, *source, pose));
+			return glm::vec3(scene.GetWorldTransform(rig) * pose[Node(*source, joint)][3]);
+		};
+		float bent = 0;
+		for (int i = 0; i < 120; i++)
+		{
+			// The entity walks, and everything that follows goes with it.
+			rig.GetTransform().Translation.x += 1.5f * Step;
+			scene.OnUpdate(Step);
+			for (const char* joint : { "Hips", "Head", "LeftUpperArm", "LeftForeArm", "LeftHand" })
+			{
+				CAPTURE(joint);
+				CHECK(glm::distance(BoneWorld(scene, rig, joint), animated(joint)) < 1e-3f);
+			}
+			bent = std::max(bent, glm::distance(BoneWorld(scene, rig, "Chest"), animated("Chest")));
+		}
+		// What is between them is physical: the impulse moved it, and the joints at both ends kept it near.
+		CHECK(bent > 0.005f);
+		CHECK(bent < 0.3f);
+		CHECK(glm::distance(BoneWorld(scene, rig, "RightHand"), animated("RightHand")) > 0.2f);
+
+		// Their bodies are where the pose has them, too.
+		const auto pose = physics.GetRagdollPose(rig);
+		REQUIRE(pose);
+		for (size_t i = 0; i < pose->Joints.size(); i++)
+		{
+			const std::string& name = source->Nodes[pose->Joints[i].first].Name;
+			CHECK(pose->Kinematic[i] == (name == "Hips" || name == "Head" || name == "LeftUpperArm" || name == "LeftForeArm" || name == "LeftHand"));
+			if (pose->Kinematic[i])
+				CHECK(glm::distance(glm::vec3(scene.GetWorldTransform(rig) * pose->Joints[i].second[3]), animated(name.c_str())) < 0.05f);
+		}
+
+		// Blending back leaves them on the animation at every weight.
+		REQUIRE(physics.RecoverRagdoll(rig, {}, 0.5f));
+		for (int i = 0; i < 40; i++)
+		{
+			scene.OnUpdate(Step);
+			for (const char* joint : { "Head", "LeftHand" })
+				CHECK(glm::distance(BoneWorld(scene, rig, joint), animated(joint)) < 1e-3f);
+		}
+		CHECK_FALSE(physics.HasRagdollPose(rig));
+		CHECK(glm::distance(BoneWorld(scene, rig, "Chest"), animated("Chest")) < 1e-3f);
+		scene.OnSimulationStop();
+	}
+
+	TEST_CASE("Kinematic bones need a KinematicRoot, a rebuild and something left to simulate")
+	{
+		ClearAssetCache clear;
+		RagdollComponent built, edited;
+		built.Bones = edited.Bones = { Follows("Tip") };
+		edited.Bones[0].Kinematic = false;
+		CHECK_FALSE(RagdollNeedsRebuild(built, edited));
+		built.KinematicRoot = edited.KinematicRoot = true;
+		CHECK(RagdollNeedsRebuild(built, edited));
+		edited = built;
+		edited.Bones[0].Foot = true;
+		edited.StepDistance = edited.StepHeight = edited.StepTime = 0.5f;
+		CHECK_FALSE(RagdollNeedsRebuild(built, edited));
+
+		Scene scene;
+		Entity rig = Rig(scene);
+		auto& ragdoll = rig.GetComponent<RagdollComponent>();
+		ragdoll.Bones = { Follows("Tip") };
+		const auto warned = [&](const std::string& text) { return std::ranges::count(GetAnimationWarnings(rig), text); };
+		CHECK(warned("Ragdoll Bones: Kinematic of 'Tip' has no effect without KinematicRoot") == 1);
+		ragdoll.KinematicRoot = true;
+		CHECK(warned("Ragdoll Bones: Kinematic of 'Tip' has no effect without KinematicRoot") == 0);
+		CHECK(warned("Ragdoll KinematicRoot leaves nothing to simulate: every joint is Kinematic") == 1);
+		scene.OnSimulationStart();
+		scene.GetAnimationSystem()->Update(0);
+		const auto since = Log::GetHistory().GetTotalCount();
+		CHECK_FALSE(scene.GetPhysicsWorld()->ActivateRagdoll(rig));
+		CHECK(CountLogMessages(since, "KinematicRoot leaves nothing to simulate: every joint is Kinematic") == 1);
+		// Without the root it is an ordinary rig, whatever its bones say.
+		ragdoll.KinematicRoot = false;
+		REQUIRE(scene.GetPhysicsWorld()->ActivateRagdoll(rig));
+		Simulate(scene, 30);
+		CHECK(BoneWorld(scene, rig, "Tip").y < 4.5f);
+		const auto pose = scene.GetPhysicsWorld()->GetRagdollPose(rig);
+		REQUIRE(pose);
+		CHECK(std::ranges::count(pose->Kinematic, true) == 0);
+		scene.OnSimulationStop();
+	}
+
+	TEST_CASE("A balancing rig steps after a push until its feet are under it again")
+	{
+		ClearAssetCache clear;
+		for (const glm::vec3& push : { glm::vec3(100, 0, 0), glm::vec3(-100, 0, 0), glm::vec3(0, 0, 150), glm::vec3(0, 0, -150), glm::vec3(120, 0, 160) })
+		{
+			CAPTURE(push.x);
+			CAPTURE(push.z);
+			SteppingBiped biped(0.2f);
+			// Left alone it stands still.
+			biped.Watch(120);
+			CHECK(biped.Steps == 0);
+			const glm::vec3 before = biped.Hips();
+			REQUIRE(biped.physics->ActivateRagdoll(biped.rig, push));
+			biped.Watch(180);
+			CHECK(biped.Steps >= 1);
+			CHECK(biped.Steps <= 6);
+			CHECK(biped.Lift > 0.05f);
+			CHECK(biped.Lowest > 0.75f);
+			CHECK(biped.Leaning > 0.8f);
+			// It went along with the push and stands again.
+			CHECK(glm::dot(biped.Hips() - before, glm::normalize(push)) > 0.1f);
+			CHECK(biped.Hips().y > 0.95f);
+			CHECK(biped.Upright() > 0.85f);
+			// StepDistance, and what the hips are off the center of mass.
+			CHECK(biped.Off() < 0.3f);
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+			CHECK(biped.physics->IsRagdollBalanced(biped.rig));
+		}
+		// Without StepDistance its feet never leave the ground.
+		SteppingBiped still(0);
+		still.Watch(60);
+		REQUIRE(still.physics->ActivateRagdoll(still.rig, glm::vec3(0, 0, 150)));
+		still.Watch(120);
+		CHECK(still.Steps == 0);
+		CHECK(still.Lift < 0.04f);
+	}
+
+	TEST_CASE("A step lands on higher ground, and never reaches over a ledge")
+	{
+		ClearAssetCache clear;
+		{
+			SteppingBiped biped(0.2f);
+			biped.Watch(60);
+			Entity ledge = biped.scene.CreateEntity("Ledge");
+			ledge.GetTransform().Translation = { 0, -0.02f, 1.2f };
+			ledge.AddComponent<RigidBodyComponent>();
+			ledge.AddComponent<BoxColliderComponent>().HalfExtents = { 2, 0.1f, 1 };
+			REQUIRE(biped.physics->ActivateRagdoll(biped.rig, glm::vec3(0, 0, 200)));
+			biped.Watch(180);
+			CHECK(biped.Steps >= 1);
+			CHECK(biped.Hips().y > 0.95f);
+			CHECK(biped.physics->IsRagdollBalanced(biped.rig));
+			// A foot stands on it: 0.08 m up, and its joint 0.1 m over that.
+			CHECK(std::max(biped.Bone("LeftFoot").y, biped.Bone("RightFoot").y) > 0.14f);
+		}
+		{
+			SteppingBiped biped(0.2f);
+			biped.Watch(60);
+			// The floor ends just ahead of the feet: whatever becomes of the rig, no step aims past it.
+			Entity floor = biped.scene.FindEntityByName("Floor");
+			floor.GetTransform().Translation.z = -19.85f;
+			biped.Run(1);
+			REQUIRE(biped.physics->ActivateRagdoll(biped.rig, glm::vec3(0, 0, 120)));
+			float ahead = -10;
+			int stepping = 0;
+			for (int i = 0; i < 40; i++)
+			{
+				biped.Watch(1);
+				if (!biped.physics->IsRagdollStepping(biped.rig))
+					continue;
+				stepping++;
+				ahead = std::max({ ahead, biped.Bone("LeftFoot").z, biped.Bone("RightFoot").z });
+			}
+			// It does lift a foot; one that ignored the ledge would carry it to 0.65 m, as it does where the floor goes on.
+			CHECK(stepping > 10);
+			CHECK(ahead < 0.4f);
+		}
+	}
+
+	TEST_CASE("Stepping follows its settings live and ends with what it rests on")
+	{
+		ClearAssetCache clear;
+		SteppingBiped biped(0);
+		biped.Watch(60);
+		const uint64_t builds = biped.physics->GetRagdollBuildCount();
+		auto& ragdoll = biped.rig.GetComponent<RagdollComponent>();
+		const auto pushUntilStepping = [&] {
+			REQUIRE(biped.physics->ActivateRagdoll(biped.rig, glm::vec3(0, 0, 150)));
+			for (int i = 0; i < 60 && !biped.physics->IsRagdollStepping(biped.rig); i++)
+				biped.Run(1);
+			return biped.physics->IsRagdollStepping(biped.rig);
+		};
+		CHECK_FALSE(pushUntilStepping());
+		ragdoll.StepDistance = 0.15f;
+		CHECK(pushUntilStepping());
+
+		// Each of these takes away what a step needs, and it ends at once.
+		SUBCASE("The feet")
+		{
+			ragdoll.Bones[1].Foot = false;
+			const auto since = Log::GetHistory().GetTotalCount();
+			biped.Run(2);
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+			CHECK(CountLogMessages(since, "stepping needs two feet") == 0);
+		}
+		SUBCASE("The distance")
+		{
+			ragdoll.StepDistance = 0;
+			biped.Run(2);
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+		}
+		SUBCASE("The balance")
+		{
+			ragdoll.BalanceStrength = 0;
+			biped.Run(2);
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+		}
+		SUBCASE("The motors")
+		{
+			REQUIRE(biped.physics->SetRagdollMotorStrength(biped.rig, 0, 0));
+			biped.Run(2);
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+		}
+		SUBCASE("The rig")
+		{
+			REQUIRE(biped.physics->RecoverRagdoll(biped.rig, {}, 0));
+			CHECK_FALSE(biped.physics->IsRagdollStepping(biped.rig));
+		}
+		CHECK(biped.physics->GetRagdollBuildCount() == builds);
+	}
+
+	TEST_CASE("Stepping says what it is missing and clamps what it cannot use")
+	{
+		ClearAssetCache clear;
+		SteppingBiped biped(0.2f);
+		auto& ragdoll = biped.rig.GetComponent<RagdollComponent>();
+		const auto warned = [&](const std::string& text) { return std::ranges::count(GetAnimationWarnings(biped.rig), text); };
+		const std::string feet = "Ragdoll StepDistance has no effect: it needs two Bones entries with Foot";
+		const std::string balance = "Ragdoll StepDistance has no effect: only a balancing rig steps, and BalanceStrength is 0";
+		CHECK(warned(feet) == 0);
+		CHECK(warned(balance) == 0);
+		ragdoll.Bones[0].Foot = false;
+		ragdoll.BalanceStrength = 0;
+		CHECK(warned(feet) == 1);
+		CHECK(warned(balance) == 1);
+		ragdoll.Bones[0].Foot = true;
+		ragdoll.BalanceStrength = 1;
+
+		auto since = Log::GetHistory().GetTotalCount();
+		ragdoll.StepDistance = std::numeric_limits<float>::infinity();
+		ragdoll.StepTime = 0;
+		ragdoll.StepHeight = std::numeric_limits<float>::quiet_NaN();
+		biped.Run(3);
+		CHECK(CountLogMessages(since, "StepDistance must be in 0..10; clamping") == 1);
+		CHECK(CountLogMessages(since, "StepTime must be in 0.05..5; clamping") == 1);
+		CHECK(CountLogMessages(since, "StepHeight must be in 0..10; clamping") == 1);
+		CHECK(biped.physics->IsRagdollBalanced(biped.rig));
+
+		const auto* info = ComponentRegistry::Find("Ragdoll");
+		REQUIRE(info);
+		for (const json& invalid : { json{ { "StepDistance", -1 } }, json{ { "StepDistance", 11 } }, json{ { "StepTime", 0 } }, json{ { "StepTime", 6 } }, json{ { "StepHeight", -0.1 } } })
+		{
+			CAPTURE(invalid.dump());
+			std::string error;
+			CHECK_FALSE(info->Deserialize(biped.rig, invalid, error));
+			CHECK_FALSE(error.empty());
+		}
 	}
 }

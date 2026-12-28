@@ -781,6 +781,7 @@ namespace Suevite {
 			r.Field("CollidePhysics", c.CollidePhysics);
 			r.Field("Layer", c.Layer);
 			r.Field("Continuous", c.Continuous);
+			r.Field("WholeBones", c.WholeBones);
 		}
 
 		void Fields(FieldReader& r, SpringChainCollider& c)
@@ -814,6 +815,8 @@ namespace Suevite {
 			r.Field("TwistMin", c.TwistMin);
 			r.Field("TwistMax", c.TwistMax);
 			r.Field("MotorStrength", c.MotorStrength);
+			r.Field("Kinematic", c.Kinematic);
+			r.Field("Foot", c.Foot);
 		}
 		void Fields(FieldReader& r, RagdollComponent& c)
 		{
@@ -833,6 +836,9 @@ namespace Suevite {
 			r.Field("BalanceFrequency", c.BalanceFrequency);
 			r.Field("BalanceDamping", c.BalanceDamping);
 			r.Field("BalanceMaxTilt", c.BalanceMaxTilt);
+			r.Field("StepDistance", c.StepDistance);
+			r.Field("StepTime", c.StepTime);
+			r.Field("StepHeight", c.StepHeight);
 		}
 
 		void Fields(FieldReader& r, MaterialParameterValue& c)
@@ -1551,6 +1557,7 @@ namespace Suevite {
 				{ "CollidePhysics", c.CollidePhysics },
 				{ "Layer", c.Layer },
 				{ "Continuous", c.Continuous },
+				{ "WholeBones", c.WholeBones },
 			};
 		}
 
@@ -1576,11 +1583,11 @@ namespace Suevite {
 
 		json Write(const RagdollBone& c)
 		{
-			return { { "Joint", c.Joint }, { "Radius", c.Radius }, { "Length", c.Length }, { "Mass", c.Mass }, { "SwingAngle", c.SwingAngle }, { "TwistMin", c.TwistMin }, { "TwistMax", c.TwistMax }, { "MotorStrength", c.MotorStrength } };
+			return { { "Joint", c.Joint }, { "Radius", c.Radius }, { "Length", c.Length }, { "Mass", c.Mass }, { "SwingAngle", c.SwingAngle }, { "TwistMin", c.TwistMin }, { "TwistMax", c.TwistMax }, { "MotorStrength", c.MotorStrength }, { "Kinematic", c.Kinematic }, { "Foot", c.Foot } };
 		}
 		json Write(const RagdollComponent& c)
 		{
-			return { { "Enabled", c.Enabled }, { "RootJoint", c.RootJoint }, { "KinematicRoot", c.KinematicRoot }, { "Mass", c.Mass }, { "RadiusRatio", c.RadiusRatio }, { "Layer", c.Layer }, { "RecoveryTime", c.RecoveryTime }, { "Bones", ListToJson(c.Bones) }, { "MotorStrength", c.MotorStrength }, { "MotorFrequency", c.MotorFrequency }, { "MotorDamping", c.MotorDamping }, { "MotorTorque", c.MotorTorque }, { "BalanceStrength", c.BalanceStrength }, { "BalanceFrequency", c.BalanceFrequency }, { "BalanceDamping", c.BalanceDamping }, { "BalanceMaxTilt", c.BalanceMaxTilt } };
+			return { { "Enabled", c.Enabled }, { "RootJoint", c.RootJoint }, { "KinematicRoot", c.KinematicRoot }, { "Mass", c.Mass }, { "RadiusRatio", c.RadiusRatio }, { "Layer", c.Layer }, { "RecoveryTime", c.RecoveryTime }, { "Bones", ListToJson(c.Bones) }, { "MotorStrength", c.MotorStrength }, { "MotorFrequency", c.MotorFrequency }, { "MotorDamping", c.MotorDamping }, { "MotorTorque", c.MotorTorque }, { "BalanceStrength", c.BalanceStrength }, { "BalanceFrequency", c.BalanceFrequency }, { "BalanceDamping", c.BalanceDamping }, { "BalanceMaxTilt", c.BalanceMaxTilt }, { "StepDistance", c.StepDistance }, { "StepTime", c.StepTime }, { "StepHeight", c.StepHeight } };
 		}
 
 		json Write(const MaterialParameterValue& c)
@@ -2706,7 +2713,7 @@ namespace Suevite {
 			infos.push_back(MakeInfo<BoneAttachmentComponent>("BoneAttachment"));
 			infos.push_back(MakeInfo<InverseKinematicsComponent>("InverseKinematics"));
 			infos.push_back(MakeInfo<SpringBoneComponent>("SpringBone"));
-			infos.push_back(MakeInfoAnimating<RagdollComponent>("Ragdoll", { "RecoveryTime", "Bones[].MotorStrength", "MotorStrength", "MotorFrequency", "MotorDamping", "MotorTorque", "BalanceStrength", "BalanceFrequency", "BalanceDamping", "BalanceMaxTilt" }));
+			infos.push_back(MakeInfoAnimating<RagdollComponent>("Ragdoll", { "RecoveryTime", "Bones[].MotorStrength", "Bones[].Foot", "MotorStrength", "MotorFrequency", "MotorDamping", "MotorTorque", "BalanceStrength", "BalanceFrequency", "BalanceDamping", "BalanceMaxTilt", "StepDistance", "StepTime", "StepHeight" }));
 			infos.push_back(MakeInfo<MaterialComponent>("Material"));
 			infos.push_back(MakeInfo<DirectionalLightComponent>("DirectionalLight"));
 			infos.push_back(MakeInfo<PointLightComponent>("PointLight"));

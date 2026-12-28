@@ -1532,6 +1532,13 @@ TEST_SUITE("Animation")
 		CHECK(warned("SpringBone chain 'RightArm': the physics layer 'Nothing' collides with no layer") == 1);
 		config.Layer = "Default";
 		CHECK(warned("SpringBone chain 'RightArm': the physics layer 'Default' collides with no layer") == 0);
+		config.WholeBones = true;
+		const std::string untouched = "SpringBone chain 'RightArm': WholeBones has no effect: there is nothing to collide with";
+		CHECK(warned(untouched) == 0);
+		config.CollidePhysics = false;
+		CHECK(warned(untouched) == 1);
+		component.Colliders.push_back({});
+		CHECK(warned(untouched) == 0);
 	}
 
 	TEST_CASE("A swept chain in the edit preview stops at thin static bodies")
@@ -1881,5 +1888,221 @@ TEST_SUITE("Animation")
 		const auto hits = [&](uint32_t mask) { return shapes.RaycastAll(glm::vec3(0, 5, 0), glm::vec3(0, -1, 0), 10, { .LayerMask = mask }).size(); };
 		CHECK(hits(own) == 1);
 		CHECK(hits(other) == 0);
+	}
+}
+
+namespace {
+	// The nearest a bone (a segment) comes to a shape's axis, sampled finely: independent of the solver's own arithmetic.
+	float BoneDistance(const SpringCollisionShape& shape, const glm::vec3& head, const glm::vec3& end)
+	{
+		float nearest = std::numeric_limits<float>::max();
+		for (int i = 0; i <= 2000; i++)
+			nearest = std::min(nearest, Distance(shape, glm::mix(head, end, static_cast<float>(i) / 2000.0f)));
+		return nearest;
+	}
+}
+
+TEST_SUITE("Animation")
+{
+	TEST_CASE("Whole bones rest on what lies between their points")
+	{
+		// A 1 m bone that wants to hang straight down, and a rail across its way 0.4 m below its head and a little to the side.
+		const SpringCollisionShape rail{ .A = { 0.05f, -0.4f, -2 }, .B = { 0.05f, -0.4f, 2 }, .Radius = 0.1f };
+		const auto hang = [&](bool whole) {
+			Strand strand({ 0, 0, 0 }, glm::normalize(glm::vec3(-1, -0.2f, 0)), 1, 1.0f);
+			strand.Run(600, 1.0f / 60.0f, { .Colliders = std::span(&rail, 1), .WholeBones = whole, .Damping = 4, .Radius = 0.02f, .Acceleration = Gravity });
+			return strand;
+		};
+		// Its point alone passes well below the rail, with the bone through it.
+		const Strand cut = hang(false);
+		CHECK(BoneDistance(rail, { 0, 0, 0 }, cut.Points[0].Position) < 0.08f);
+		const Strand held = hang(true);
+		CHECK(BoneDistance(rail, { 0, 0, 0 }, held.Points[0].Position) == doctest::Approx(0.12f).epsilon(0.02));
+		CHECK(held.Points[0].Position.x < -0.1f);
+		CHECK(held.Length(0) == doctest::Approx(1).epsilon(1e-4));
+		// It lies there quietly.
+		CHECK(glm::length(held.Points[0].Velocity) < 0.05f);
+
+		// The same bone, clear of the rail, swings exactly as without the setting.
+		const SpringCollisionShape away{ .A = { 5, 0, 0 }, .B = { 5, 1, 0 }, .Radius = 0.1f };
+		Strand plain({ 0, 0, 0 }, { 1, 0, 0 }, 3), whole({ 0, 0, 0 }, { 1, 0, 0 }, 3);
+		plain.Run(50, 1.0f / 60.0f, { .Colliders = std::span(&away, 1), .Continuous = true, .Stiffness = 20, .Damping = 1, .Acceleration = Gravity });
+		whole.Run(50, 1.0f / 60.0f, { .Colliders = std::span(&away, 1), .Continuous = true, .WholeBones = true, .Stiffness = 20, .Damping = 1, .Acceleration = Gravity });
+		for (size_t i = 0; i < 3; i++)
+			CHECK(plain.Points[i].Position == whole.Points[i].Position);
+	}
+
+	TEST_CASE("A bone whose head is inside a collider lies along it and stays finite")
+	{
+		const SpringCollisionShape ball{ .A = { 0, 0, 0 }, .B = { 0, 0, 0 }, .Radius = 0.3f };
+		for (const glm::vec3& head : { glm::vec3(0, 0.25f, 0), glm::vec3(0), glm::vec3(0.1f, 0.1f, 0) })
+		{
+			CAPTURE(head.y);
+			Strand strand(head, { 1, 0, 0 }, 2, 0.5f);
+			strand.Run(300, 1.0f / 60.0f, { .Colliders = std::span(&ball, 1), .Continuous = true, .WholeBones = true, .Damping = 4, .Radius = 0.02f, .Acceleration = Gravity });
+			for (size_t i = 0; i < 2; i++)
+			{
+				CHECK(Math::IsFinite(strand.Points[i].Position));
+				CHECK(strand.Length(i) == doctest::Approx(0.5f).epsilon(1e-3));
+				CHECK(Distance(ball, strand.Points[i].Position) > 0.3f);
+			}
+			// The second bone, whose head is outside, is wholly outside.
+			CHECK(BoneDistance(ball, strand.Points[0].Position, strand.Points[1].Position) > 0.31f);
+		}
+	}
+
+	TEST_CASE("Swept whole bones stop at a pole that passes between their points")
+	{
+		// A pole 2 mm thick beside the middle of the bone, which a wind flings toward it: no point ever comes near the pole.
+		const SpringCollisionShape pole{ .A = { 0.3f, -0.5f, -1 }, .B = { 0.3f, -0.5f, 1 }, .Radius = 0.001f };
+		const auto fling = [&](bool whole) {
+			Strand strand({ 0, 0, 0 }, { 0, -1, 0 }, 1, 1.0f);
+			float farthest = 0;
+			for (int i = 0; i < 60; i++)
+			{
+				strand.Run(1, 1.0f / 60.0f, { .Colliders = std::span(&pole, 1), .Continuous = true, .WholeBones = whole, .Damping = 1, .Radius = 0.001f, .Acceleration = { 600, 0, 0 } });
+				farthest = std::max(farthest, strand.Points[0].Position.x);
+			}
+			CHECK(strand.Length(0) == doctest::Approx(1).epsilon(0.01));
+			return farthest;
+		};
+		CHECK(fling(false) > 0.9f);
+		// The bone's angle where it touches a pole 0.3 m across and 0.5 m down.
+		CHECK(fling(true) == doctest::Approx(0.3f / std::sqrt(0.34f)).epsilon(0.02));
+
+		// A chain dragged through the pole by its head lets go once nothing it could do clears it, and comes along whole.
+		const SpringCollisionShape post{ .A = { 1, -3, 0 }, .B = { 1, 3, 0 }, .Radius = 0.01f };
+		Strand dragged({ 0, 0, 0 }, { -1, 0, 0 }, 2, 0.3f);
+		dragged.Move({ 3, 0, 0 }, 120, 1.0f / 60.0f, { .Colliders = std::span(&post, 1), .Continuous = true, .WholeBones = true, .Stiffness = 60, .Damping = 4, .Radius = 0.01f });
+		CHECK(dragged.Animated[0].x > 5);
+		for (size_t i = 0; i < 2; i++)
+		{
+			CHECK(dragged.Points[i].Position.x > 5);
+			CHECK(dragged.Length(i) == doctest::Approx(0.3f).epsilon(0.05));
+		}
+	}
+
+	TEST_CASE("Snapshots find what a capsule is nearest to and deepest inside")
+	{
+		Scene scene;
+		const auto box = [&](const char* name, const glm::vec3& at, const glm::vec3& half) {
+			auto entity = scene.CreateEntity(name);
+			entity.GetTransform().Translation = at;
+			entity.AddComponent<RigidBodyComponent>();
+			entity.AddComponent<BoxColliderComponent>().HalfExtents = half;
+		};
+		box("Edge", { 0, 0, 0 }, { 0.1f, 0.1f, 3 });
+		box("Floor", { 0, -2, 0 }, { 3, 0.5f, 3 });
+		scene.OnSimulationStart();
+		const PhysicsShapeSnapshot snapshot = scene.GetPhysicsWorld()->CollectShapes(glm::vec3(-3), glm::vec3(3), 0.05f);
+		// Above the edge's top (y = 0.1): 0.35 m from axis to surface, less the radius, a quarter along.
+		const auto above = snapshot.NearestToCapsule({ -0.5f, 0.45f, 0 }, { 1.5f, 0.45f, 0 }, 1);
+		REQUIRE(above);
+		CHECK(above->Distance == doctest::Approx(0.3f).epsilon(0.01));
+		CHECK(Near(above->Normal, glm::vec3(0, 1, 0), 1e-2f));
+		CHECK(above->Fraction == doctest::Approx(0.25f).epsilon(0.25));
+		CHECK_FALSE(snapshot.NearestToCapsule({ -0.5f, 0.45f, 0 }, { 1.5f, 0.45f, 0 }, 0.2f));
+		// Through it: what it is inside wins over what is merely near.
+		const auto inside = snapshot.NearestToCapsule({ -0.5f, 0.12f, 0 }, { 1.5f, 0.12f, 0 }, 5);
+		REQUIRE(inside);
+		CHECK(inside->Distance == doctest::Approx(-0.03f).epsilon(0.05));
+		// Pointing at the floor, its end is what is near; a segment of no length is a sphere.
+		const auto down = snapshot.NearestToCapsule({ 2, 0, 0 }, { 2, -1.2f, 0 }, 1);
+		REQUIRE(down);
+		CHECK(down->Fraction == doctest::Approx(1).epsilon(0.02));
+		CHECK(down->Distance == doctest::Approx(0.25f).epsilon(0.02));
+		CHECK(snapshot.NearestToCapsule({ 2, -1.2f, 0 }, { 2, -1.2f, 0 }, 1)->Distance == doctest::Approx(0.25f).epsilon(0.02));
+		// Nothing is known, or nothing can be asked.
+		CHECK_FALSE(PhysicsShapeSnapshot().NearestToCapsule({ 0, 0, 0 }, { 1, 0, 0 }, 1));
+		CHECK_FALSE(snapshot.NearestToCapsule({ 0, 0, 0 }, { std::numeric_limits<float>::infinity(), 0, 0 }, 1));
+		CHECK_FALSE(snapshot.NearestToCapsule({ 0, 0, 0 }, { 1, 0, 0 }, -1));
+		scene.OnSimulationStop();
+	}
+
+	TEST_CASE("Whole bones of a chain keep off a physics body between its joints")
+	{
+		const auto run = [](bool whole, bool continuous) {
+			ClearAssetCache clear;
+			Scene scene;
+			auto chain = RightArm();
+			chain.CollidePhysics = true;
+			chain.Continuous = continuous;
+			chain.WholeBones = whole;
+			auto biped = AddBiped(scene, { chain });
+			scene.OnSimulationStart();
+			scene.OnUpdate(Step);
+			const glm::vec3 shoulder = BoneWorld(scene, biped, "RightUpperArm"), elbow = BoneWorld(scene, biped, "RightForeArm");
+			// A thin bar across the upper arm's way down, just short of where it would hang, nearer the shoulder than the elbow.
+			const glm::vec3 out = glm::normalize(glm::vec3(elbow.x - shoulder.x, 0, 0));
+			auto bar = scene.CreateEntity("Bar");
+			bar.GetTransform().Translation = shoulder + out * 0.02f + glm::vec3(0, -0.12f, 0);
+			bar.AddComponent<RigidBodyComponent>();
+			bar.AddComponent<BoxColliderComponent>().HalfExtents = { 0.01f, 0.01f, 2 };
+			for (int i = 0; i < 300; i++)
+				scene.OnUpdate(Step);
+			const glm::vec3 upper = BoneWorld(scene, biped, "RightUpperArm"), lower = BoneWorld(scene, biped, "RightForeArm");
+			const glm::vec3 at = bar.GetTransform().Translation;
+			const SpringCollisionShape core{ .A = at - glm::vec3(0, 0, 2), .B = at + glm::vec3(0, 0, 2) };
+			const float distance = BoneDistance(core, upper, lower);
+			CheckArmLengths(scene, biped);
+			scene.OnSimulationStop();
+			return distance;
+		};
+		CHECK(run(false, false) < 0.02f);
+		// The bone's 0.02 m from the bar's faces, which are 0.01 m (0.014 at a corner) from its middle.
+		for (const bool continuous : { false, true })
+		{
+			CAPTURE(continuous);
+			CHECK(run(true, continuous) > 0.028f);
+			CHECK(run(true, continuous) < 0.04f);
+		}
+	}
+
+	TEST_CASE("The edit preview collides with kinematic bodies that nothing moves")
+	{
+		Scene scene;
+		const auto add = [&](const char* name, float x) {
+			auto entity = scene.CreateEntity(name);
+			entity.GetTransform().Translation = { x, 0, 0 };
+			entity.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
+			entity.AddComponent<BoxColliderComponent>();
+			return entity;
+		};
+		add("Still", 0);
+		add("Scripted", 5).AddComponent<ScriptComponent>();
+		add("Walking", 10).AddComponent<NavAgentComponent>();
+		add("Held", 15).AddComponent<BoneAttachmentComponent>();
+		auto animated = add("Animated", 20);
+		auto timeline = scene.CreateEntity("Timeline");
+		PropertyAnimationTrack track;
+		track.Component = "Transform";
+		track.Field = "Translation";
+		track.Target = animated.GetUUID();
+		timeline.AddComponent<PropertyAnimationComponent>().Tracks = { track };
+		// A platform under something that moves, and one under something that does not.
+		auto carrier = scene.CreateEntity("Carrier");
+		carrier.AddComponent<ScriptComponent>();
+		scene.SetParent(add("Carried", 25), carrier, false);
+		scene.SetParent(add("Grouped", 30), scene.CreateEntity("Group"), false);
+		add("Trigger", 35).GetComponent<RigidBodyComponent>().IsTrigger = true;
+		auto walker = scene.CreateEntity("Walker");
+		walker.AddComponent<AnimatorComponent>().RootMotion = true;
+		scene.SetParent(add("Worn", 40), walker, false);
+
+		StaticPhysicsShapes still(scene, StaticPhysicsBodies::StaticAndStill), fixed(scene);
+		const auto seen = [](const StaticPhysicsShapes& shapes, float x) { return !shapes.CollectShapes({ x - 1, -1, -1 }, { x + 1, 1, 1 }, 0.1f).Empty(); };
+		for (const float x : { 0.0f, 30.0f })
+			CHECK(seen(still, x));
+		for (const float x : { 5.0f, 10.0f, 15.0f, 20.0f, 25.0f, 35.0f, 40.0f })
+		{
+			CAPTURE(x);
+			CHECK_FALSE(seen(still, x));
+		}
+		// Navigation bakes and checks read the static ones alone.
+		CHECK_FALSE(seen(fixed, 0));
+		// Edits count after a Refresh.
+		scene.DestroyEntity(timeline);
+		still.Refresh();
+		CHECK(seen(still, 20));
 	}
 }

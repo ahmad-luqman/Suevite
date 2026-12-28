@@ -1,5 +1,6 @@
 #include "Suevite/Physics/StaticPhysicsShapes.h"
 
+#include "Suevite/Animation/PropertyAnimation.h"
 #include "Suevite/Asset/AssetManager.h"
 #include "Suevite/Core/Hash.h"
 #include "Suevite/Math/Math.h"
@@ -98,8 +99,9 @@ namespace Suevite {
 
 	struct StaticPhysicsShapes::Impl
 	{
-		explicit Impl(Scene& scene)
+		Impl(Scene& scene, StaticPhysicsBodies bodies)
 			: Owner(scene)
+			, Kinds(bodies)
 		{
 		}
 
@@ -116,6 +118,7 @@ namespace Suevite {
 		};
 
 		Scene& Owner;
+		StaticPhysicsBodies Kinds;
 		PhysicsLayers Layers;
 		// By UUID: the order of the registry changes with edits.
 		std::map<UUID, Body> Bodies;
@@ -172,8 +175,20 @@ namespace Suevite {
 		return m_Impl->Hash;
 	}
 
-	StaticPhysicsShapes::StaticPhysicsShapes(Scene& scene)
-		: m_Impl(CreateScope<Impl>(scene))
+	bool StaysInPlace(Entity entity, const std::unordered_set<UUID>& animated)
+	{
+		for (; entity; entity = entity.GetParent())
+		{
+			const auto* body = entity.TryGetComponent<RigidBodyComponent>();
+			const auto* animator = entity.TryGetComponent<AnimatorComponent>();
+			if ((body && body->Type == RigidBodyType::Dynamic) || (animator && animator->RootMotion) || entity.HasComponent<ScriptComponent>() || entity.HasComponent<NavAgentComponent>() || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<BoneAttachmentComponent>() || animated.contains(entity.GetUUID()))
+				return false;
+		}
+		return true;
+	}
+
+	StaticPhysicsShapes::StaticPhysicsShapes(Scene& scene, StaticPhysicsBodies bodies)
+		: m_Impl(CreateScope<Impl>(scene, bodies))
 	{
 		AcquireJolt();
 		Refresh();
@@ -197,12 +212,16 @@ namespace Suevite {
 		Scene& scene = impl.Owner;
 		impl.Layers = scene.ResolvePhysicsLayers();
 		std::map<UUID, Impl::Body> bodies;
+		const bool still = impl.Kinds == StaticPhysicsBodies::StaticAndStill;
+		const std::unordered_set<UUID> animated = still ? PropertyAnimation::CollectTargets(scene) : std::unordered_set<UUID>();
 		for (entt::entity handle : scene.GetAllEntitiesWith<RigidBodyComponent>())
 		{
 			Entity entity(handle, &scene);
 			const auto& rigidBody = entity.GetComponent<RigidBodyComponent>();
 			// Scripts bake navigation while they tear a level down and build the next.
-			if (rigidBody.Type != RigidBodyType::Static || rigidBody.IsTrigger || entity.HasComponent<CharacterControllerComponent>() || scene.IsEntityPendingDestruction(entity))
+			if (rigidBody.Type != RigidBodyType::Static && !(still && rigidBody.Type == RigidBodyType::Kinematic && StaysInPlace(entity, animated)))
+				continue;
+			if (rigidBody.IsTrigger || entity.HasComponent<CharacterControllerComponent>() || scene.IsEntityPendingDestruction(entity))
 				continue;
 			const auto* box = entity.TryGetComponent<BoxColliderComponent>();
 			const auto* sphere = entity.TryGetComponent<SphereColliderComponent>();

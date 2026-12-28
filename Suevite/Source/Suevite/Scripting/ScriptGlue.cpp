@@ -1126,6 +1126,9 @@ namespace Suevite {
 			entityType["IsRagdollBalanced"] = [&context](const ScriptEntity& self) {
 				return RequirePhysics(context).IsRagdollBalanced(self.ResolveOrThrow());
 			};
+			entityType["IsRagdollStepping"] = [&context](const ScriptEntity& self) {
+				return RequirePhysics(context).IsRagdollStepping(self.ResolveOrThrow());
+			};
 			entityType["SetRagdollMotorStrength"] = [&context](const ScriptEntity& self, float strength, const sol::object& seconds) {
 				const Entity entity = RequireEntityWith<RagdollComponent>(self, "SetRagdollMotorStrength", "Ragdoll");
 				return RequirePhysics(context).SetRagdollMotorStrength(entity, strength, OptionalNumber(seconds, "SetRagdollMotorStrength: seconds", 0.0f));

@@ -8,10 +8,12 @@
 #include <glm/glm.hpp>
 
 #include <functional>
+#include <unordered_set>
 #include <vector>
 
 namespace Suevite {
 
+	class Entity;
 	class Scene;
 
 	// The surfaces of static bodies in a box, copied out of physics for baking navigation meshes. Reading it is thread-safe. Like
@@ -41,23 +43,38 @@ namespace Suevite {
 		Scope<Impl> m_Impl;
 	};
 
+	// Which bodies StaticPhysicsShapes reads.
+	enum class StaticPhysicsBodies
+	{
+		// The static ones alone: what never moves.
+		Static,
+		// And the kinematic ones that nothing in the scene says will move (StaysInPlace): where they are is where a game finds
+		// them, unless a script moves them from elsewhere.
+		StaticAndStill,
+	};
+
+	// Whether an edit scene shows a body where it will stay: nothing on the entity or above it moves it by itself (a script,
+	// a navigation agent, a character, a bone attachment, root motion, a dynamic body), and no timeline animates it or
+	// what is above it. `animated` holds the entities that timelines animate (PropertyAnimation::CollectTargets).
+	bool StaysInPlace(Entity entity, const std::unordered_set<UUID>& animated);
+
 	// The static physics bodies of a scene that has no PhysicsWorld, as sphere queries and rays see them: edit-mode previews
 	// get what a playing chain or foot would meet without creating a world, which would write runtime records into the edit registry
 	// and react to its components. It only reads the scene (a collider's mesh may load through AssetManager). Shapes are built
 	// from the same components as in Play (PhysicsInternal::BuildColliderShape) and kept until those components, the entity's
-	// scale or layer or a mesh asset change, so a moved body rebuilds nothing. Triggers, dynamic and kinematic bodies and character
-	// controllers are left out: only static bodies stay where the edit scene shows them once the game runs. Filters' triggers
-	// flag is therefore moot. Main thread only.
+	// scale or layer or a mesh asset change, so a moved body rebuilds nothing. Triggers, dynamic bodies, character controllers and,
+	// unless asked for, kinematic bodies are left out: only static bodies are sure to stay where the edit scene shows them
+	// once the game runs. Filters' triggers flag is therefore moot. Main thread only.
 	class StaticPhysicsShapes
 	{
 	public:
 		// Reads the scene at once, as Refresh does.
-		explicit StaticPhysicsShapes(Scene& scene);
+		explicit StaticPhysicsShapes(Scene& scene, StaticPhysicsBodies bodies = StaticPhysicsBodies::Static);
 		~StaticPhysicsShapes();
 		StaticPhysicsShapes(const StaticPhysicsShapes&) = delete;
 		StaticPhysicsShapes& operator=(const StaticPhysicsShapes&) = delete;
 
-		// Reads the scene again: its layers, every static body's transform, and shapes whose inputs changed.
+		// Reads the scene again: its layers, every such body's transform, and shapes whose inputs changed.
 		void Refresh();
 		// As PhysicsWorld::GetLayers, from the last Refresh.
 		const PhysicsLayers& GetLayers() const;
