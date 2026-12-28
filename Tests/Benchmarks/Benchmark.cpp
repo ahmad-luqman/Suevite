@@ -1,4 +1,5 @@
 #include "BenchmarkScene.h"
+#include "DecalScene.h"
 #include "WorldScene.h"
 
 #include "Suevite/Asset/AssetManager.h"
@@ -120,6 +121,13 @@ namespace {
 		  nullptr, SueviteBenchmark::BuildScene, CheckCrowdStarted, CheckCrowdMeasured, SueviteBenchmark::ValidateRenderedWorkload, nullptr },
 		{ "world", SueviteBenchmark::World::Width, SueviteBenchmark::World::Height, SueviteBenchmark::World::WarmupFrames, SueviteBenchmark::World::SampleFrames, SueviteBenchmark::World::RenderWarmupFrames, SueviteBenchmark::World::RenderSampleFrames, SueviteBenchmark::World::FixedStep,
 		  SueviteBenchmark::World::OpenProject, SueviteBenchmark::World::BuildScene, CheckWorldStarted, CheckWorldMeasured, SueviteBenchmark::World::ValidateRenderedWorkload, DestroyDebris },
+		// One scene three times: what differs is what the decals cost.
+		{ "decals-none", SueviteBenchmark::Decals::Width, SueviteBenchmark::Decals::Height, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::FixedStep,
+		  SueviteBenchmark::World::OpenProject, SueviteBenchmark::Decals::BuildScene<SueviteBenchmark::Decals::Amount::None>, SueviteBenchmark::Decals::Check, SueviteBenchmark::Decals::CheckMeasured, SueviteBenchmark::Decals::ValidateRenderedWorkload<SueviteBenchmark::Decals::Amount::None>, nullptr },
+		{ "decals-spread", SueviteBenchmark::Decals::Width, SueviteBenchmark::Decals::Height, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::FixedStep,
+		  SueviteBenchmark::World::OpenProject, SueviteBenchmark::Decals::BuildScene<SueviteBenchmark::Decals::Amount::Spread>, SueviteBenchmark::Decals::Check, SueviteBenchmark::Decals::CheckMeasured, SueviteBenchmark::Decals::ValidateRenderedWorkload<SueviteBenchmark::Decals::Amount::Spread>, nullptr },
+		{ "decals-stacked", SueviteBenchmark::Decals::Width, SueviteBenchmark::Decals::Height, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::Decals::WarmupFrames, SueviteBenchmark::Decals::SampleFrames, SueviteBenchmark::FixedStep,
+		  SueviteBenchmark::World::OpenProject, SueviteBenchmark::Decals::BuildScene<SueviteBenchmark::Decals::Amount::Stacked>, SueviteBenchmark::Decals::Check, SueviteBenchmark::Decals::CheckMeasured, SueviteBenchmark::Decals::ValidateRenderedWorkload<SueviteBenchmark::Decals::Amount::Stacked>, nullptr },
 	};
 
 	bool RunBenchmark(const Workload& workload, bool gpu, const std::string& path, nlohmann::json& report, std::string& error)
@@ -234,7 +242,7 @@ int main(int argc, char** argv)
 	const auto workload = std::ranges::find(Workloads, name, &Workload::Name);
 	if (argc < 3 || argc > 4 || (std::string_view(argv[1]) != "cpu" && std::string_view(argv[1]) != "gpu") || workload == std::end(Workloads))
 	{
-		SV_CORE_ERROR("Usage: SueviteBenchmark cpu|gpu report.json [crowd|world]");
+		SV_CORE_ERROR("Usage: SueviteBenchmark cpu|gpu report.json [crowd|world|decals-none|decals-spread|decals-stacked]");
 		return 1;
 	}
 	nlohmann::json report = {

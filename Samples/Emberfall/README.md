@@ -61,6 +61,7 @@ To package it for the system you are on, as the releases do for macOS, Windows a
   fallen, which door is open). A mark that others wait for is a *flag*: a lever, a set of lamps or a beaten group raises it,
   and gates, water, seals and sleepers name the flags they answer to, so the puzzles are wired in the generator alone.
 - **`Assets/Scripts/Lib/World.lua`** finds who a blow hits. A target's script answers with `TakeHit`: hit, blocked or dodged.
+  It also leaves the marks of a fight, scratches on walls and blood on the floor, with `Scene.AddDecal`.
 
 ## The tests
 
@@ -69,7 +70,7 @@ One ctest per level, each a batch for the automation API. In all of them `TestBo
 end.
 
 - `test_game.json` (`SampleEmberfall`) first plays the Gatehouse with real keys and buttons: walking, looking, striking,
-  dodging, blocking, drinking, the locked gate, falling and coming back.
+  dodging, blocking, bleeding, marking a wall, drinking, the locked gate, falling and coming back.
 - `test_crypt.json` (`SampleEmberfallCrypt`) starts at the title screen: a new game, a checkpoint, quitting and
   continuing. It also falls in the ossuary, whose door must let the knight back in.
 - `test_flooded_halls.json` (`SampleEmberfallFloodedHalls`) raises and lowers the water: the raft carries the knight, and deep

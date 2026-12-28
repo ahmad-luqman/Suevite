@@ -23,12 +23,12 @@ Knight.Properties = {
 }
 
 -- The combo. Times are seconds into the clip (measured: when the blade is fastest); Animator.Speed plays it Rate times
--- as fast. A press after Hit queues the next swing, which starts at Chain.
+-- as fast. A press after Hit queues the next swing, which starts at Chain. Slant is the angle of its mark on a wall.
 local Rate = 1.35
 local Swings = {
-	{ State = "Attack1", Hit = 0.36, Chain = 0.52, End = 0.80, Damage = 14, Arc = 130, Sound = "knifeSlice" },
-	{ State = "Attack2", Hit = 0.26, Chain = 0.46, End = 0.78, Damage = 14, Arc = 150, Sound = "knifeSlice2" },
-	{ State = "Attack3", Hit = 0.60, Chain = 0.80, End = 1.00, Damage = 28, Arc = 100, Sound = "knifeSlice" }
+	{ State = "Attack1", Hit = 0.36, Chain = 0.52, End = 0.80, Damage = 14, Arc = 130, Sound = "knifeSlice", Slant = 35 },
+	{ State = "Attack2", Hit = 0.26, Chain = 0.46, End = 0.78, Damage = 14, Arc = 150, Sound = "knifeSlice2", Slant = -8 },
+	{ State = "Attack3", Hit = 0.60, Chain = 0.80, End = 1.00, Damage = 28, Arc = 100, Sound = "knifeSlice", Slant = 78 }
 }
 local SwingRange = 2.5
 local SwingCost = 16
@@ -157,6 +157,7 @@ function Knight:UpdateSwing(intent)
 	if not action.Struck and time >= swing.Hit then
 		action.Struck = true
 		local results = World.Strike(self.Entity, self.Yaw, "Enemy", { Range = SwingRange, Arc = swing.Arc, Damage = swing.Damage })
+		World.Scratch(self.Entity.WorldPosition + Vec3(0, 1.2, 0), World.Facing(self.Yaw), SwingRange * 0.8, swing.Slant)
 		if #results > 0 then
 			World.Sound(results[1] == "Blocked" and "metalPot2" or "hit_01", self.Entity.WorldPosition, 0.8)
 			Events.Emit("Shake", swing.Damage / 100)
@@ -203,6 +204,7 @@ function Knight:TakeHit(blow)
 	end
 	self.Health = math.max(0, self.Health - damage)
 	World.Sound("hit_02", self.Entity.WorldPosition, 0.9)
+	World.Blood(self.Entity.WorldPosition + away * 0.4, self.Health <= 0 and 1.8 or 0.9)
 	Events.Emit("Shake", 0.3)
 	Events.Emit("PlayerHurt", damage)
 	if self.Health <= 0 then

@@ -721,6 +721,21 @@ function Scene.GetEntitiesWith(componentName) end
 ---@return Entity
 function Scene.Instantiate(prefab, position, parent) end
 
+---@class DecalMarkOptions
+---@field Decal? table The Decal component's fields
+---@field Angle? number Degrees counterclockwise (default 0)
+---@field Lifetime? number Seconds until it is gone; 0 (the default) stays
+---@field FadeTime? number The last seconds of its lifetime, in which it fades (default 1)
+---@field Limit? integer How many marks its group may have before the oldest goes (default 64)
+---@field Group? string
+---@field Attach? boolean Whether it moves with the hit entity (default: if that has a moving body)
+
+---Leaves a decal where something hit, such as a Physics.Raycast result.
+---@param hit { Point: Vec3, Normal: Vec3, Entity: Entity? }
+---@param options? DecalMarkOptions
+---@return Entity
+function Scene.AddDecal(hit, options) end
+
 ---Destroys the entity at the end of the frame (a destroyed one is ignored).
 ---@param entity Entity
 function Scene.Destroy(entity) end

@@ -247,9 +247,14 @@ in its box while the skin moves through it. Glass and other blended surfaces, an
 **Moving things.** A decal is an entity: make it the child of a door or a crate and it moves along. It also marks whatever else enters its
 box, so give what should stay clean `Never`.
 
+**From scripts,** `Scene.AddDecal` leaves a mark where a cast hit, fades it out and keeps to a limit ([ScriptingAPI.md](ScriptingAPI.md#marks-where-something-hit)).
+
 **Pictures** are resized to one common square, the size of the largest rounded up to a power of two, at most 1024. Up to 16 different
 pictures keep 1024, up to 64 get 512, and up to 256 get 256, so that the color maps and the other maps take at most 96 MiB each. Give a wide sign
 a wide `Size`; its picture is stretched back. HDR images cannot be used. A decal whose albedo map is missing or still loading does not show.
+
+**Cost.** At 1080p on an M4 Max, 256 drawn out of 1,000 took about 0.5 ms more on the GPU and 0.5 ms on the CPU; what counts is how many lie on top of
+each other, at about 0.05 ms per layer over the whole picture (`Tests/Benchmarks/README.md`).
 
 **Limits.** 256 decals in view are drawn; past them, a lower `Priority` is left out first, then what looks smallest. `render.stats` reports `decals` and
 `decalsSkipped`. Ambient occlusion and the direction of screen-space reflections do not see a decal's bumps. `lighting.bake` pictures

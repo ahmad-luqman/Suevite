@@ -16,6 +16,7 @@
 
 namespace Suevite {
 
+	class DecalMarks;
 	class Entity;
 	class SaveData;
 	class Scene;
@@ -59,6 +60,7 @@ namespace Suevite {
 
 		virtual ScriptTasks& GetTasks() = 0;
 		virtual ScriptEvents& GetEvents() = 0;
+		virtual DecalMarks& GetMarks() = 0;
 		// Network.On handlers: connection events and script messages, apart from Events so Events.Emit cannot fake them.
 		virtual ScriptEvents& GetNetworkEvents() = 0;
 		// The session's save data (Lua Storage), loaded on first use: a problem with that load is reported as a

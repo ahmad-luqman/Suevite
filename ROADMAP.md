@@ -122,8 +122,6 @@ those too.
   background with progress, and choosing per entity whether a bake sees it.
 - **Custom shader follow-ups — M.** Moving vertices (wind, waves) in every pass with motion vectors, reading the scene's
   color and depth behind a surface (refraction, shorelines), and shaders for particles and the whole screen.
-- **Marks from scripts — S.** One Lua call that leaves a decal where something hit, fades it and removes the oldest past a limit;
-  a benchmark with many decals.
 - **Text in 3D — L.** World-space text through the UI fonts.
 - **GPU particle simulation — M.** Move CPU particle simulation to a compute pass if particle counts demand it; particle
   modules, collision and trails with it.
