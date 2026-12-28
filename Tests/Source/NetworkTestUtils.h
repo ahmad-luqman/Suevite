@@ -257,9 +257,11 @@ namespace NetworkTestUtils {
 		}
 		void Send(const std::vector<uint8_t>& message, NetChannel channel = NetChannel::Reliable)
 		{
-			m_Host->Send(m_Peer, channel, message);
+			Queue(message, channel);
 			Advance(2);
 		}
+		// Sends without letting the client receive it: several queued messages arrive in one frame.
+		void Queue(const std::vector<uint8_t>& message, NetChannel channel = NetChannel::Reliable) { m_Host->Send(m_Peer, channel, message); }
 		void Welcome(float tickRate = 30.0f) { Send(NetProtocol::EncodeWelcome({ 1, tickRate })); }
 		void Disconnect(uint32_t code)
 		{

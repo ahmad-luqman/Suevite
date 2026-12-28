@@ -554,14 +554,7 @@ namespace Suevite {
 		m_EditScene->ResetParticlePreview();
 		m_EditScene->ResetAnimationPreview();
 		m_Scene = Scene::Copy(m_EditScene);
-		m_Scene->SetAssetKeeper([this](std::unordered_set<std::string>& outKeys) {
-			m_EditScene->CollectAssetKeys(outKeys);
-			if (m_PrefabEditing && m_PrefabEditing->WaitingScene)
-				m_PrefabEditing->WaitingScene->CollectAssetKeys(outKeys);
-			for (const Ref<Scene>& client : m_NetworkClients)
-				if (client) // Null once it ended.
-					client->CollectAssetKeys(outKeys);
-		});
+		m_Scene->SetAssetKeeper([this](std::unordered_set<std::string>& outKeys) { CollectSceneAssets(outKeys); });
 		m_Scene->SetNetworkTransports(ScriptsUseUdp ? EnetTransport::CreateFactory() : GetSimulatedNetwork().CreateFactory());
 		// Before the systems start, so errors of the first OnCreate calls are reported too, after the play event.
 		m_Scene->SetEventListener(m_SceneEvents.get());
@@ -584,6 +577,18 @@ namespace Suevite {
 		if (IsRecording() && !m_RecordingSeed)
 			m_RecordingSeed = m_Scene->GetRandomSeed();
 		return true;
+	}
+
+	void AutomationSession::CollectSceneAssets(std::unordered_set<std::string>& outKeys)
+	{
+		m_EditScene->CollectAssetKeys(outKeys);
+		if (m_PrefabEditing && m_PrefabEditing->WaitingScene)
+			m_PrefabEditing->WaitingScene->CollectAssetKeys(outKeys);
+		if (IsPlaying())
+			m_Scene->CollectAssetKeys(outKeys);
+		for (const Ref<Scene>& client : m_NetworkClients)
+			if (client) // Null once it ended.
+				client->CollectAssetKeys(outKeys);
 	}
 
 	void AutomationSession::StopPlay()
@@ -863,6 +868,7 @@ namespace Suevite {
 		}
 		const NetworkSettings settings = NetworkSettings::FromActiveProject();
 		Ref<Scene> client = Scene::Copy(m_EditScene);
+		client->SetAssetKeeper([this](std::unordered_set<std::string>& outKeys) { CollectSceneAssets(outKeys); });
 		client->SetNetworkTransports(m_Network->CreateFactory());
 		client->StartNetwork(CreateScope<NetworkSystem>(*client, NetworkRole::Client, m_Network->Connect(host->GetListenPort()), settings, NetworkSystem::Identity::FromActiveProject()));
 		// Its scripts start without the input (net.focus routes it).

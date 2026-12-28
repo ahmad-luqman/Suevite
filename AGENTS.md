@@ -359,7 +359,12 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
   entities take their owner's fields (checked on the host; the owner still hears component additions and removals); peers
   drive dynamic bodies and character controllers they do not decide kinematically (`PhysicsWorld::SetDrivenExternally`, an
   override the component never sees, in sorted order; a driven character follows its transform). Clients draw runtime UUIDs
-  from a salted stream; scene loads are refused during a session. Scripts never run inside the session: `Receive` queues
+  from a salted stream. The host's scene is every peer's: `Scene::ApplyPendingLoad` calls `OnSceneUnloaded` between the old scene's
+entities and the new ones, where the host counts a new scene epoch, resets every `ReplicationSender` and sends `LoadScene`; a client
+queues the load (`Scene::RequestHostScene`), holds what arrived after it until the next `Receive`, and answers `SceneLoaded`.
+Every `NetState` carries its epoch, and state of another one is dropped, since a restarted level uses the same IDs; so whatever
+new state is kept by entity belongs in `OnSceneUnloaded`'s clears. A client that comes back with its `NetToken` gets its old
+peer ID (`Network.ReconnectSeconds`), so nothing may assume that a peer ID appears once. Scripts never run inside the session: `Receive` queues
   `NetworkEvent`s (connections, script messages, RPCs) that `Scene::OnUpdate` hands to `ScriptEngine::Update`, and Lua's
   `Network.Host/Connect/Disconnect` apply at the end of the frame (`Scene::RequestNetworkStart/Stop`) with transports from the
   scene's `NetTransportFactory` (UDP by default, the automation session's `SimulatedNetwork` under the CLI). Script messages

@@ -213,6 +213,7 @@ namespace Suevite {
 		SV_CORE_ASSERT(m_Settings.Validate().empty(), "network settings out of range");
 		m_TickRate = m_Settings.TickRate;
 		m_State = role == NetworkRole::Host ? NetConnectionState::Connected : NetConnectionState::Connecting;
+		m_SceneEpoch = role == NetworkRole::Host ? 1 : 0;
 	}
 
 	NetworkSystem::~NetworkSystem()
@@ -385,7 +386,7 @@ namespace Suevite {
 			RefillCredit(connection.SendCredit, rate, step);
 			RefillCredit(connection.Received.ReleaseCredit, rate, step);
 		}
-		std::vector<NetTransportEvent> events;
+		std::vector<NetTransportEvent> events = std::exchange(m_HeldEvents, {});
 		m_Transport->Poll(events);
 		// Before the messages: inputs go only to characters their sender predicts now, and a transform a script changed
 		// since the last frame is not overwritten by the interpolation it stopped.
@@ -393,11 +394,17 @@ namespace Suevite {
 			SyncRemoteCharacters();
 		else
 			DropEditedTracks();
-		for (const NetTransportEvent& event : events)
-			HandleEvent(event);
+		for (NetTransportEvent& event : events)
+		{
+			if (m_NextSceneEpoch)
+				m_HeldEvents.push_back(std::move(event));
+			else
+				HandleEvent(event);
+		}
 
 		if (m_Role == NetworkRole::Host)
 		{
+			ForgetExpiredPeers();
 			// Connected, but never said who it is; or sent script messages that do not decode.
 			struct Ending
 			{
@@ -445,8 +452,17 @@ namespace Suevite {
 					m_HostHandle = event.Peer;
 					m_HostAddress = m_Transport->DescribePeer(event.Peer);
 					m_HelloSentAt = m_Clock;
+					NetHello hello{ .ProtocolVersion = NetProtocol::Version, .SchemaHash = Schema().GetHash(), .Game = m_Identity.Game, .GameVersion = m_Identity.GameVersion, .Scene = GetScenePath() };
+					const auto& tickets = m_Scene.GetNetworkTickets();
+					if (m_ReconnectToken.IsValid())
+						hello.Token = m_ReconnectToken;
+					else if (const auto ticket = tickets.find(m_HostAddress); ticket != tickets.end())
+					{
+						hello.Token = ticket->second.Token;
+						hello.SceneEpoch = ticket->second.SceneEpoch;
+					}
 					// Without the Hello the handshake cannot finish: give up now rather than time out.
-					if (!Transmit(event.Peer, NetChannel::Reliable, NetProtocol::EncodeHello({ NetProtocol::Version, Schema().GetHash(), m_Identity.Game, m_Identity.GameVersion }), m_HostTraffic))
+					if (!Transmit(event.Peer, NetChannel::Reliable, NetProtocol::EncodeHello(hello), m_HostTraffic))
 					{
 						SV_CORE_ERROR("Network: the Hello to {} could not be sent", m_HostAddress);
 						LeaveHost(NetDisconnectReason::ConnectionFailed, true);
@@ -470,7 +486,7 @@ namespace Suevite {
 						// does not decode (it and the rest are dropped and counted).
 						if (std::string error; !ReleaseInbox(it->second, true, error))
 							SV_CORE_WARN("Network: client {} sent a script message that does not decode before it left ({}); it and those after it are dropped", it->second.PeerId, error);
-						PushEvent({ .Type = NetworkEvent::Kind::PeerDisconnected, .Peer = it->second.PeerId, .Reason = reason });
+						ReportDeparture(it->second, reason);
 					}
 					m_Connections.erase(it);
 				}
@@ -513,11 +529,37 @@ namespace Suevite {
 		const std::string who = connection.IsAdmitted() ? "client " + std::to_string(connection.PeerId) : "a connecting client";
 		SV_CORE_WARN("Network: disconnected {} ({}): {} ({})", who, connection.Address, DescribeDisconnectReason(reason), detail);
 		if (connection.IsAdmitted())
-			PushEvent({ .Type = NetworkEvent::Kind::PeerDisconnected, .Peer = connection.PeerId, .Reason = reason });
+			ReportDeparture(connection, reason);
 		// A disconnected client's waiting messages are not its scripts' to see.
 		m_Statistics.ScriptMessagesDropped += connection.Received.Messages.size();
 		m_Transport->Disconnect(handle, static_cast<uint32_t>(reason));
 		m_Connections.erase(it);
+	}
+
+	void NetworkSystem::ReportDeparture(const Connection& connection, NetDisconnectReason reason)
+	{
+		PushEvent({ .Type = NetworkEvent::Kind::PeerDisconnected, .Peer = connection.PeerId, .Reason = reason });
+		// One that broke the protocol does not come back as itself.
+		if (!connection.Token.IsValid() || reason == NetDisconnectReason::InvalidPacket)
+			return;
+		if (m_Departed.size() >= MaxDepartedPeers)
+			m_Departed.pop_front();
+		m_Departed.push_back({ connection.PeerId, connection.Token, m_Clock });
+	}
+
+	void NetworkSystem::ForgetExpiredPeers()
+	{
+		// Oldest first.
+		while (!m_Departed.empty() && m_Clock - m_Departed.front().LeftAt >= m_Settings.ReconnectSeconds)
+			m_Departed.pop_front();
+	}
+
+	std::string NetworkSystem::GetScenePath() const
+	{
+		// Outside the project it is absolute, which means nothing to another machine.
+		const std::string& path = m_Scene.GetPath();
+		const bool shared = path.size() <= NetProtocol::MaxScenePathLength && !FileSystem::PathFromUtf8(path).is_absolute();
+		return shared ? path : std::string();
 	}
 
 	void NetworkSystem::LeaveHost(NetDisconnectReason reason, bool tellHost)
@@ -525,6 +567,9 @@ namespace Suevite {
 		if (tellHost && m_HostHandle)
 			m_Transport->Disconnect(*m_HostHandle, static_cast<uint32_t>(reason));
 		m_HostHandle.reset();
+		// Its scene no longer matters here (Scene forgets the load too).
+		m_NextSceneEpoch.reset();
+		m_HeldEvents.clear();
 		m_State = NetConnectionState::Disconnected;
 		m_DisconnectReason = reason;
 		SV_CORE_WARN("Network: disconnected from the host: {}", DescribeDisconnectReason(reason));
@@ -554,7 +599,7 @@ namespace Suevite {
 				Kick(handle, NetDisconnectReason::InvalidPacket, fmt::format("it sent script messages faster than Network.MaxMessagesPerSecond ({}) allows for too long", m_Settings.MaxMessagesPerSecond));
 				return;
 			}
-			inbox.Push(data);
+			inbox.Push(data, connection.SceneEpoch);
 			return;
 		}
 		std::string error;
@@ -574,13 +619,29 @@ namespace Suevite {
 			AcceptHello(connection, std::get<NetHello>(message->Body));
 			return;
 		}
+		if (message->Type == NetMessageType::SceneLoaded)
+		{
+			const uint32_t epoch = std::get<NetSceneLoaded>(message->Body).SceneEpoch;
+			if (epoch > m_SceneEpoch)
+			{
+				Kick(handle, NetDisconnectReason::InvalidPacket, "it loaded a scene the host never named");
+				return;
+			}
+			// An older one: the host went on meanwhile, and the client will too.
+			if (epoch == m_SceneEpoch && connection.SceneEpoch != epoch)
+			{
+				connection.SceneEpoch = epoch;
+				PushEvent({ .Type = NetworkEvent::Kind::PeerReady, .Peer = connection.PeerId });
+			}
+			return;
+		}
 		if (message->Type != NetMessageType::ClientUpdate)
 		{
-			Kick(handle, NetDisconnectReason::InvalidPacket, "an admitted client sends only ClientUpdate and Script messages");
+			Kick(handle, NetDisconnectReason::InvalidPacket, "an admitted client sends only ClientUpdate, Script and SceneLoaded messages");
 			return;
 		}
 		const NetState& state = std::get<NetState>(message->Body);
-		if (state.Sequence <= connection.LastApplied)
+		if (state.Sequence <= connection.LastApplied || state.SceneEpoch != m_SceneEpoch || !IsInScene(connection))
 		{
 			m_Statistics.StaleMessages++;
 			return;
@@ -614,24 +675,158 @@ namespace Suevite {
 			Kick(handle, NetDisconnectReason::GameMismatch, "'" + hello.Game + "' " + hello.GameVersion + ", the host plays '" + m_Identity.Game + "' " + m_Identity.GameVersion);
 			return;
 		}
-		if (const uint32_t admitted = GetAdmittedCount(); admitted >= m_Settings.MaxClients)
+		// The same client, back before the host noticed that its old connection is dead: the new one takes its place.
+		const auto holds = [&hello](const auto& holder) { return hello.Token.IsValid() && holder.Token == hello.Token; };
+		const auto previous = std::ranges::find_if(m_Connections, [&](const auto& entry) { return entry.second.IsAdmitted() && holds(entry.second); });
+		const bool replaces = previous != m_Connections.end();
+		if (const uint32_t admitted = GetAdmittedCount() - (replaces ? 1 : 0); admitted >= m_Settings.MaxClients)
 		{
 			Kick(handle, NetDisconnectReason::ServerFull, std::to_string(admitted) + " clients are connected");
 			return;
 		}
+		if (replaces)
+			Kick(previous->first, NetDisconnectReason::Replaced, "from " + connection.Address);
+		ForgetExpiredPeers();
+		const auto departed = std::ranges::find_if(m_Departed, holds);
+		const bool returning = departed != m_Departed.end();
+
+		NetWelcome welcome{ .PeerId = returning ? departed->PeerId : m_NextPeerId, .TickRate = m_Settings.TickRate, .SceneEpoch = m_SceneEpoch, .Returning = returning };
+		if (returning)
+			welcome.Token = departed->Token;
+		else if (m_Settings.ReconnectSeconds > 0.0f)
+			welcome.Token = NetToken::Create();
+		// One that comes back may have missed a restart of the scene it is in.
+		const std::string scene = GetScenePath();
+		const bool inScene = scene.empty() || (hello.Scene == scene && (!returning || hello.SceneEpoch == 0 || hello.SceneEpoch == m_SceneEpoch));
+		if (!inScene)
+			welcome.Scene = scene;
 		// Without the Welcome the client never joins: refuse it rather than count it.
-		if (!Transmit(handle, NetChannel::Reliable, NetProtocol::EncodeWelcome({ m_NextPeerId, m_Settings.TickRate }), connection.Traffic))
+		if (!Transmit(handle, NetChannel::Reliable, NetProtocol::EncodeWelcome(welcome), connection.Traffic))
 		{
 			Kick(handle, NetDisconnectReason::None, "its Welcome could not be sent");
 			return;
 		}
-		connection.PeerId = m_NextPeerId++;
+		if (returning)
+			m_Departed.erase(departed);
+		else
+			m_NextPeerId++;
+		connection.PeerId = welcome.PeerId;
+		connection.Token = welcome.Token;
 		// A full second of budget to start, so the first snapshots can carry the initial spawns.
 		connection.Tokens = FullBudget();
 		connection.SendCredit = m_Settings.MaxMessagesPerSecond;
 		connection.Received.ReleaseCredit = m_Settings.MaxMessagesPerSecond;
-		SV_CORE_INFO("Network: client {} joined from {}", connection.PeerId, connection.Address);
-		PushEvent({ .Type = NetworkEvent::Kind::PeerConnected, .Peer = connection.PeerId });
+		SV_CORE_INFO("Network: client {} {} from {}", connection.PeerId, returning ? "came back" : "joined", connection.Address);
+		PushEvent({ .Type = NetworkEvent::Kind::PeerConnected, .Peer = connection.PeerId, .Returning = returning });
+		if (inScene)
+		{
+			connection.SceneEpoch = m_SceneEpoch;
+			PushEvent({ .Type = NetworkEvent::Kind::PeerReady, .Peer = connection.PeerId });
+		}
+	}
+
+	void NetworkSystem::AcceptWelcome(const NetWelcome& welcome)
+	{
+		// Before anything says it is connected: a client that cannot load the host's scene never was.
+		if (!welcome.Scene.empty() && !FollowHost(welcome.SceneEpoch, welcome.Scene))
+			return;
+		m_LocalPeerId = welcome.PeerId;
+		m_Token = welcome.Token;
+		// The host decides the rate both directions run at, within what this build accepts.
+		m_TickRate = std::clamp(welcome.TickRate, NetworkSettings::MinTickRate, NetworkSettings::MaxTickRate);
+		if (m_TickRate != welcome.TickRate)
+			SV_CORE_WARN("Network: the host's tick rate {} is outside [{}, {}]; sending at {}", welcome.TickRate, NetworkSettings::MinTickRate, NetworkSettings::MaxTickRate, m_TickRate);
+		m_State = NetConnectionState::Connected;
+		m_ClientTokens = FullBudget();
+		m_ClientSendCredit = m_Settings.MaxMessagesPerSecond;
+		SV_CORE_INFO("Network: connected to {} as client {}{}", m_HostAddress, m_LocalPeerId, welcome.Returning ? " again" : "");
+		// Loading the host's scene removes them otherwise.
+		if (!m_NextSceneEpoch)
+		{
+			m_SceneEpoch = welcome.SceneEpoch;
+			RemoveLocalNetworkedEntities();
+		}
+		RememberTicket();
+		PushEvent({ .Type = NetworkEvent::Kind::Connected, .Peer = m_LocalPeerId, .Returning = welcome.Returning });
+	}
+
+	bool NetworkSystem::FollowHost(uint32_t epoch, const std::string& scene)
+	{
+		std::string error;
+		if (!m_Scene.RequestHostScene(scene, error))
+		{
+			SV_CORE_ERROR("Network: cannot load the host's scene: {}", error);
+			LeaveHost(NetDisconnectReason::SceneUnavailable, true);
+			return false;
+		}
+		m_NextSceneEpoch = epoch;
+		return true;
+	}
+
+	void NetworkSystem::RememberTicket()
+	{
+		// Only a scene that is loaded: the connection may end before the one asked for is. Until this client has loaded one it
+		// is where the last connection left it.
+		uint32_t epoch = m_SceneEpoch;
+		const auto& tickets = m_Scene.GetNetworkTickets();
+		if (const auto last = tickets.find(m_HostAddress); epoch == 0 && last != tickets.end())
+			epoch = last->second.SceneEpoch;
+		m_Scene.SetNetworkTicket(m_HostAddress, { m_Token, epoch });
+	}
+
+	void NetworkSystem::OnSceneUnloading()
+	{
+		// All of them, as when it was accepted: a persistent one the host has too is spawned again.
+		if (FollowsHostScene())
+			RemoveLocalNetworkedEntities();
+	}
+
+	void NetworkSystem::OnSceneUnloaded(const std::string& path)
+	{
+		if (m_Role == NetworkRole::Host)
+		{
+			m_SceneEpoch++;
+			// What was recorded of the old scene's entities; those that persist start afresh, as their owners do.
+			m_RemoteCharacters.clear();
+			m_PoseHistory.clear();
+			const std::vector<uint8_t> message = NetProtocol::EncodeLoadScene({ m_SceneEpoch, path });
+			std::vector<NetPeerHandle> unreachable;
+			for (auto& [handle, connection] : m_Connections)
+			{
+				if (!connection.IsAdmitted())
+					continue;
+				connection.Sender.Reset();
+				if (!Transmit(handle, NetChannel::Reliable, message, connection.Traffic))
+					unreachable.push_back(handle);
+			}
+			for (NetPeerHandle handle : unreachable)
+				Kick(handle, NetDisconnectReason::None, "it could not be told about the host's new scene");
+			return;
+		}
+		m_RemoteEntities.clear();
+		m_PendingParents.clear();
+		m_Interpolation.clear();
+		m_Predicted.clear();
+		m_GoneEntities.clear();
+		m_ClientSender.Reset();
+		// RPCs that waited for entities of the old scene have none to call; what waited behind them goes on.
+		for (PendingScript& pending : std::exchange(m_PendingScripts, {}))
+		{
+			if (pending.Event.Type == NetworkEvent::Kind::Rpc)
+				m_Statistics.ScriptMessagesDropped++;
+			else
+				PushEvent(std::move(pending.Event));
+		}
+		if (!m_NextSceneEpoch)
+			return;
+		m_SceneEpoch = *m_NextSceneEpoch;
+		m_NextSceneEpoch.reset();
+		RememberTicket();
+		if (m_HostHandle && !Transmit(*m_HostHandle, NetChannel::Reliable, NetProtocol::EncodeSceneLoaded({ m_SceneEpoch }), m_HostTraffic))
+		{
+			SV_CORE_ERROR("Network: the host could not be told that its scene is loaded");
+			LeaveHost(NetDisconnectReason::ConnectionFailed, true);
+		}
 	}
 
 	void NetworkSystem::HandleClientMessage(const std::vector<uint8_t>& data, NetChannel channel)
@@ -654,18 +849,20 @@ namespace Suevite {
 					LeaveHost(NetDisconnectReason::InvalidPacket, true);
 					return;
 				}
-				const NetWelcome& welcome = std::get<NetWelcome>(message->Body);
-				m_LocalPeerId = welcome.PeerId;
-				// The host decides the rate both directions run at, within what this build accepts.
-				m_TickRate = std::clamp(welcome.TickRate, NetworkSettings::MinTickRate, NetworkSettings::MaxTickRate);
-				if (m_TickRate != welcome.TickRate)
-					SV_CORE_WARN("Network: the host's tick rate {} is outside [{}, {}]; sending at {}", welcome.TickRate, NetworkSettings::MinTickRate, NetworkSettings::MaxTickRate, m_TickRate);
-				m_State = NetConnectionState::Connected;
-				m_ClientTokens = FullBudget();
-				m_ClientSendCredit = m_Settings.MaxMessagesPerSecond;
-				SV_CORE_INFO("Network: connected to {} as client {}", m_HostAddress, m_LocalPeerId);
-				RemoveLocalNetworkedEntities();
-				PushEvent({ .Type = NetworkEvent::Kind::Connected, .Peer = m_LocalPeerId });
+				AcceptWelcome(std::get<NetWelcome>(message->Body));
+				return;
+			}
+			case NetMessageType::LoadScene:
+			{
+				const NetLoadScene& load = std::get<NetLoadScene>(message->Body);
+				if (m_State != NetConnectionState::Connected || load.SceneEpoch <= m_SceneEpoch)
+				{
+					SV_CORE_ERROR("Network: the host named a scene before its Welcome, or an older one");
+					LeaveHost(NetDisconnectReason::InvalidPacket, true);
+					return;
+				}
+				SV_CORE_INFO("Network: the host loaded '{}'; following it", load.Scene);
+				FollowHost(load.SceneEpoch, load.Scene);
 				return;
 			}
 			case NetMessageType::Snapshot:
@@ -674,7 +871,7 @@ namespace Suevite {
 				if (m_State != NetConnectionState::Connected)
 					return;
 				const NetState& state = std::get<NetState>(message->Body);
-				if (state.Sequence <= m_LastSnapshot)
+				if (state.Sequence <= m_LastSnapshot || state.SceneEpoch != m_SceneEpoch)
 				{
 					m_Statistics.StaleMessages++;
 					return;
@@ -698,6 +895,7 @@ namespace Suevite {
 				return;
 			case NetMessageType::Hello:
 			case NetMessageType::ClientUpdate:
+			case NetMessageType::SceneLoaded:
 				break;
 		}
 		SV_CORE_ERROR("Network: the host sent a message only clients send");
@@ -1302,6 +1500,10 @@ namespace Suevite {
 			{
 				if (!connection.IsAdmitted())
 					continue;
+				const size_t budget = refill(connection.Tokens);
+				// Still loading the scene: there is nothing to show it yet.
+				if (!IsInScene(connection))
+					continue;
 				const uint32_t peer = connection.PeerId;
 				// The client decides the values of what it owns, and the position of the characters the host moves by its inputs
 				// (which it corrects from their states instead); it hears who owns them and which components they have.
@@ -1316,20 +1518,20 @@ namespace Suevite {
 					return ReplicationScope::Everything;
 				};
 				const NetStateExtras extras{ .Time = m_Clock, .Predictions = BuildPredictions(peer) };
-				const std::vector<uint8_t> message = connection.Sender.Build(world, connection.LastApplied, refill(connection.Tokens), filter, extras);
+				const std::vector<uint8_t> message = connection.Sender.Build(world, connection.LastApplied, budget, filter, extras, m_SceneEpoch);
 				if (Transmit(handle, NetChannel::Unreliable, message, connection.Traffic))
 					connection.Tokens -= static_cast<double>(message.size());
 			}
 		}
 		// A client that spent its budget skips the tick: what it would send waits, and the host never receives more than
 		// MaxBytesPerSecond from it (one message of debt at most).
-		else if (m_State == NetConnectionState::Connected && m_HostHandle)
+		else if (m_State == NetConnectionState::Connected && m_HostHandle && !m_NextSceneEpoch)
 		{
 			const NetPeerHandle host = *m_HostHandle;
 			if (const size_t budget = refill(m_ClientTokens); budget > 0)
 			{
 				const NetStateExtras extras{ .Inputs = std::move(inputs) };
-				const std::vector<uint8_t> message = m_ClientSender.Build(CaptureWorld(), m_LastSnapshot, budget, {}, extras);
+				const std::vector<uint8_t> message = m_ClientSender.Build(CaptureWorld(), m_LastSnapshot, budget, {}, extras, m_SceneEpoch);
 				if (Transmit(host, NetChannel::Unreliable, message, m_HostTraffic))
 					m_ClientTokens -= static_cast<double>(message.size());
 			}
@@ -1345,11 +1547,11 @@ namespace Suevite {
 		{
 			for (const auto& [handle, connection] : m_Connections)
 				if (connection.IsAdmitted())
-					result.push_back({ connection.PeerId, connection.Address, m_Transport->GetRoundTripTime(handle), connection.Sender.GetKnownEntityCount(), connection.Traffic });
+					result.push_back({ connection.PeerId, connection.Address, m_Transport->GetRoundTripTime(handle), connection.Sender.GetKnownEntityCount(), connection.Traffic, IsInScene(connection) });
 			std::ranges::sort(result, {}, &NetConnectionInfo::PeerId);
 		}
 		else if (m_State == NetConnectionState::Connected && m_HostHandle)
-			result.push_back({ 0, m_HostAddress, m_Transport->GetRoundTripTime(*m_HostHandle), m_RemoteEntities.size(), m_HostTraffic });
+			result.push_back({ 0, m_HostAddress, m_Transport->GetRoundTripTime(*m_HostHandle), m_RemoteEntities.size(), m_HostTraffic, true });
 		return result;
 	}
 
@@ -1477,9 +1679,9 @@ namespace Suevite {
 		// A full event queue would drop them: they wait (keeping their credit) unless the client left.
 		while (!inbox.Messages.empty() && (all || (inbox.ReleaseCredit >= 1.0 && m_Events.size() < MaxQueuedEvents)))
 		{
-			const std::vector<uint8_t> bytes = inbox.Pop();
+			const Inbox::Message queued = inbox.Pop();
 			inbox.ReleaseCredit -= 1.0;
-			std::optional<NetMessage> message = NetProtocol::Decode(bytes, Schema(), outError);
+			std::optional<NetMessage> message = NetProtocol::Decode(queued.Bytes, Schema(), outError);
 			NetScriptMessage* script = message ? std::get_if<NetScriptMessage>(&message->Body) : nullptr;
 			if (!script)
 			{
@@ -1489,6 +1691,12 @@ namespace Suevite {
 				m_Statistics.ScriptMessagesDropped += 1 + inbox.Messages.size();
 				inbox = {};
 				return false;
+			}
+			// Its entity may have a namesake here (the scene started again), which the client did not mean.
+			if (script->Kind == NetScriptKind::Rpc && queued.SceneEpoch != m_SceneEpoch)
+			{
+				m_Statistics.ScriptMessagesDropped++;
+				continue;
 			}
 			HandleScriptMessage(connection.PeerId, std::move(*script), true, connection.Reported);
 		}

@@ -1505,6 +1505,10 @@ function Network.GetDisconnectReason() end
 ---@return integer|nil
 function Network.GetPeerId() end
 
+---A client's token to come back as the same peer with (Network.Connect), or nil. Keep it secret.
+---@return string|nil
+function Network.GetReconnectToken() end
+
 ---A host's connected clients; a client's { 0 } once connected.
 ---@return integer[]
 function Network.GetPeers() end
@@ -1550,9 +1554,10 @@ function Network.Host(port) end
 ---Joins a host from the end of the frame; false and the reason when the address cannot be used, a session is active, or a session change or scene load waits.
 ---@param address string
 ---@param port? integer default the project's Network.Port
+---@param token? string what Network.GetReconnectToken returned in an earlier run of the game; within one run it is sent by itself
 ---@return boolean ok
 ---@return string? error
-function Network.Connect(address, port) end
+function Network.Connect(address, port, token) end
 
 ---Ends the session at the end of the frame.
 function Network.Disconnect() end
@@ -1591,7 +1596,7 @@ function Network.Rpc(entity, method, target, ...) end
 ---@return string? error
 function Network.RpcUnreliable(entity, method, target, ...) end
 
----Subscribes to a message, or to "Connected", "Disconnected", "PeerConnected" or "PeerDisconnected".
+---Subscribes to a message, or to "Connected", "Disconnected", "PeerConnected", "PeerReady" or "PeerDisconnected".
 ---@param name string
 ---@param fn fun(...: any)
 ---@return NetworkHandle

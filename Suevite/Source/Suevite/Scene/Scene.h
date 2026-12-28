@@ -7,6 +7,7 @@
 #include "Suevite/Core/UUID.h"
 #include "Suevite/Core/UuidList.h"
 #include "Suevite/Math/Random.h"
+#include "Suevite/Network/NetToken.h"
 #include "Suevite/Physics/FixedTimestep.h"
 #include "Suevite/Physics/PhysicsLayers.h"
 #include "Suevite/Renderer/Fsr1Settings.h"
@@ -19,6 +20,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -235,8 +237,13 @@ namespace Suevite {
 		// level) is skipped with its descendants in the file. Elapsed time and the frame count keep running. The
 		// file is read and validated now: false (with outError, and nothing changed) when it cannot be loaded or
 		// the scene is not playing. A later request in the same frame replaces an earlier one; one made while a
-		// load is applied (in OnDestroy or OnCreate) runs at the end of the next update.
+		// load is applied (in OnDestroy or OnCreate) runs at the end of the next update. During a network session only the
+		// host loads scenes, and its clients follow (NetworkSystem): refused on a client that is connecting or connected, and
+		// while a session waits to start.
 		bool RequestLoad(const std::string& path, std::string& outError);
+		// The load a client's NetworkSystem asks for when its host names a scene: without the scene's networked entities (and
+		// what is under them), which the host spawns. Forgotten when the session ends before the end of the frame.
+		bool RequestHostScene(const std::string& path, std::string& outError);
 		bool HasPendingLoad() const { return m_PendingLoad != nullptr; }
 		// How long after a load of another scene what only the old one used is released from the AssetManager. The new scene
 		// first shows what it asks for by name (images its scripts draw, prefabs they spawn), which no component says.
@@ -264,7 +271,7 @@ namespace Suevite {
 		// before the scripts of every update and sends after the last system. Attach it before OnRuntimeStart: a client's
 		// runtime entity UUIDs then come from a stream of their own (the session seed mixed with a constant), independent of
 		// the host's, so what a client spawns locally practically never takes an ID the host gives its networked entities.
-		// Scene loads are refused while one is attached. Replacing a session ends the old one.
+		// Replacing a session ends the old one.
 		void StartNetwork(Scope<NetworkSystem> network);
 		// Ends the session (peers are told: ServerShutdown from a host, ClientQuit from a client).
 		void StopNetwork();
@@ -280,6 +287,16 @@ namespace Suevite {
 		// keep their source's.
 		void SetNetworkTransports(Ref<NetTransportFactory> transports) { m_NetworkTransports = std::move(transports); }
 		const Ref<NetTransportFactory>& GetNetworkTransports();
+
+		// What this scene's client sessions leave for the next connection to the same host (by address), which then knows the
+		// client again: until play stops. A ticket whose token is not valid removes the host's.
+		struct NetworkTicket
+		{
+			NetToken Token;
+			uint32_t SceneEpoch = 0;
+		};
+		const std::map<std::string, NetworkTicket>& GetNetworkTickets() const { return m_NetworkTickets; }
+		void SetNetworkTicket(const std::string& address, const NetworkTicket& ticket);
 
 		// Set by gameplay code (Lua Game.Quit) to ask the host application to stop the game.
 		void RequestQuit() { m_QuitRequested = true; }
@@ -364,6 +381,8 @@ namespace Suevite {
 		// Unload passes for entities spawned by OnDestroy while the old scene is torn down.
 		static constexpr int MaxUnloadPasses = 8;
 
+		// Reads and validates a scene file for the end of the update (RequestLoad, RequestHostScene).
+		bool PrepareLoad(const std::string& path, bool fromHost, std::string& outError);
 		void ApplyPendingLoad();
 		void ReleaseUnusedAssets(uint64_t mark);
 		// Logs a scene-load problem and reports it as a script error.
@@ -488,6 +507,7 @@ namespace Suevite {
 		Scope<NetworkSystem> m_PendingNetworkStart;
 		bool m_PendingNetworkStop = false;
 		Ref<NetTransportFactory> m_NetworkTransports;
+		std::map<std::string, NetworkTicket> m_NetworkTickets;
 		// The seed of the runtime UUID stream: a client's differs from the host's (StartNetwork).
 		uint32_t IdentitySeed() const;
 

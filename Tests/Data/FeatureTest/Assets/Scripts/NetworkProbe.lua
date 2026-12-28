@@ -22,7 +22,8 @@ Probe.Rpcs = { Wave = "Owner", Cheer = "Host" }
 function Probe:OnCreate()
 	NetworkProbe.Entity = self.Entity
 	NetworkProbe.Log = {}
-	Network.On("PeerConnected", function(peer) table.insert(NetworkProbe.Log, "Joined" .. peer) end)
+	Network.On("PeerConnected", function(peer, returning) table.insert(NetworkProbe.Log, (returning and "Returned" or "Joined") .. peer) end)
+	Network.On("PeerReady", function(peer) table.insert(NetworkProbe.Log, "Ready" .. peer) end)
 	Network.On("PeerDisconnected", function(peer, reason) table.insert(NetworkProbe.Log, "Left" .. peer .. reason) end)
 	Network.On("Connected", function(peer) table.insert(NetworkProbe.Log, "Connected" .. peer) end)
 	Network.On("Ping", function(sender, value)
@@ -59,6 +60,8 @@ function NetworkProbe.CheckOffline()
 	Check("Network.GetPeers offline", #Network.GetPeers() == 0)
 	Check("Network.GetPort offline", Network.GetPort() == nil)
 	Check("Network.GetDisconnectReason offline", Network.GetDisconnectReason() == nil)
+	Check("Network.GetReconnectToken offline", Network.GetReconnectToken() == nil)
+	ExpectError("Network.Connect token", function() Network.Connect("localhost", 1, "not a token") end, "reconnect token")
 	Check("Network.GetRoundTripTime offline", Network.GetRoundTripTime() == nil)
 	Check("Network.GetTime offline", Network.GetTime() >= 0)
 	Check("Network.GetViewTime offline", Network.GetViewTime() == Network.GetTime())
@@ -88,7 +91,9 @@ function NetworkProbe.CheckHost()
 	Check("Network.GetPeers host", #Network.GetPeers() == 1 and Network.GetPeers()[1] == 1)
 	Check("Network.GetPort host", Network.GetPort() ~= nil)
 	Check("Network.GetRoundTripTime host", Network.GetRoundTripTime(1) > 0)
-	Check("Network PeerConnected", Logged("Joined1"))
+	Check("Network PeerConnected", Logged("Joined1") and not Logged("Returned1"))
+	Check("Network PeerReady", Logged("Ready1"))
+	Check("Network.GetReconnectToken host", Network.GetReconnectToken() == nil)
 	Check("Network.HasAuthority host", Network.HasAuthority(probe))
 	Check("Network.IsOwner host", not Network.IsOwner(probe))
 	Check("Network.Rpc to the owner", Network.Rpc(probe, "Cheer", "Owner", "go") == true)
@@ -135,6 +140,41 @@ function NetworkProbe.CheckHostAfter()
 	Check("Network inputs move the host's character", NetworkProbe.Entity.Translation.z > 1)
 	Check("Network Ping", Logged("Ping1:41"))
 	Check("Network Wave", Logged("Wave1:hello"))
+	return NetworkProbe.Report()
+end
+
+-- The client leaves and comes back: Connect sends the token by itself, and the host knows the peer again.
+function NetworkProbe.LeaveSession()
+	NetworkProbe.Token = Network.GetReconnectToken()
+	Check("Network.GetReconnectToken client", NetworkProbe.Token ~= nil and #NetworkProbe.Token == 32)
+	Network.Disconnect()
+	return NetworkProbe.Report()
+end
+
+function NetworkProbe.Rejoin(port)
+	Check("Network.Connect again", Network.Connect("localhost", port) == true)
+	return NetworkProbe.Report()
+end
+
+function NetworkProbe.CheckRejoined()
+	Check("Network.GetPeerId after coming back", Network.GetPeerId() == 1 and Network.GetReconnectToken() == NetworkProbe.Token)
+	Check("Network.IsPredicted after coming back", Network.IsPredicted(NetworkProbe.Entity))
+	ExpectError("Scene.Load on a client", function() Scene.Load("Assets/Scenes/NetworkLevel.bscene") end, "only the host loads scenes")
+	return NetworkProbe.Report()
+end
+
+-- The host knew the peer again; it changes the scene, and its client follows.
+function NetworkProbe.ChangeScene()
+	Check("Network PeerConnected returning", Logged("Returned1"))
+	Scene.Load("Assets/Scenes/NetworkLevel.bscene")
+	return NetworkProbe.Report()
+end
+
+function NetworkProbe.CheckChanged()
+	Check("Scene.Load in a session", Scene.GetPath() == "Assets/Scenes/NetworkLevel.bscene" and Scene.FindEntityByName("Ground") == nil)
+	Check("Network session after Scene.Load", Network.GetState() == "Connected" and NetworkProbe.Entity.Name == "LevelProbe")
+	Check("Network PeerReady after Scene.Load", Network.IsClient() or Logged("Ready1"))
+	Check("Network.IsPredicted after Scene.Load", Network.IsHost() or Network.IsPredicted(NetworkProbe.Entity))
 	return NetworkProbe.Report()
 end
 

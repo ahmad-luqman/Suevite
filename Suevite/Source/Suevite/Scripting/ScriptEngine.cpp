@@ -1398,6 +1398,7 @@ namespace Suevite {
 			case NetworkEvent::Kind::Connected:
 				name = NetProtocol::ConnectedEvent;
 				args.push_back(sol::make_object(lua, event.Peer));
+				args.push_back(sol::make_object(lua, event.Returning));
 				break;
 			case NetworkEvent::Kind::Disconnected:
 				name = NetProtocol::DisconnectedEvent;
@@ -1406,12 +1407,17 @@ namespace Suevite {
 			case NetworkEvent::Kind::PeerConnected:
 				name = NetProtocol::PeerConnectedEvent;
 				args.push_back(sol::make_object(lua, event.Peer));
+				args.push_back(sol::make_object(lua, event.Returning));
+				break;
+			case NetworkEvent::Kind::PeerReady:
+				name = NetProtocol::PeerReadyEvent;
+				args.push_back(sol::make_object(lua, event.Peer));
 				break;
 			case NetworkEvent::Kind::PeerDisconnected:
 				name = NetProtocol::PeerDisconnectedEvent;
 				args.push_back(sol::make_object(lua, event.Peer));
 				args.push_back(sol::make_object(lua, std::string(NetDisconnectReasonName(event.Reason))));
-				// A departed client's problem budget goes with it (peer IDs are never reused).
+				// A departed client's problem budget goes with it (only the same client gets its peer ID again).
 				m_ReportedNetworkProblems.erase(event.Peer);
 				break;
 			case NetworkEvent::Kind::Message:

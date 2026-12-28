@@ -11,8 +11,8 @@ namespace Suevite {
 
 	namespace {
 
-		// The most a message's type, sequence numbers and three record counts take.
-		constexpr size_t HeaderBytes = 1 + 4 + 4 + 3 * 5;
+		// The most a message's type, sequence numbers, scene epoch and three record counts take.
+		constexpr size_t HeaderBytes = 1 + 4 + 4 + 4 + 3 * 5;
 		const std::vector<uint8_t> Present = { 1 };
 		const std::vector<uint8_t> Absent = { 0 };
 
@@ -180,7 +180,7 @@ namespace Suevite {
 			TrackFor(track, value).MarkSent(value.Bytes, sequence);
 	}
 
-	std::vector<uint8_t> ReplicationSender::Build(const ReplicationWorld& world, uint32_t acknowledged, size_t budget, const ReplicationFilter& filter, const NetStateExtras& extras)
+	std::vector<uint8_t> ReplicationSender::Build(const ReplicationWorld& world, uint32_t acknowledged, size_t budget, const ReplicationFilter& filter, const NetStateExtras& extras, uint32_t sceneEpoch)
 	{
 		const bool hostToClient = m_Options.Direction == ReplicationDirection::HostToClient;
 		const uint32_t sequence = m_NextSequence++;
@@ -329,7 +329,7 @@ namespace Suevite {
 			while (m_History.size() > m_Options.HistoryLength)
 				m_History.pop_front();
 		}
-		return NetProtocol::AssembleState(hostToClient ? NetMessageType::Snapshot : NetMessageType::ClientUpdate, sequence, acknowledged, spawns, updates, sentDespawns, extras);
+		return NetProtocol::AssembleState(hostToClient ? NetMessageType::Snapshot : NetMessageType::ClientUpdate, sequence, acknowledged, sceneEpoch, spawns, updates, sentDespawns, extras);
 	}
 
 	bool ReplicationSender::Acknowledge(uint32_t sequence)
@@ -368,6 +368,13 @@ namespace Suevite {
 		}
 		m_History.pop_front();
 		return true;
+	}
+
+	void ReplicationSender::Reset()
+	{
+		m_Entities.clear();
+		m_History.clear();
+		m_Deferred = 0;
 	}
 
 	size_t ReplicationSender::GetKnownEntityCount() const

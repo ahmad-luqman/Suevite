@@ -1,0 +1,59 @@
+{
+	"Format": "SueviteScene",
+	"Version": 1,
+	"Name": "NetworkLevel",
+	"Physics": {
+		"Gravity": [
+			0,
+			-3,
+			0
+		]
+	},
+	"Entities": [
+		{
+			"ID": 9500,
+			"Name": "Floor",
+			"Parent": 0,
+			"Components": {
+				"Transform": {
+					"Translation": [
+						0,
+						-0.5,
+						0
+					]
+				},
+				"RigidBody": {},
+				"BoxCollider": {
+					"HalfExtents": [
+						20,
+						0.5,
+						20
+					]
+				}
+			}
+		},
+		{
+			"ID": 9501,
+			"Name": "LevelProbe",
+			"Parent": 0,
+			"Components": {
+				"Transform": {
+					"Translation": [
+						0,
+						1,
+						0
+					]
+				},
+				"Networked": {
+					"Owner": 1,
+					"Authority": "Predicted"
+				},
+				"CapsuleCollider": {},
+				"CharacterController": {},
+				"Script": {
+					"Script": "Assets/Scripts/NetworkProbe.lua"
+				}
+			}
+		}
+	]
+}

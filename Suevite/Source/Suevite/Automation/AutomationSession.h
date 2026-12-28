@@ -386,6 +386,8 @@ namespace Suevite {
 		std::vector<std::pair<size_t, std::vector<std::string>>> m_EndedClientErrors;
 		// Ends every in-process client (StopPlay, which forgets the in-process network once the play scene's session ends).
 		void StopNetworkClients();
+		// The assets of every scene this session holds, which a scene load in one of them must not release.
+		void CollectSceneAssets(std::unordered_set<std::string>& outKeys);
 		// Ends in-process client `index` (from 1), keeping its script errors for TakeEndedClientErrors, and resets the input
 		// peer when it had the input. False when there is no such client.
 		bool EndNetworkClient(size_t index);
