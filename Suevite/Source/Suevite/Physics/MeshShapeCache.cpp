@@ -1,11 +1,14 @@
 #include "Suevite/Physics/MeshShapeCache.h"
 
 #include "Suevite/Asset/AssetManager.h"
+#include "Suevite/Core/Hash.h"
 #include "Suevite/Physics/JoltUtils.h"
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
+#include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,12 +25,41 @@ namespace Suevite::PhysicsInternal {
 			// Unscaled shape in the mesh's local space; null when cooking failed.
 			JPH::Ref<JPH::Shape> Shape;
 			std::string Error;
+			uint64_t Hash = 0;
 		};
 
 		using MeshShapeKey = std::tuple<std::string, uint32_t, bool>;
 		std::mutex s_MeshShapeMutex;
 		std::map<MeshShapeKey, CookedMeshShape> s_MeshShapes;
 		uint64_t s_MeshShapeCookCount = 0;
+
+		uint64_t HashTriangles(const MeshSource& source, uint32_t meshIndex)
+		{
+			// Their vertices come from sin and cos, whose last bits differ between platforms.
+			if (source.Key.starts_with("builtin://"))
+				return HashFnv1a64(source.Key);
+			// A sum, since importing may order triangles and their corners differently on another platform.
+			uint64_t sum = 0;
+			for (uint32_t submeshIndex : source.Meshes[meshIndex].Submeshes)
+			{
+				const Submesh& submesh = source.Submeshes[submeshIndex];
+				for (uint32_t i = 0; i + 2 < submesh.IndexCount; i += 3)
+				{
+					const uint32_t* index = &source.Indices[submesh.BaseIndex + i];
+					if (index[0] >= submesh.VertexCount || index[1] >= submesh.VertexCount || index[2] >= submesh.VertexCount)
+						continue;
+					std::array<std::array<float, 3>, 3> corners;
+					for (size_t corner = 0; corner < 3; corner++)
+					{
+						const glm::vec3& position = source.Vertices[submesh.BaseVertex + index[corner]].Position;
+						corners[corner] = { position.x, position.y, position.z };
+					}
+					std::ranges::rotate(corners, std::ranges::min_element(corners));
+					sum += HashBytes64(corners.data(), sizeof(corners));
+				}
+			}
+			return sum;
+		}
 
 		CookedMeshShape CookMeshShape(const Ref<MeshSource>& source, uint32_t meshIndex, bool convex)
 		{
@@ -126,6 +158,8 @@ namespace Suevite::PhysicsInternal {
 		if (inserted || it->second.Source.lock() != source)
 		{
 			it->second = CookMeshShape(source, meshIndex, convex);
+			if (it->second.Shape)
+				it->second.Hash = HashTriangles(*source, meshIndex);
 			s_MeshShapeCookCount++;
 			// Entries of unloaded or reloaded meshes would otherwise keep their shapes alive until the
 			// cache is cleared; new cooks are rare, so pruning here costs little. Only after cooking: a
@@ -134,6 +168,13 @@ namespace Suevite::PhysicsInternal {
 		}
 		outError = it->second.Error;
 		return it->second.Shape;
+	}
+
+	uint64_t GetMeshShapeHash(const std::string& key, uint32_t meshIndex, bool convex)
+	{
+		std::scoped_lock lock(s_MeshShapeMutex);
+		const auto found = s_MeshShapes.find(MeshShapeKey(key, meshIndex, convex));
+		return found != s_MeshShapes.end() ? found->second.Hash : 0;
 	}
 
 	uint64_t GetMeshShapeCookCount()

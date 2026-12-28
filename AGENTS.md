@@ -120,7 +120,7 @@ Other directories: `Docs/` (scripting API, rendering guide, generated command/co
 - **Navigation.** `navigation.bake` (`Navigation/NavMeshBaker`: Recast, one job per tile) measures the static bodies
   `StaticPhysicsShapes::CollectGeometry` copies out, in the NavMesh entity's own space, and writes `.bnavmesh` (`Asset/NavMeshData`: strict binary with
   Recast's polygons, never Detour's blobs, which nothing can check; `NavMeshSurface` makes Detour's tiles at load). Recast sees surfaces only, so
-  `CloseSolids` closes the cells inside convex shapes. The file keeps a hash of the colliders' settings and rounded places: a new collider kind goes into
+  `CloseSolids` closes the cells inside convex shapes. The file keeps a hash of the colliders' settings, triangles and rounded places: a new collider kind goes into
   `DescribeColliders`. `NavMeshSet` answers queries in world space, running or not. `NavigationSystem` (scripts before it, animation and physics after)
   keeps a `dtCrowd` per mesh and starts every update from where the entity really is; a character gets the velocity that leads to
   the crowd's place, anything else its transform. The crowd avoids walls too, so near the end of its way an agent stops

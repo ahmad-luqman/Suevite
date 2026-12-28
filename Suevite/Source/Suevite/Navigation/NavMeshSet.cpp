@@ -28,6 +28,11 @@ namespace Suevite {
 		m_Overrides[entity] = std::move(mesh);
 	}
 
+	void NavMeshSet::ClearMesh(UUID entity)
+	{
+		m_Overrides.erase(entity);
+	}
+
 	void NavMeshSet::Refresh(Scene& scene)
 	{
 		const std::vector<Mesh> before = std::exchange(m_Meshes, {});
