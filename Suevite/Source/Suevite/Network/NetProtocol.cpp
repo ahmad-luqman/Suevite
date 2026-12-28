@@ -260,6 +260,7 @@ namespace Suevite {
 				WriteVec3(writer, prediction.State.Velocity);
 				writer.WriteFloat(prediction.State.SinceGrounded);
 				writer.WriteU8(prediction.State.Jumped ? 1 : 0);
+				WriteVec3(writer, prediction.Scale);
 			}
 
 			void WriteInputs(NetWriter& writer, const NetInputs& inputs)
@@ -288,6 +289,9 @@ namespace Suevite {
 					writer.WriteVarUInt(extras.Inputs.size());
 					for (const NetInputs& inputs : extras.Inputs)
 						WriteInputs(writer, inputs);
+					writer.WriteVarUInt(extras.Missing.size());
+					for (UUID uuid : extras.Missing)
+						writer.WriteU64(uuid);
 				}
 			}
 
@@ -297,7 +301,7 @@ namespace Suevite {
 					return false;
 				uint8_t jumped = 0;
 				CharacterState& state = prediction.State;
-				if (!reader.ReadU32(prediction.Input) || !ReadVec3(reader, state.Position) || !ReadVec3(reader, state.Velocity) || !reader.ReadFloat(state.SinceGrounded) || !reader.ReadU8(jumped))
+				if (!reader.ReadU32(prediction.Input) || !ReadVec3(reader, state.Position) || !ReadVec3(reader, state.Velocity) || !reader.ReadFloat(state.SinceGrounded) || !reader.ReadU8(jumped) || !ReadVec3(reader, prediction.Scale))
 					return Fail(reader, outError, "a predicted character's state is truncated or not finite");
 				if (jumped > 1)
 					return Fail(reader, outError, "a predicted character's jump flag is out of range");
@@ -397,6 +401,17 @@ namespace Suevite {
 							return false;
 						if (!characters.insert(inputs.Entity).second)
 							return Fail(reader, outError, "a character's inputs appear twice in one message");
+					}
+					if (!reader.ReadCount(count, MaxMissingEntities))
+						return Fail(reader, outError, "the missing entity count is malformed or too large");
+					extras.Missing.resize(count);
+					std::unordered_set<UUID> missing;
+					for (UUID& uuid : extras.Missing)
+					{
+						if (!ReadUuid(reader, uuid, outError))
+							return false;
+						if (!missing.insert(uuid).second)
+							return Fail(reader, outError, "an entity is missing twice in one message");
 					}
 				}
 				return true;
@@ -503,6 +518,8 @@ namespace Suevite {
 			// Far beyond any world physics handles well; a host sending more is broken or hostile.
 			if (!WithinMagnitude(state.Position, MaxPredictedCoordinate) || !WithinMagnitude(state.Velocity, MaxInputSpeed))
 				return "a predicted character's position or velocity is out of range";
+			if (!WithinMagnitude(prediction.Scale, MaxPredictedCoordinate))
+				return "a predicted character's scale is out of range";
 			return {};
 		}
 

@@ -212,8 +212,9 @@ namespace Suevite {
 		bool InterpolatesPhysics() const { return m_InterpolatePhysics; }
 
 		// While alive, the entities physics moves stand where a frame shows them, between the last two steps, instead of
-		// where the simulation has them. For code that draws the scene or places something against what is drawn. Nests;
-		// does nothing unless the scene interpolates.
+		// where the simulation has them (when the scene interpolates), and so do a client's predicted characters that were
+		// corrected, on their way to the corrected place (NetworkSettings::CorrectionSmoothing). For code that draws the scene
+		// or places something against what is drawn. Nests.
 		class ShownPoses
 		{
 		public:
@@ -224,6 +225,7 @@ namespace Suevite {
 
 		private:
 			PhysicsWorld* m_Physics = nullptr;
+			NetworkSystem* m_Network = nullptr;
 		};
 
 		// --- Scene switching (play mode, Lua Scene.Load) ---------------------------------------

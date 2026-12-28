@@ -213,6 +213,11 @@ namespace Suevite {
 		static constexpr size_t MaxUnacknowledgedInputs = 256;
 		// A correction moving a predicted character less than this (meters) is not counted in NetworkStatistics.
 		static constexpr float PredictionTolerance = 0.01f;
+		// A correction farther than this (meters) is a respawn or a teleport: it is shown at once, not smoothed.
+		static constexpr float CorrectionSnapDistance = 3.0f;
+		// How long an entity that a client's scripts destroyed stays gone before the client asks its host for it again: a
+		// pickup taken early is usually gone on the host, too, by then.
+		static constexpr double MissingEntitySeconds = 1.0;
 		// Clients that left whose tokens a host remembers at most (the oldest go first).
 		static constexpr size_t MaxDepartedPeers = 1024;
 
@@ -249,6 +254,11 @@ namespace Suevite {
 		// its clients to load it; a client tells its host that it is there).
 		void OnSceneUnloading();
 		void OnSceneUnloaded(const std::string& path);
+
+		// Scene::ShownPoses: while shown, a client's corrected characters stand on their way to where the corrections put
+		// them; otherwise their TransformComponents hold the simulated place, bit for bit. Calls nest.
+		void ShowCorrections();
+		void HideCorrections();
 
 		// Receives and applies what arrived (a host applies clients' inputs to the characters they predict, a client
 		// corrects its predicted characters), ends handshakes that took too long, hands queued script messages on as events
@@ -386,6 +396,10 @@ namespace Suevite {
 			bool ReportedClamp = false;
 			bool ReportedBacklog = false;
 			bool ReportedReplay = false;
+			// What is added to the character's local translation when it is shown: what corrections moved it by, fading out.
+			glm::vec3 Offset = glm::vec3(0.0f);
+			// The scale the host last sent: only a change is applied, so one that a script gave it here stays until then.
+			std::optional<glm::vec3> HostScale;
 
 			// The number the next input takes.
 			uint32_t Next() const { return First + static_cast<uint32_t>(Unacknowledged.size()); }
@@ -474,6 +488,7 @@ namespace Suevite {
 		void SyncRemoteCharacters();
 		void ApplyInputs(Connection& connection, const NetInputs& inputs);
 		void Reconcile(const NetPrediction& prediction);
+		void FadeCorrections(float deltaTime);
 		std::vector<NetPrediction> BuildPredictions(uint32_t peer);
 		std::vector<NetInputs> CollectInputs();
 		// Interpolation (a client): whether the entity's transform is shown behind the host, recording a received one (with
@@ -572,6 +587,9 @@ namespace Suevite {
 		NetTraffic m_HostTraffic;
 		std::unordered_set<UUID> m_RemoteEntities;
 		std::map<UUID, PendingParent> m_PendingParents;
+		// What the host spawned and a script here destroyed, and when, in ID order: asked for again (NetStateExtras::Missing)
+		// from MissingEntitySeconds on, until it is spawned or despawned.
+		std::map<UUID, double> m_MissingEntities;
 
 		// What the last UpdateDrivenBodies asked physics to drive, so that this system can release them, in ID order (physics
 		// rebuilds follow the order of releases); physics holds what is driven now.
@@ -590,6 +608,15 @@ namespace Suevite {
 		std::optional<double> m_ServerClock;
 		double m_LastSnapshotTime = 0.0;
 		std::map<UUID, PredictedCharacter> m_Predicted;
+		// Characters that ShowCorrections moved: where they were and where it put them.
+		struct ShownCorrection
+		{
+			UUID Entity = 0;
+			glm::vec3 Translation = glm::vec3(0.0f);
+			glm::vec3 Shown = glm::vec3(0.0f);
+		};
+		std::vector<ShownCorrection> m_ShownCorrections;
+		int m_CorrectionsShown = 0;
 		std::map<UUID, InterpolationTrack> m_Interpolation;
 		// Host: characters moved by clients' inputs, the physics step count they were last credited at, and where networked
 		// bodies were at each recent tick.

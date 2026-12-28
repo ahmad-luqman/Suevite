@@ -178,6 +178,24 @@ function NetworkProbe.CheckChanged()
 	return NetworkProbe.Report()
 end
 
+-- A client's script destroys the host's entity, which comes back, with the size the host gave it meanwhile.
+function NetworkProbe.LoseProbe()
+	NetworkProbe.Entity:Destroy()
+	return NetworkProbe.Report()
+end
+
+function NetworkProbe.GrowProbe()
+	NetworkProbe.Entity.Scale = Vec3(1.5, 1.5, 1.5)
+	return NetworkProbe.Report()
+end
+
+function NetworkProbe.CheckRegained()
+	local probe = Scene.FindEntityByName("LevelProbe")
+	Check("Network entity sent again", probe ~= nil and Network.IsPredicted(probe))
+	Check("Network predicted scale", probe ~= nil and probe.Scale.x == 1.5)
+	return NetworkProbe.Report()
+end
+
 function NetworkProbe.CheckLeft()
 	Check("Network PeerDisconnected", Logged("Left1ClientQuit"))
 	Check("Network.GetPeers after leaving", #Network.GetPeers() == 0)

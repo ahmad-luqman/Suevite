@@ -1033,9 +1033,10 @@ session it is a plain raycast.
 that client at once from its own `Move` calls (only `IsOwner` should call `Move`), and the host moves it from the inputs the
 client sends, no faster than its own fixed steps and no faster than `Networked.MaxInputSpeed` (the length of the fastest
 velocity a step may ask for, vertical included, such as `sqrt(run^2 + jump^2)`, so a modified client cannot run or jump
-faster; the owner sends and replays its inputs with the same limit, from its spawn, as the field is not replicated
-afterwards). Each snapshot corrects the client from the host's state
-and replays the inputs the host has not seen. The host's own `Move` calls on such a character do nothing while its owner is
+faster; the owner's own steps keep to the same limit, from its spawn, as the field is not replicated afterwards). Each
+snapshot corrects the client from the host's state and replays the inputs the host has not seen. `OnUpdate` sees the
+corrected place at once; the picture and `OnLateUpdate` get there within the project's `Network.CorrectionSmoothing`
+seconds, so move a camera that follows the character in `OnLateUpdate`. The host's own `Move` calls on such a character do nothing while its owner is
 connected; if the owner falls silent for a quarter of a second, the host steps the character without inputs, so it does not
 hang in the air. An entity the host cannot move (no character controller built there) is still predicted by its owner,
 which is never corrected; the host ignores its inputs (logged). Other peers' characters, and remote dynamic bodies, follow the host instead of simulating.

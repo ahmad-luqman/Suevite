@@ -69,14 +69,8 @@ driven remote characters, and the `net.*` commands with in-process clients, simu
 `scene.hash` and editor Play as host or client (`Docs/Networking.md`). The Arena sample (`Samples/Arena`) plays most of
 it: a host and in-process clients in its gameplay test, and a dedicated server and two clients over UDP in another.
 
-### Networking session gaps — M
-- A client-side despawn that the host respawns (today it stays gone until the host despawns it).
-- Smoothing of prediction corrections (today a corrected character snaps).
-- The owner's own step of a predicted character clamped to `Networked.MaxInputSpeed` like its inputs (today a faster `Move`
-  runs ahead for a step and is corrected).
-- Scale changes of a client-predicted character after its spawn reaching its owner (today the host withholds the owner's
-  whole Transform, and corrections carry no scale, so the owner keeps the spawn's scale).
-- **Later:** interest management for large worlds; deterministic lockstep or rollback, which needs the whole simulation to
+### Networking follow-ups — L
+- Interest management for large worlds; deterministic lockstep or rollback, which needs the whole simulation to
   be deterministic (today only physics is pinned: IK uses libm, and Lua is not checked); encryption, through ENet's
   per-datagram compressor hook with keys from an authenticated handshake (`Docs/Networking.md`); IPv6; quantized rotations
   and positions in snapshots; byte-level limits on the state updates a client sends (script messages are capped already).

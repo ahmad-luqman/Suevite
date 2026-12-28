@@ -174,6 +174,9 @@ namespace Suevite {
 		// The client's input sequence number (0: none applied yet).
 		uint32_t Input = 0;
 		CharacterState State;
+		// The entity's local scale, which sizes the character: the owner hears of a change only here, as the host withholds
+		// its Transform.
+		glm::vec3 Scale = glm::vec3(1.0f);
 	};
 
 	// Fixed steps of a character a client predicts, numbered from First (consecutive), oldest first.
@@ -195,6 +198,9 @@ namespace Suevite {
 		// ClientUpdate: the inputs of the characters the client predicts that the host may not have yet. Empty in a
 		// Snapshot.
 		std::vector<NetInputs> Inputs;
+		// ClientUpdate: entities the host spawned that the client lost (a script of its own destroyed them), which the host
+		// spawns again. Empty in a Snapshot.
+		std::vector<UUID> Missing;
 	};
 
 	// A Snapshot (host to client) or a ClientUpdate (client to host, which never holds spawns or despawns). Each entity
@@ -251,7 +257,7 @@ namespace Suevite {
 		// "SVNT", first in a Hello: anything else is not a Suevite client.
 		inline constexpr uint32_t Magic = 0x544E5653u;
 		// Bump with every change to the format below.
-		inline constexpr uint32_t Version = 3;
+		inline constexpr uint32_t Version = 4;
 		// Longest game name or version in a Hello (ProjectConfig::MaxTextLength, checked where both are known).
 		inline constexpr size_t MaxTextLength = 256;
 		// Longest scene path (a client in one with a longer path says it is in none; a host cannot load one in a session).
@@ -263,9 +269,11 @@ namespace Suevite {
 		// Characters one client may predict, and steps of each one ClientUpdate carries (the newest ones not acknowledged).
 		inline constexpr uint32_t MaxPredictedCharacters = 64;
 		inline constexpr uint32_t MaxInputsPerCharacter = 32;
+		// Entities a ClientUpdate may ask for again (NetStateExtras::Missing).
+		inline constexpr uint32_t MaxMissingEntities = 256;
 		// The fastest a predicted character may be asked to move (m/s, the length of an input's velocity): faster inputs are
-		// refused as invalid, and so are predicted states with a velocity component (on any axis) beyond it. A client clamps
-		// below it and below its character's Networked.MaxInputSpeed (CollectInputs).
+		// refused as invalid, and so are predicted states with a velocity component (on any axis) beyond it. A client's
+		// characters stay below it and below their Networked.MaxInputSpeed (NetworkSystem::SyncPredictedCharacters).
 		inline constexpr float MaxInputSpeed = 1000.0f;
 		// The farthest from the origin (meters, on each axis) a predicted state may put a character.
 		inline constexpr float MaxPredictedCoordinate = 1.0e7f;
@@ -295,7 +303,7 @@ namespace Suevite {
 		bool IsReservedScriptName(std::string_view name);
 		// What is wrong with a predicted character's state on the wire, or an empty string: an input number past the last
 		// (a client would number its next input 0), a time in the air outside [0, MaxSinceGrounded], a velocity component
-		// beyond MaxInputSpeed or a coordinate beyond MaxPredictedCoordinate. The decoder and the host share it.
+		// beyond MaxInputSpeed, or a coordinate or scale beyond MaxPredictedCoordinate. The decoder and the host share it.
 		std::string CheckPrediction(const NetPrediction& prediction);
 		// Empty when the arguments cannot be encoded (NetValue::Encode) or the message would exceed MaxScriptMessageBytes.
 		std::vector<uint8_t> EncodeScript(const NetScriptMessage& message);

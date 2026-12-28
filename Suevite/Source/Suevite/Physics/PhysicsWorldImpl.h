@@ -349,6 +349,8 @@ namespace Suevite {
 			// SetCharacterInputRecording: the steps taken since TakeCharacterInputs, kept while RecordInputs is set.
 			bool RecordInputs = false;
 			std::vector<CharacterInput> Inputs;
+			float MaxInputSpeed = std::numeric_limits<float>::infinity();
+			float FastestInput = 0.0f;
 		};
 
 		PhysicsCapacity Capacity;

@@ -26,8 +26,9 @@ namespace Suevite {
 	static_assert(NetProtocol::MaxTextLength >= ProjectConfig::MaxTextLength, "a Hello must hold any project name");
 	static_assert(NetworkedComponent::MaxInputSpeedLimit == NetProtocol::MaxInputSpeed, "Networked.MaxInputSpeed may allow what the wire allows");
 	// A client update's inputs at most (per character: its ID, first number, step count and steps of a velocity and a
-	// rotation, after the character count) leave room for its records within what the host accepts from a client.
-	static_assert(5 + NetProtocol::MaxPredictedCharacters * (8 + 4 + 5 + NetProtocol::MaxInputsPerCharacter * 7 * 4) <= NetworkSystem::MaxClientMessageBytes - 4096, "a client update's inputs must leave room for its records");
+	// rotation, after the character count) and missing entities (their count and IDs) leave room for its records within
+	// what the host accepts from a client.
+	static_assert(5 + NetProtocol::MaxPredictedCharacters * (8 + 4 + 5 + NetProtocol::MaxInputsPerCharacter * 7 * 4) + 5 + NetProtocol::MaxMissingEntities * 8 <= NetworkSystem::MaxClientMessageBytes - 4096, "a client update's inputs and missing entities must leave room for its records");
 
 	namespace {
 
@@ -393,7 +394,10 @@ namespace Suevite {
 		if (m_Role == NetworkRole::Host)
 			SyncRemoteCharacters();
 		else
+		{
 			DropEditedTracks();
+			FadeCorrections(step);
+		}
 		for (NetTransportEvent& event : events)
 		{
 			if (m_NextSceneEpoch)
@@ -655,6 +659,9 @@ namespace Suevite {
 		ApplyClientUpdate(connection, state);
 		for (const NetInputs& inputs : state.Extras.Inputs)
 			ApplyInputs(connection, inputs);
+		// After what this message acknowledged: a spawn it already has again is not forgotten once more.
+		for (UUID uuid : state.Extras.Missing)
+			connection.Sender.Forget(uuid);
 	}
 
 	void NetworkSystem::AcceptHello(Connection& connection, const NetHello& hello)
@@ -804,6 +811,7 @@ namespace Suevite {
 			return;
 		}
 		m_RemoteEntities.clear();
+		m_MissingEntities.clear();
 		m_PendingParents.clear();
 		m_Interpolation.clear();
 		m_Predicted.clear();
@@ -935,6 +943,8 @@ namespace Suevite {
 
 		for (const NetEntitySpawn& spawn : state.Spawns)
 		{
+			// Spawned again, or refused: then it is not asked for any more.
+			m_MissingEntities.erase(spawn.Entity);
 			ApplySpawn(spawn);
 			if (!m_RemoteEntities.contains(spawn.Entity))
 				MarkGone(spawn.Entity);
@@ -943,12 +953,16 @@ namespace Suevite {
 		for (const NetEntityUpdate& update : state.Updates)
 		{
 			const Entity entity = m_Scene.GetEntityByUUID(update.Entity);
-			// Not one the host spawned here: a spawn this client refused, or an entity a local script destroyed.
+			// Not one the host spawned here: a spawn this client refused, or an entity a local script destroyed, which it asks
+			// for again.
 			if (!entity || !m_RemoteEntities.contains(update.Entity))
 			{
 				MarkGone(update.Entity);
 				m_Statistics.RejectedRecords++;
-				Report(m_Reported, "unknown-" + IdText(update.Entity), "the host updated entity " + IdText(update.Entity) + ", which this client does not have (a spawn it refused, or one a script destroyed); its updates are ignored");
+				// It is on the way back.
+				if (m_RemoteEntities.contains(update.Entity) || m_MissingEntities.contains(update.Entity))
+					continue;
+				Report(m_Reported, "unknown-" + IdText(update.Entity), "the host updated entity " + IdText(update.Entity) + ", which this client does not have (a spawn it refused); its updates are ignored");
 				continue;
 			}
 			// A new parent changes what the local transform means: the entity jumps there instead of sliding. It takes its
@@ -979,12 +993,18 @@ namespace Suevite {
 			ApplyDespawn(uuid);
 		for (const NetPrediction& prediction : state.Extras.Predictions)
 			Reconcile(prediction);
-		// A script may destroy what the host spawned.
-		std::erase_if(m_RemoteEntities, [this](UUID uuid) { return !m_Scene.GetEntityByUUID(uuid); });
+		// A script may destroy what the host spawned: the host is asked for it again.
+		std::erase_if(m_RemoteEntities, [this](UUID uuid) {
+			const bool lost = !m_Scene.GetEntityByUUID(uuid);
+			if (lost)
+				m_MissingEntities.try_emplace(uuid, m_Clock);
+			return lost;
+		});
 	}
 
 	void NetworkSystem::ApplyDespawn(UUID uuid)
 	{
+		m_MissingEntities.erase(uuid);
 		if (!m_RemoteEntities.erase(uuid))
 			return;
 		MarkGone(uuid);
@@ -1530,7 +1550,10 @@ namespace Suevite {
 			const NetPeerHandle host = *m_HostHandle;
 			if (const size_t budget = refill(m_ClientTokens); budget > 0)
 			{
-				const NetStateExtras extras{ .Inputs = std::move(inputs) };
+				NetStateExtras extras{ .Inputs = std::move(inputs) };
+				for (const auto& [uuid, since] : m_MissingEntities)
+					if (m_Clock - since >= MissingEntitySeconds && extras.Missing.size() < NetProtocol::MaxMissingEntities)
+						extras.Missing.push_back(uuid);
 				const std::vector<uint8_t> message = m_ClientSender.Build(CaptureWorld(), m_LastSnapshot, budget, {}, extras, m_SceneEpoch);
 				if (Transmit(host, NetChannel::Unreliable, message, m_HostTraffic))
 					m_ClientTokens -= static_cast<double>(message.size());
@@ -1772,8 +1795,11 @@ namespace Suevite {
 		}
 		for (UUID uuid : wanted)
 		{
-			// Every time: a rebuilt character starts without recording.
-			physics->SetCharacterInputRecording(m_Scene.GetEntityByUUID(uuid), true);
+			// Every time: a rebuilt character starts without recording. The host clamps to the character's
+			// Networked.MaxInputSpeed (this client's copy, from the spawn: it is not replicated), so its own steps keep to it
+			// too, a little below it so float rounding cannot cross it.
+			Entity entity = m_Scene.GetEntityByUUID(uuid);
+			physics->SetCharacterInputRecording(entity, true, std::min(entity.GetComponent<NetworkedComponent>().MaxInputSpeed, NetProtocol::MaxInputSpeed) * 0.999f);
 			if (m_Predicted.try_emplace(uuid).second)
 				m_Interpolation.erase(uuid);
 		}
@@ -1797,21 +1823,14 @@ namespace Suevite {
 				physics->TakeCharacterInputs(entity);
 				continue;
 			}
-			// The host clamps to the character's Networked.MaxInputSpeed (this client's copy, from the spawn: it is not
-			// replicated), so the prediction does too, a little below it so float rounding cannot cross it.
-			const float allowed = std::min(networked->MaxInputSpeed, NetProtocol::MaxInputSpeed);
-			const float limit = allowed * 0.999f;
-			for (CharacterInput input : physics->TakeCharacterInputs(entity))
+			float fastest = 0.0f;
+			for (CharacterInput input : physics->TakeCharacterInputs(entity, &fastest))
 			{
-				if (const float speed = glm::length(input.Velocity); speed > limit)
-				{
-					input.Velocity *= limit / speed;
-					if (!std::exchange(character.ReportedClamp, true))
-						SV_CORE_WARN("Network: '{}' walked at {} m/s, faster than its Networked.MaxInputSpeed ({} m/s); it moves at that speed, as the host moves it", entity.GetName(), speed, allowed);
-				}
 				input.Rotation = glm::normalize(input.Rotation);
 				character.Unacknowledged.push_back(input);
 			}
+			if (const float allowed = std::min(networked->MaxInputSpeed, NetProtocol::MaxInputSpeed); fastest > allowed && !std::exchange(character.ReportedClamp, true))
+				SV_CORE_WARN("Network: '{}' was asked to walk at {} m/s, faster than its Networked.MaxInputSpeed ({} m/s); it moves at that speed, as the host moves it", entity.GetName(), fastest, allowed);
 			if (character.Unacknowledged.size() > MaxUnacknowledgedInputs)
 			{
 				const size_t excess = character.Unacknowledged.size() - MaxUnacknowledgedInputs;
@@ -1855,19 +1874,76 @@ namespace Suevite {
 		// (The decoder refuses input number UINT32_MAX, so this cannot wrap.)
 		if (character.First <= prediction.Input)
 			character.First = prediction.Input + 1;
+		TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		// It sizes the character, so it comes before the steps; a script's own scale stays while the host's does not change.
+		if (character.HostScale != prediction.Scale)
+			transform.Scale = prediction.Scale;
+		character.HostScale = prediction.Scale;
+		const glm::vec3 shown = transform.Translation + character.Offset;
 		const std::optional<CharacterState> before = physics->GetCharacterState(entity);
 		const bool measured = before.has_value();
 		const glm::vec3 from = measured ? before->Position : glm::vec3(0.0f);
 		// Replaying turns the character as each input did; the rotation a script gave it since stays.
-		const glm::quat rotation = entity.GetComponent<TransformComponent>().Rotation;
+		const glm::quat rotation = transform.Rotation;
 		bool replayed = physics->SetCharacterState(entity, prediction.State);
 		for (const CharacterInput& input : character.Unacknowledged)
 			replayed = replayed && physics->StepCharacter(entity, input);
-		entity.GetComponent<TransformComponent>().Rotation = rotation;
+		transform.Rotation = rotation;
 		if (!replayed && !std::exchange(character.ReportedReplay, true))
 			SV_CORE_WARN("Network: '{}' could not be put at the host's state and its inputs replayed (a degenerate transform?); it shows its own prediction until it can", entity.GetName());
-		if (const std::optional<CharacterState> after = physics->GetCharacterState(entity); measured && after && glm::length(after->Position - from) > PredictionTolerance)
+		const std::optional<CharacterState> after = physics->GetCharacterState(entity);
+		const float moved = measured && after ? glm::length(after->Position - from) : 0.0f;
+		if (moved > PredictionTolerance)
 			m_Statistics.Corrections++;
+		// It is shown where it was, and from there on its way here. The simulation is here already.
+		character.Offset = m_Settings.CorrectionSmoothing > 0.0f && moved <= CorrectionSnapDistance ? shown - transform.Translation : glm::vec3(0.0f);
+	}
+
+	void NetworkSystem::FadeCorrections(float deltaTime)
+	{
+		// Exponentially, so that corrections in a row add up to one motion: e^-3 is a twentieth.
+		const float kept = m_Settings.CorrectionSmoothing > 0.0f ? std::exp(-3.0f * deltaTime / m_Settings.CorrectionSmoothing) : 0.0f;
+		for (auto& [uuid, character] : m_Predicted)
+		{
+			character.Offset *= kept;
+			// Less than anyone sees.
+			if (glm::length(character.Offset) < 1e-4f)
+				character.Offset = glm::vec3(0.0f);
+		}
+	}
+
+	void NetworkSystem::ShowCorrections()
+	{
+		if (m_CorrectionsShown++ > 0)
+			return;
+		for (const auto& [uuid, character] : m_Predicted)
+		{
+			Entity entity = character.Offset != glm::vec3(0.0f) ? m_Scene.GetEntityByUUID(uuid) : Entity{};
+			if (!entity)
+				continue;
+			glm::vec3& translation = entity.GetComponent<TransformComponent>().Translation;
+			m_ShownCorrections.push_back({ uuid, translation, translation + character.Offset });
+			translation = m_ShownCorrections.back().Shown;
+		}
+	}
+
+	void NetworkSystem::HideCorrections()
+	{
+		SV_CORE_ASSERT(m_CorrectionsShown > 0, "HideCorrections without ShowCorrections");
+		if (--m_CorrectionsShown > 0)
+			return;
+		for (const ShownCorrection& correction : m_ShownCorrections)
+		{
+			Entity entity = m_Scene.GetEntityByUUID(correction.Entity);
+			if (!entity)
+				continue;
+			// What something wrote meanwhile (OnLateUpdate) is where it wants the character: it stays, and is shown as it is.
+			if (glm::vec3& translation = entity.GetComponent<TransformComponent>().Translation; translation == correction.Shown)
+				translation = correction.Translation;
+			else if (const auto character = m_Predicted.find(correction.Entity); character != m_Predicted.end())
+				character->second.Offset = glm::vec3(0.0f);
+		}
+		m_ShownCorrections.clear();
 	}
 
 	float NetworkSystem::InputWindowSteps() const
@@ -2007,7 +2083,7 @@ namespace Suevite {
 			if (!state)
 				continue;
 			// What the client's decoder accepts: anything else would end its whole session.
-			const NetPrediction prediction{ uuid, character.LastInput, *state };
+			const NetPrediction prediction{ uuid, character.LastInput, *state, m_Scene.GetEntityByUUID(uuid).GetComponent<TransformComponent>().Scale };
 			if (const std::string problem = NetProtocol::CheckPrediction(prediction); !problem.empty())
 			{
 				Report(m_Reported, "prediction-range-" + IdText(uuid), fmt::format("entity {} cannot be corrected: {}; its owner keeps its own prediction", IdText(uuid), problem));

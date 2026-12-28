@@ -2043,14 +2043,14 @@ TEST_SUITE("Network")
 		CHECK(settings->TickRate == 60.0f);
 		CHECK(NetworkSettings::FromJson(settings->ToJson(), error) == settings);
 		CHECK(NetworkSettings::FromJson(nlohmann::json::object(), error) == NetworkSettings{});
-		for (const nlohmann::json& bad : { nlohmann::json{ { "Port", 0 } }, nlohmann::json{ { "Port", 65536 } }, nlohmann::json{ { "Port", 9000.5 } }, nlohmann::json{ { "MaxClients", -1 } }, nlohmann::json{ { "MaxClients", 0 } }, nlohmann::json{ { "MaxClients", 1025 } }, nlohmann::json{ { "TickRate", 0.5 } }, nlohmann::json{ { "TickRate", 240.5 } }, nlohmann::json{ { "TickRate", "fast" } }, nlohmann::json{ { "MaxBytesPerSecond", 1023 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857601 } }, nlohmann::json{ { "TimeoutSeconds", 0.5 } }, nlohmann::json{ { "TimeoutSeconds", 600.5 } }, nlohmann::json{ { "ReconnectSeconds", -1 } }, nlohmann::json{ { "ReconnectSeconds", 86401 } }, nlohmann::json{ { "Unknown", 1 } }, nlohmann::json(3) })
+		for (const nlohmann::json& bad : { nlohmann::json{ { "Port", 0 } }, nlohmann::json{ { "Port", 65536 } }, nlohmann::json{ { "Port", 9000.5 } }, nlohmann::json{ { "MaxClients", -1 } }, nlohmann::json{ { "MaxClients", 0 } }, nlohmann::json{ { "MaxClients", 1025 } }, nlohmann::json{ { "TickRate", 0.5 } }, nlohmann::json{ { "TickRate", 240.5 } }, nlohmann::json{ { "TickRate", "fast" } }, nlohmann::json{ { "MaxBytesPerSecond", 1023 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857601 } }, nlohmann::json{ { "TimeoutSeconds", 0.5 } }, nlohmann::json{ { "TimeoutSeconds", 600.5 } }, nlohmann::json{ { "ReconnectSeconds", -1 } }, nlohmann::json{ { "ReconnectSeconds", 86401 } }, nlohmann::json{ { "CorrectionSmoothing", -0.1 } }, nlohmann::json{ { "CorrectionSmoothing", 1.1 } }, nlohmann::json{ { "Unknown", 1 } }, nlohmann::json(3) })
 		{
 			INFO(bad.dump());
 			CHECK_FALSE(NetworkSettings::FromJson(bad, error));
 			CHECK(error.find("Network") == 0);
 		}
 		// The edges themselves are fine.
-		for (const nlohmann::json& edge : { nlohmann::json{ { "Port", 1 } }, nlohmann::json{ { "Port", 65535 } }, nlohmann::json{ { "MaxClients", 1 } }, nlohmann::json{ { "MaxClients", 1024 } }, nlohmann::json{ { "TickRate", 1 } }, nlohmann::json{ { "TickRate", 240 } }, nlohmann::json{ { "MaxBytesPerSecond", 1024 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857600 } }, nlohmann::json{ { "TimeoutSeconds", 1 } }, nlohmann::json{ { "TimeoutSeconds", 600 } }, nlohmann::json{ { "ReconnectSeconds", 0 } }, nlohmann::json{ { "ReconnectSeconds", 86400 } } })
+		for (const nlohmann::json& edge : { nlohmann::json{ { "Port", 1 } }, nlohmann::json{ { "Port", 65535 } }, nlohmann::json{ { "MaxClients", 1 } }, nlohmann::json{ { "MaxClients", 1024 } }, nlohmann::json{ { "TickRate", 1 } }, nlohmann::json{ { "TickRate", 240 } }, nlohmann::json{ { "MaxBytesPerSecond", 1024 } }, nlohmann::json{ { "MaxBytesPerSecond", 104857600 } }, nlohmann::json{ { "TimeoutSeconds", 1 } }, nlohmann::json{ { "TimeoutSeconds", 600 } }, nlohmann::json{ { "ReconnectSeconds", 0 } }, nlohmann::json{ { "ReconnectSeconds", 86400 } }, nlohmann::json{ { "CorrectionSmoothing", 0 } }, nlohmann::json{ { "CorrectionSmoothing", 1 } } })
 		{
 			INFO(edge.dump());
 			CHECK(NetworkSettings::FromJson(edge, error));

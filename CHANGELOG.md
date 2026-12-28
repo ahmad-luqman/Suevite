@@ -15,6 +15,9 @@ In development.
 - **Multiplayer clients are always in the host's scene.** A client that joins from another scene now loads the host's, where it
   used to stay in its own; and a client that reconnects keeps its peer ID instead of getting a new one (set the project's
   `Network.ReconnectSeconds` to 0 for the old behavior). Builds of 0.1 and 0.2 cannot play together.
+- **Networked entities that a client's script destroys come back** after a second, unless the host destroyed them, too: they
+  used to stay gone on that client. Destroy them on the host, or hide them on the client instead
+  ([Networking.md](Docs/Networking.md)).
 
 **New and fixed**
 
@@ -22,6 +25,9 @@ In development.
   has arrived ([Networking.md](Docs/Networking.md#changing-scenes)).
 - **Reconnecting:** a client whose connection ended comes back as the same peer and owns what it did, also after a crash
   with `Network.GetReconnectToken()` ([Networking.md](Docs/Networking.md#coming-back)).
+- **Smooth corrections:** a predicted character that the host corrects glides to the right place (`Network.CorrectionSmoothing`,
+  0.1 seconds) instead of jumping there. Its owner keeps to `Networked.MaxInputSpeed` by itself, and hears of a new scale
+  ([Networking.md](Docs/Networking.md#prediction)).
 - **Custom shaders:** materials can have their own GLSL surface code (a `.bshader` file), with parameters the Material Editor
   shows, textures, unlit and custom lighting, and errors with file and line in `project.validate`
   ([CustomShaders.md](Docs/CustomShaders.md)). Entities override parameters through `Material.Parameters`.

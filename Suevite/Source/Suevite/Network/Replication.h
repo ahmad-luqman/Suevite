@@ -140,6 +140,11 @@ namespace Suevite {
 		// back. Sequence numbers go on, so an acknowledgement of an older message, still on its way, means nothing.
 		void Reset();
 
+		// The receiver lost the entity after it acknowledged the spawn (a client's script destroyed it): it is spawned again.
+		// Nothing changes for one it was not known to have, or is being told to remove. Call it after Acknowledge with what the
+		// same message acknowledged.
+		void Forget(UUID entity);
+
 		// Entities whose spawn the receiver acknowledged and that it has not been told to despawn.
 		size_t GetKnownEntityCount() const;
 		// Records of the last Build that waited for budget.

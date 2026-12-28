@@ -442,6 +442,14 @@ namespace Suevite {
 			// While root motion fades in or out, gameplay movement keeps the rest of the horizontal velocity.
 			requested = vertical + tangent + (1.0f - record.RootMotion->Share) * (requested - vertical);
 		}
+		// The host moves it no faster than this from the recorded input, so neither does this step: nothing to correct.
+		if (record.RecordInputs && !input)
+		{
+			const float speed = glm::length(requested);
+			record.FastestInput = std::max(record.FastestInput, speed);
+			if (speed > record.MaxInputSpeed)
+				requested *= record.MaxInputSpeed / speed;
+		}
 		const JPH::Vec3 move = ToJolt(requested);
 		const JPH::Vec3 moveVertical = up * move.Dot(up);
 		const JPH::Vec3 current = character.GetLinearVelocity();
@@ -573,19 +581,25 @@ namespace Suevite {
 		return static_cast<uint32_t>(m_Impl->Characters.size());
 	}
 
-	void PhysicsWorld::SetCharacterInputRecording(Entity entity, bool recording)
+	void PhysicsWorld::SetCharacterInputRecording(Entity entity, bool recording, float maxSpeed)
 	{
 		Impl::CharacterRecord* record = m_Impl->FindCharacter(entity);
 		if (!record)
 			return;
 		record->RecordInputs = recording;
+		record->MaxInputSpeed = maxSpeed;
 		if (!recording)
+		{
 			record->Inputs.clear();
+			record->FastestInput = 0.0f;
+		}
 	}
 
-	std::vector<CharacterInput> PhysicsWorld::TakeCharacterInputs(Entity entity)
+	std::vector<CharacterInput> PhysicsWorld::TakeCharacterInputs(Entity entity, float* fastest)
 	{
 		Impl::CharacterRecord* record = m_Impl->FindCharacter(entity);
+		if (fastest)
+			*fastest = record ? std::exchange(record->FastestInput, 0.0f) : 0.0f;
 		return record ? std::exchange(record->Inputs, {}) : std::vector<CharacterInput>{};
 	}
 
