@@ -231,6 +231,10 @@ namespace Suevite {
 		std::string Name;
 		// The handler's arguments after the sender: a JSON array (Lua values: nil, booleans, numbers, strings, tables).
 		nlohmann::json Arguments = nlohmann::json::array();
+		// The scene its sender was in (NetworkSystem::SendScript sets it; 0: a client still on its way to the host's). An RPC
+		// names an entity of that scene, and one in another may have the same ID; nothing else tells, as the channels promise
+		// no order between them.
+		uint32_t SceneEpoch = 1;
 	};
 
 	struct NetMessage

@@ -239,6 +239,19 @@ TEST_SUITE("Network scenes")
 		CHECK(CrateX(host) == 2.0f);
 		move(2, 16.0f);
 		CHECK(CrateX(host) == 16.0f);
+		// RPCs, too: the unreliable channel may bring one after the SceneLoaded that was sent behind it. 0: it was in none.
+		const auto call = [&](uint32_t epoch) {
+			const NetworkStatistics before = session.HostNetwork().GetStatistics();
+			peer.Send(NetProtocol::EncodeScript({ .Kind = NetScriptKind::Rpc, .Entity = Levels::Crate, .Name = "Open", .SceneEpoch = epoch }), NetChannel::Unreliable);
+			session.Run(3);
+			const NetworkStatistics& after = session.HostNetwork().GetStatistics();
+			CHECK(after.ScriptMessagesReceived + after.ScriptMessagesDropped == before.ScriptMessagesReceived + before.ScriptMessagesDropped + 1);
+			return after.ScriptMessagesReceived > before.ScriptMessagesReceived;
+		};
+		CHECK_FALSE(call(1));
+		CHECK_FALSE(call(0));
+		CHECK(call(2));
+		CHECK(session.HostNetwork().GetPeers() == std::vector<uint32_t>{ 1 });
 		Load(host, Levels::A);
 		session.Run(3);
 		// An old answer is no answer; one about the future breaks the protocol.
@@ -278,6 +291,18 @@ TEST_SUITE("Network scenes")
 		host.Send(snapshot(5, 1, 7.0f), NetChannel::Unreliable);
 		CHECK(Shows(host.Client(), 6.0f));
 		CHECK(host.Network().GetStatistics().StaleMessages == 1);
+		// The host's RPCs alike, and one that overtook the change to the next scene.
+		const auto call = [&](NetScriptKind kind, uint32_t epoch) {
+			const uint64_t received = host.Network().GetStatistics().ScriptMessagesReceived;
+			host.Send(NetProtocol::EncodeScript({ .Kind = kind, .Entity = kind == NetScriptKind::Rpc ? Levels::Crate : 0, .Name = "Open", .SceneEpoch = epoch }), NetChannel::Unreliable);
+			return host.Network().GetStatistics().ScriptMessagesReceived > received;
+		};
+		CHECK_FALSE(call(NetScriptKind::Rpc, 1));
+		CHECK_FALSE(call(NetScriptKind::Rpc, 3));
+		CHECK(host.Network().GetStatistics().ScriptMessagesDropped == 2);
+		CHECK(call(NetScriptKind::Rpc, 2));
+		// Messages name no entity.
+		CHECK(call(NetScriptKind::Message, 1));
 	}
 
 	TEST_CASE("A client refuses scenes outside the project and scene epochs that run back")

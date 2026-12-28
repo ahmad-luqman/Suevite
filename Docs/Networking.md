@@ -192,7 +192,8 @@ ID, as they do after a client joined. That is the moment to send a client what i
 sent earlier arrive once it is loaded, too, but the level's scripts that subscribe only in a later frame would miss them. Every
 snapshot and client update says which of the session's scenes it is about (its epoch), and both sides drop those of another
 one, so nothing of the old level appears in the new one, even when a level restarts and its entities have the same IDs.
-A client's RPCs that were sent from the old scene are dropped, reliable ones too; its messages are delivered.
+RPCs say so as well: one that was sent from another scene than its receiver is in is dropped, reliable or not, by the host
+and by clients. Messages are delivered.
 
 ### What a client refuses
 

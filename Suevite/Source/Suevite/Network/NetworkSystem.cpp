@@ -599,7 +599,7 @@ namespace Suevite {
 				Kick(handle, NetDisconnectReason::InvalidPacket, fmt::format("it sent script messages faster than Network.MaxMessagesPerSecond ({}) allows for too long", m_Settings.MaxMessagesPerSecond));
 				return;
 			}
-			inbox.Push(data, connection.SceneEpoch);
+			inbox.Push(data);
 			return;
 		}
 		std::string error;
@@ -1555,13 +1555,14 @@ namespace Suevite {
 		return result;
 	}
 
-	bool NetworkSystem::SendScript(uint32_t peer, const NetScriptMessage& message, bool reliable, std::string& outError)
+	bool NetworkSystem::SendScript(uint32_t peer, NetScriptMessage message, bool reliable, std::string& outError)
 	{
 		if (std::string problem = NetProtocol::CheckScript(message); !problem.empty())
 		{
 			outError = std::move(problem);
 			return false;
 		}
+		message.SceneEpoch = m_SceneEpoch;
 		const std::vector<uint8_t> bytes = NetProtocol::EncodeScript(message);
 		if (bytes.empty())
 		{
@@ -1633,6 +1634,13 @@ namespace Suevite {
 	void NetworkSystem::HandleScriptMessage(uint32_t sender, NetScriptMessage message, bool reliable, std::unordered_set<std::string>& reported)
 	{
 		const bool rpc = message.Kind == NetScriptKind::Rpc;
+		// Late from the scene before, or (unreliable) ahead of the change to the next: its entity may have a namesake here,
+		// which the sender did not mean.
+		if (rpc && message.SceneEpoch != m_SceneEpoch)
+		{
+			m_Statistics.ScriptMessagesDropped++;
+			return;
+		}
 		NetworkEvent event{ .Type = rpc ? NetworkEvent::Kind::Rpc : NetworkEvent::Kind::Message, .Peer = sender, .Entity = message.Entity, .Name = std::move(message.Name), .Arguments = std::move(message.Arguments) };
 		const bool missing = rpc && !m_Scene.GetEntityByUUID(event.Entity);
 		if (m_Role == NetworkRole::Host)
@@ -1679,9 +1687,9 @@ namespace Suevite {
 		// A full event queue would drop them: they wait (keeping their credit) unless the client left.
 		while (!inbox.Messages.empty() && (all || (inbox.ReleaseCredit >= 1.0 && m_Events.size() < MaxQueuedEvents)))
 		{
-			const Inbox::Message queued = inbox.Pop();
+			const std::vector<uint8_t> queued = inbox.Pop();
 			inbox.ReleaseCredit -= 1.0;
-			std::optional<NetMessage> message = NetProtocol::Decode(queued.Bytes, Schema(), outError);
+			std::optional<NetMessage> message = NetProtocol::Decode(queued, Schema(), outError);
 			NetScriptMessage* script = message ? std::get_if<NetScriptMessage>(&message->Body) : nullptr;
 			if (!script)
 			{
@@ -1691,12 +1699,6 @@ namespace Suevite {
 				m_Statistics.ScriptMessagesDropped += 1 + inbox.Messages.size();
 				inbox = {};
 				return false;
-			}
-			// Its entity may have a namesake here (the scene started again), which the client did not mean.
-			if (script->Kind == NetScriptKind::Rpc && queued.SceneEpoch != m_SceneEpoch)
-			{
-				m_Statistics.ScriptMessagesDropped++;
-				continue;
 			}
 			HandleScriptMessage(connection.PeerId, std::move(*script), true, connection.Reported);
 		}
