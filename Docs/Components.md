@@ -24,7 +24,7 @@ Fields: `Projection` (enum: Perspective, Orthographic), `FOV` (number), `Near` (
 
 ## Mesh
 
-Fields: `Mesh` (string), `MeshIndex` (integer), `CastShadows` (boolean), `LODDistance` (number)
+Fields: `Mesh` (string), `MeshIndex` (integer), `CastShadows` (boolean), `LODDistance` (number), `ReceiveDecals` (enum: Auto, Always, Never)
 
 ## Animator
 
@@ -197,6 +197,10 @@ Fields: `Enabled` (boolean), `Size` (number[3]), `AgentRadius` (number), `AgentH
 ## NavAgent
 
 Fields: `Enabled` (boolean), `Speed` (number), `Acceleration` (number), `TurnSpeed` (number), `StoppingDistance` (number), `Radius` (number), `Height` (number), `BaseOffset` (number), `Avoidance` (enum: Off, Low, Medium, High)
+
+## Decal
+
+Fields: `Enabled` (boolean), `Priority` (integer), `Size` (number[3]), `AlbedoColor` (number[3]), `Opacity` (number), `AlbedoMap` (string), `NormalMap` (string), `MetallicRoughnessMap` (string), `Metallic` (number), `Roughness` (number), `EmissiveMap` (string), `EmissiveColor` (number[3]), `EmissiveIntensity` (number), `AlbedoStrength` (number), `NormalStrength` (number), `SurfaceStrength` (number), `MaxAngle` (number), `DrawDistance` (number)
 
 ## List element types
 

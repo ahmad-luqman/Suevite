@@ -173,6 +173,8 @@ namespace Suevite {
 			{ "volumetricFog", statistics.VolumetricFog },
 			{ "irradianceVolumes", statistics.IrradianceVolumes },
 			{ "irradianceVolumesSkipped", statistics.IrradianceVolumesSkipped },
+			{ "decals", statistics.Decals },
+			{ "decalsSkipped", statistics.DecalsSkipped },
 			{ "reflectionProbes", statistics.ReflectionProbes },
 			{ "reflectionProbesSkipped", statistics.ReflectionProbesSkipped },
 			{ "culledSubmeshes", statistics.CulledSubmeshes },

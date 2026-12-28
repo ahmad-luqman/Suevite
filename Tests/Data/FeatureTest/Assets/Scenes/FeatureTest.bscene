@@ -25,6 +25,7 @@
 		{ "ID": 929, "Name": "FogProbe", "Components": { "Fog": { "Enabled": false } } },
 		{ "ID": 938, "Name": "IrradianceProbe", "Components": { "IrradianceVolume": { "Enabled": false } } },
 		{ "ID": 939, "Name": "ReflectionProbe", "Components": { "ReflectionProbe": { "Enabled": false } } },
+		{ "ID": 949, "Name": "DecalProbe", "Components": { "Decal": { "Enabled": false, "AlbedoMap": "Assets/Textures/Checker.png", "NormalMap": "Assets/Textures/FlatNormal.png" } } },
 		{ "ID": 910, "Name": "AnimationRig", "Components": {
 			"Transform": { "Translation": [1000, 0, 0] },
 			"Animator": { "Mesh": "Assets/Models/TwoJoint.gltf", "Clip": "Bend",

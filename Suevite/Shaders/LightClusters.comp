@@ -11,9 +11,11 @@ layout(set = 0, binding = 0) uniform ClusterConstants
 	mat4 View;
 	vec4 Depths;
 	uvec4 GridAndLightCount; // xyz: dimensions, w: light count (at most MAX_LIGHTS)
+	uvec4 DecalCount;        // x: at most MAX_DECALS
 } u_Clusters;
 shared vec4 s_Planes[6];
 shared uint s_Visible[MAX_LIGHTS];
+shared uint s_Decals[DECAL_MASK_WORDS];
 
 bool SphereVisible(vec4 sphere)
 {
@@ -22,6 +24,20 @@ bool SphereVisible(vec4 sphere)
 	for (uint p = 0u; p < 6u; p++)
 		if (dot(s_Planes[p], vec4(sphere.xyz, 1.0)) < -sphere.w - tolerance)
 			return false;
+	return true;
+}
+
+bool DecalVisible(DecalData decal)
+{
+	vec3 x = decal.Axes[0].xyz, y = decal.Axes[1].xyz, z = decal.Axes[2].xyz;
+	float tolerance = 1e-4 * max(1.0, length(decal.Center.xyz) + length(x) + length(y) + length(z));
+	for (uint p = 0u; p < 6u; p++)
+	{
+		vec3 normal = s_Planes[p].xyz;
+		float reach = abs(dot(normal, x)) + abs(dot(normal, y)) + abs(dot(normal, z));
+		if (dot(s_Planes[p], vec4(decal.Center.xyz, 1.0)) < -reach - tolerance)
+			return false;
+	}
 	return true;
 }
 
@@ -48,6 +64,8 @@ void main()
 		// Fragment lookup clamps to edge slices; leave their outer depth planes unbounded.
 		if (cell.z == 0u) s_Planes[4] = vec4(0);
 		if (cell.z + 1u == u_Clusters.GridAndLightCount.z) s_Planes[5] = vec4(0);
+		for (uint word = 0u; word < DECAL_MASK_WORDS; word++)
+			s_Decals[word] = 0u;
 	}
 	barrier();
 	for (uint i = lane; i < lightCount; i += gl_WorkGroupSize.x)
@@ -57,6 +75,10 @@ void main()
 		bool visible = light.Color.w == LIGHT_TYPE_DIRECTIONAL || SphereVisible(light.Position);
 		s_Visible[i] = visible ? 1u : 0u;
 	}
+	uint decalCount = min(u_Clusters.DecalCount.x, uint(MAX_DECALS));
+	for (uint i = lane; i < decalCount; i += gl_WorkGroupSize.x)
+		if (DecalVisible(u_Lights.Decals[i]))
+			atomicOr(s_Decals[i / 32u], 1u << (i % 32u));
 	barrier();
 	if (lane == 0u)
 	{
@@ -67,5 +89,8 @@ void main()
 			if (s_Visible[i] != 0u)
 				u_Lights.ClusterWords[wordOffset + 1u + count++] = i;
 		u_Lights.ClusterWords[wordOffset] = count;
+		uint maskOffset = DecalMaskOffset(ClusterIndex(cell, u_Clusters.GridAndLightCount.xyz), u_Clusters.GridAndLightCount.xyz);
+		for (uint word = 0u; word * 32u < decalCount; word++)
+			u_Lights.ClusterWords[maskOffset + word] = s_Decals[word];
 	}
 }

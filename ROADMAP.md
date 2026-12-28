@@ -54,7 +54,7 @@ ready" is a claim for after P1.
 - The assessment's five verified defects were fixed in PR #74: physics reports overflows and sizes its temporary memory
   from its capacity, the editor and CLI stop scripts that never return, the editor server closes connections that do not
   open with JSON, and `project.validate` refuses clips the engine cannot decode. Their residuals have shipped too.
-- The largest gaps, by the assessment: no decals or terrain, a CPU cost that grows linearly with entity count.
+- The largest gaps, by the assessment: no terrain, a CPU cost that grows linearly with entity count.
 
 ---
 
@@ -114,7 +114,7 @@ frame and growing linearly. Fix that before adding rendering features.
 
 ## P4 — Rendering
 
-Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog, baked indirect light, reflection probes, screen-space reflections) matches its peers; most of what goes above it is missing.
+Suevite's core (clustered PBR, cascaded shadows, SSAO, TAA, bloom, fog, baked indirect light, reflection probes, screen-space reflections, decals) matches its peers; most of what goes above it is missing.
 Projects can write their own surface shaders ([CustomShaders.md](Docs/CustomShaders.md)); the passes below are to work with
 those too.
 
@@ -122,7 +122,8 @@ those too.
   background with progress, and choosing per entity whether a bake sees it.
 - **Custom shader follow-ups — M.** Moving vertices (wind, waves) in every pass with motion vectors, reading the scene's
   color and depth behind a surface (refraction, shorelines), and shaders for particles and the whole screen.
-- **Decals — L.** Clustered decals with albedo, normal and roughness.
+- **Marks from scripts — S.** One Lua call that leaves a decal where something hit, fades it and removes the oldest past a limit;
+  a benchmark with many decals.
 - **Text in 3D — L.** World-space text through the UI fonts.
 - **GPU particle simulation — M.** Move CPU particle simulation to a compute pass if particle counts demand it; particle
   modules, collision and trails with it.
