@@ -408,6 +408,8 @@ namespace Suevite {
 				if (!reader.ReadU8(kind) || kind > static_cast<uint8_t>(NetScriptKind::Rpc))
 					return Fail(reader, outError, "a script message has an invalid kind");
 				message.Kind = static_cast<NetScriptKind>(kind);
+				if (!reader.ReadU32(message.SceneEpoch))
+					return Fail(reader, outError, "a script message's scene epoch is truncated");
 				uint64_t entity = 0;
 				if (!reader.ReadU64(entity))
 					return Fail(reader, outError, "a script message's entity is truncated");
@@ -534,6 +536,7 @@ namespace Suevite {
 			NetWriter writer;
 			writer.WriteU8(static_cast<uint8_t>(NetMessageType::Script));
 			writer.WriteU8(static_cast<uint8_t>(message.Kind));
+			writer.WriteU32(message.SceneEpoch);
 			writer.WriteU64(message.Entity);
 			writer.WriteString(message.Name);
 			if (!NetValue::Encode(message.Arguments, writer) || writer.GetBytes().size() > MaxScriptMessageBytes)

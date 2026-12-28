@@ -119,7 +119,7 @@ TEST_SUITE("Network")
 {
 	TEST_CASE("NetProtocol: script messages round-trip, and invalid ones are refused on both ends")
 	{
-		const NetScriptMessage message{ NetScriptKind::Rpc, UUID(42), "Fire", nlohmann::json::array({ 1, "two", nlohmann::json::array({ 3.5, true }), nullptr }) };
+		const NetScriptMessage message{ NetScriptKind::Rpc, UUID(42), "Fire", nlohmann::json::array({ 1, "two", nlohmann::json::array({ 3.5, true }), nullptr }), 7 };
 		const std::vector<uint8_t> bytes = NetProtocol::EncodeScript(message);
 		REQUIRE_FALSE(bytes.empty());
 		std::string error;
@@ -131,6 +131,7 @@ TEST_SUITE("Network")
 		CHECK(back.Entity == UUID(42));
 		CHECK(back.Name == "Fire");
 		CHECK(back.Arguments == message.Arguments);
+		CHECK(back.SceneEpoch == 7);
 
 		CHECK(NetProtocol::CheckScript({ NetScriptKind::Message, 0, "Chat", nlohmann::json::array() }).empty());
 		CHECK_FALSE(NetProtocol::CheckScript({ NetScriptKind::Message, 0, "", nlohmann::json::array() }).empty());

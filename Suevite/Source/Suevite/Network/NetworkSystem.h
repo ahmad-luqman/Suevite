@@ -278,7 +278,7 @@ namespace Suevite {
 		// Reliable messages arrive once and in order with the session's other reliable messages. False, with the reason,
 		// when it was not sent: an invalid message (NetProtocol::CheckScript), one too large, nested too deeply or holding text
 		// that is not UTF-8, no such peer, not connected, or this connection's MaxMessagesPerSecond or bandwidth budget spent.
-		bool SendScript(uint32_t peer, const NetScriptMessage& message, bool reliable, std::string& outError);
+		bool SendScript(uint32_t peer, NetScriptMessage message, bool reliable, std::string& outError);
 		// A host's admitted client peer IDs, in join order; a client's host (0) once connected.
 		std::vector<uint32_t> GetPeers() const;
 		// The round trip to a peer in seconds; nullopt for a peer this one has no admitted connection to (a client's host only
@@ -315,27 +315,21 @@ namespace Suevite {
 		// they are released at MaxMessagesPerSecond, so a flood costs no more memory than its bytes).
 		struct Inbox
 		{
-			struct Message
-			{
-				std::vector<uint8_t> Bytes;
-				// The scene its sender was in: an RPC from another one than the host's names an entity of that scene.
-				uint32_t SceneEpoch = 0;
-			};
-			std::deque<Message> Messages;
+			std::deque<std::vector<uint8_t>> Messages;
 			// The sum of their sizes: change Messages only through Push and Pop.
 			size_t Bytes = 0;
 			double ReleaseCredit = 0.0;
 
-			void Push(std::vector<uint8_t> bytes, uint32_t sceneEpoch)
+			void Push(std::vector<uint8_t> bytes)
 			{
 				Bytes += bytes.size();
-				Messages.push_back({ std::move(bytes), sceneEpoch });
+				Messages.push_back(std::move(bytes));
 			}
-			Message Pop()
+			std::vector<uint8_t> Pop()
 			{
-				Message message = std::move(Messages.front());
+				std::vector<uint8_t> message = std::move(Messages.front());
 				Messages.pop_front();
-				Bytes -= message.Bytes.size();
+				Bytes -= message.size();
 				return message;
 			}
 		};
