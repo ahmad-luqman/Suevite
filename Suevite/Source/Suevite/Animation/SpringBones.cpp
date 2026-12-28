@@ -230,7 +230,7 @@ namespace Suevite {
 				const float distance = std::max(glm::length(head - fromHead), glm::length(end - fromEnd));
 				if (distance < Epsilon)
 					return end;
-				std::optional<glm::vec3> swung;
+				bool turned = false;
 				float travelled = 0;
 				for (uint32_t step = 0; step < SpringBoneSweepSteps && travelled <= distance; step++)
 				{
@@ -249,17 +249,18 @@ namespace Suevite {
 					const float height = glm::dot(touching - head, contact->Normal);
 					if (glm::dot(end - head, contact->Normal) * contact->Fraction < height - SpringContactGap)
 					{
-						swung = SwingBone(head, end, contact->Normal, contact->Fraction, height);
+						const std::optional<glm::vec3> swung = SwingBone(head, end, contact->Normal, contact->Fraction, height);
 						if (!swung)
 							return std::nullopt;
+						end = *swung;
+						turned = true;
 						break;
 					}
 					// It slides along this or leaves it: on past it, in steps that end the move in time.
 					travelled += std::max(contact->Distance, distance / 8.0f);
 				}
-				if (!swung)
+				if (!turned)
 					return end;
-				end = *swung;
 			}
 			return end;
 		}
