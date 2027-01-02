@@ -3676,5 +3676,5 @@
 	{"command": "entity.create", "params": {"name": "Veil", "components": {"UIRect": {"AnchorMin": [0, 0], "AnchorMax": [1, 1], "Size": [0, 0]}, "UIImage": {"Color": [1, 1, 1, 1]}}}},
 	{"command": "entity.create", "params": {"name": "Music", "components": {"AudioSource": {"Clip": "Assets/Music/Night.opus", "Volume": 0.45, "Loop": true, "PlayOnStart": true, "Stream": true, "Bus": "Music"}}}},
 	{"command": "scene.save", "params": {"path": "Assets/Scenes/Skyline.bscene"}},
-	{"command": "project.set", "params": {"startScene": "Assets/Scenes/Title.bscene"}}
+	{"command": "project.set", "params": {"startScene": "Assets/Scenes/Title.bscene", "icon": "Assets/Textures/Icon.png"}}
 ]

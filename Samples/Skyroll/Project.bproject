@@ -5,7 +5,10 @@
 	"Format": "SueviteProject",
 	"Fullscreen": false,
 	"GpuMemoryBudget": 0,
-	"Icon": "",
+	"Icon": {
+		"Path": "Assets/Textures/Icon.png",
+		"UUID": "8022502780471984283"
+	},
 	"InterpolatePhysics": true,
 	"MaxVoices": 64,
 	"MinRenderScale": 0.5,
