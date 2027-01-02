@@ -131,6 +131,11 @@ def title():
 	# A saved game that makes no sense is left aside.
 	batch.lua("spoil", "Storage.Set('Progress', { Version = 1, Coins = 'many' }) assert(Storage.Save())").add("quit-again", "play.stop").add("play-spoiled", "play.start").step("title-spoiled", 3)
 	titled("begins-anew", "Text('Purse') == '0' and Seen('LevelLock2')", "Text('Purse')")
+	# Nor is one that is right but for a single level, or that wears a ball nobody bought.
+	for name, change in (("half-a-level", "data.Levels = { CoralCoast = { Stars = 1 } }"), ("no-level", "data.Levels = { CoralCoast = 3 }"), ("stolen-ball", "data.Skin = 'Crown'")):
+		batch.lua(f"spoil-{name}", f"{text} local data = save.Get() data.Coins = 5 {change} assert(save.Write())")
+		batch.add(f"quit-{name}", "play.stop").add(f"play-{name}", "play.start").step(f"title-{name}", 3)
+		titled(f"anew-after-{name}", "Text('Purse') == '0' and Seen('LevelLock2') and Text('SkinPrice1') == 'In use'", "Text('Purse')")
 	batch.write("test_title.json")
 
 
