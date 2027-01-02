@@ -510,6 +510,16 @@ endif()
 foreach(emberfallTest IN LISTS sueviteEmberfallTests)
 	set_tests_properties(${emberfallTest} PROPERTIES ENVIRONMENT "SUEVITE_USER_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}/${emberfallTest}UserData")
 endforeach()
+# Skyroll, a rolling ball race: its controls and rules through real input, then a bot that plays the levels; see
+# Samples/Skyroll/README.md.
+add_test(NAME SampleSkyroll
+	COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_game.json")
+add_test(NAME SampleSkyrollCoralCoast
+	COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_coral_coast.json")
+set(sueviteSkyrollTests SampleSkyroll SampleSkyrollCoralCoast)
+foreach(skyrollTest IN LISTS sueviteSkyrollTests)
+	set_tests_properties(${skyrollTest} PROPERTIES ENVIRONMENT "SUEVITE_USER_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}/${skyrollTest}UserData")
+endforeach()
 # Determinism: a recorded session must replay to the identical state (same machine), and the committed
 # replay must end on the same board on every platform (Samples/Tetris/test_replay.json).
 add_test(NAME SampleTetrisReplay
@@ -522,7 +532,7 @@ add_test(NAME PhysicsDeterminism
 
 # Labels let CI jobs pick test groups (ctest -L gpu, ctest -LE "gpu|format").
 set_tests_properties(${sueviteUnitTests} PROPERTIES LABELS unit)
-set(sueviteIntegrationTests FeatureTest SampleTetris SampleTetrisReplay SampleJoints SampleMarbleRun SampleBreakout SampleFirstPerson SampleMovementDemo SamplePlatformer SampleArena ${sueviteEmberfallTests} PhysicsDeterminism)
+set(sueviteIntegrationTests FeatureTest SampleTetris SampleTetrisReplay SampleJoints SampleMarbleRun SampleBreakout SampleFirstPerson SampleMovementDemo SamplePlatformer SampleArena ${sueviteEmberfallTests} ${sueviteSkyrollTests} PhysicsDeterminism)
 set_tests_properties(${sueviteIntegrationTests} PROPERTIES LABELS integration)
 set_tests_properties(${sueviteEmberfallTests} PROPERTIES COST 100)
 if(TEST CodeFormat)

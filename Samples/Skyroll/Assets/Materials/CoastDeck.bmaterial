@@ -1,0 +1,26 @@
+{
+	"Version": 1,
+	"Roughness": 0.42,
+	"Shader": "Assets/Shaders/Track.bshader",
+	"Parameters": {
+		"Style": 0,
+		"ColorA": [
+			0.9,
+			0.12,
+			0.05,
+			1
+		],
+		"ColorB": [
+			1.0,
+			0.27,
+			0.13,
+			1
+		],
+		"LineColor": [
+			1,
+			0.95,
+			0.85,
+			1
+		]
+	}
+}

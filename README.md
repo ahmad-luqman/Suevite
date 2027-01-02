@@ -71,6 +71,8 @@ build/bin/suevite --project Samples/Tetris project.export '{"output": "Dist/Tetr
   machine with root motion, foot placement, spring-bone hair and cape, and a moving platform
 - [Samples/Emberfall](Samples/Emberfall) — a third-person dungeon adventure with real art, music and a boss: melee
   combat, enemies, puzzles, lock-on camera, pause and settings menus, saved games, and a test bot that plays it through
+- [Samples/Skyroll](Samples/Skyroll) — a rolling ball race on curved tracks generated from a few lines of Python: custom shaders,
+  moving obstacles, and a bot that plays it in CI
 - [Samples/Arena](Samples/Arena) — a multiplayer tag arena: a host (or dedicated server) and clients, predicted players,
   lag-compensated tags by RPC and scores sent by the host; its tests play it in one process and over UDP
 
