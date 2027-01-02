@@ -70,8 +70,8 @@ In development.
 - **`Animator.HiddenNodes`** hides parts of an animated model, such as the weapons a character does not hold.
 - **A new sample, Emberfall:** a third-person dungeon adventure in four levels with real art, characters, music, saved
   games, three difficulties and a boss at the end ([Samples/Emberfall](Samples/Emberfall/README.md)).
-- **A new sample, Skyroll:** a rolling ball race on curved tracks high above the sea, with jumps, moving obstacles, coins and stars
-  ([Samples/Skyroll](Samples/Skyroll/README.md)).
+- **A new sample, Skyroll:** a rolling ball race on curved tracks in the sky, with nine levels in three worlds, moving obstacles, stars
+  and balls to buy ([Samples/Skyroll](Samples/Skyroll/README.md)).
 - **Ogg Vorbis and Opus clips play**, streamed or not, in projects and exported games.
 - A damaged or crafted `.wav` (RF64, Wave64) that claims an impossible length no longer writes past its buffer when it loads.
 - A script whose `xpcall` message handler never returns no longer hangs the editor or the CLI.

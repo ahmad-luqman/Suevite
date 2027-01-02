@@ -42,9 +42,10 @@ end
 function Bot.Intent(ball)
 	local speed = math.max(6, ball.Speed)
 	local best, lowest = 0, math.huge
+	local _, _, _, _, width = ball.Track:Frame(ball.Distance + speed * 0.5)
 	for _, lane in ipairs(Lanes) do
 		local cost = Cost(ball, lane, speed)
-		if cost < lowest then best, lowest = lane, cost end
+		if cost < lowest and math.abs(lane) < width / 2 - 1 then best, lowest = lane, cost end
 	end
 	Bot.Lane = best
 	local jump = ball.Track:HasDeck(ball.Distance) and not ball.Track:HasDeck(ball.Distance + speed * 0.06 + 1.6)

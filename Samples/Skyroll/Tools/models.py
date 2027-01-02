@@ -17,6 +17,7 @@ MATERIALS = {
 	"Waffle": material("dca05a", 0, 0.7), "Cherry": material("e0203c", 0, 0.2), "Lilac": material("bb9bff", 0, 0.4), "Frost": material("ffd3e8", 0, 0.5),
 	"Tower": material("1b1f3f", 0.3, 0.4), "TowerDark": material("12142c", 0.3, 0.4),
 	"GlowCyan": material("0b3540", 0, 0.5, "22e6ff", 4.0), "GlowPink": material("401030", 0, 0.5, "ff2fa8", 4.0), "GlowGold": material("403008", 0, 0.5, "ffb52e", 3.5),
+	"YellowLit": material("ffc928", 0, 0.4, "ffc928", 0.3), "WhiteLit": material("fff6ec", 0, 0.45, "fff6ec", 0.2), "MintLit": material("50e8b8", 0, 0.4, "50e8b8", 0.3), "RedLit": material("ee3d3d", 0, 0.4, "ee3d3d", 0.35),
 	"Boost": material("103a20", 0, 0.4, "35ff7a", 2.2), "Jump": material("3a2a08", 0, 0.4, "ffb020", 2.2), "Pad": material("2b3044", 0.3, 0.5),
 }
 
@@ -354,7 +355,7 @@ def ring_gate():
 MODELS = {
 	"Coin": coin, "Crate": crate, "Hammer": hammer, "Gantry": gantry, "Spinner": spinner, "Mover": mover, "Bumper": bumper,
 	"BoostPad": lambda: chevrons("BoostPad", "Boost"), "JumpPad": jump_pad,
-	"ArchStart": lambda: arch("ArchStart", "Yellow", "White"), "ArchCheckpoint": lambda: arch("ArchCheckpoint", "Mint", "White"), "ArchFinish": lambda: arch("ArchFinish", "Red", "White"),
+	"ArchStart": lambda: arch("ArchStart", "YellowLit", "WhiteLit"), "ArchCheckpoint": lambda: arch("ArchCheckpoint", "MintLit", "WhiteLit"), "ArchFinish": lambda: arch("ArchFinish", "RedLit", "WhiteLit"),
 	"Island1": lambda: island(3, "Grass", "Rock", "GrassDark"), "Island2": lambda: island(8, "Grass", "RockDark", "GrassDark"),
 	"Beach1": lambda: beach(5), "Beach2": lambda: beach(12), "Cliff1": lambda: cliff(2), "Cliff2": lambda: cliff(9),
 	"Palm1": lambda: palm(1), "Palm2": lambda: palm(2), "Cloud1": lambda: cloud(1), "Cloud2": lambda: cloud(6),

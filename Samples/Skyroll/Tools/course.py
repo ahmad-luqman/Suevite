@@ -38,8 +38,11 @@ class Course:
 		"""A kicker, nothing for `length` meters, and a landing a little lower."""
 		self.straight(10, 7)
 		self.mark("gap")
-		# The line over the gap, which coins follow, falls with the jump.
-		self.piece(length, 0.0, -math.degrees(math.atan(drop / length)), rails=False, deck=False)
+		# The line goes on rising past the edge: blending it down before would round the ramp off, and a fast ball would leave the
+		# track too early to jump.
+		rise = min(6, length // 2)
+		self.piece(rise, 0.0, 7, rails=False, deck=False)
+		self.piece(length - rise, 0.0, -math.degrees(math.atan((drop + rise * 0.12) / (length - rise))), rails=False, deck=False)
 		return self.straight(14, -3)
 
 	def mark(self, name):
@@ -135,7 +138,7 @@ class Course:
 
 	def deck_profile(self, sample):
 		half = sample["w"] / 2
-		return [(-half, 0.0), (-half / 2, 0.0), (0.0, 0.0), (half / 2, 0.0), (half, 0.0)], False
+		return [(half * share, 0.0) for share in (-1, -0.5, 0, 0.5, 1)], False
 
 	def body_profile(self, sample):
 		half = sample["w"] / 2
@@ -167,7 +170,8 @@ class Course:
 					mesh.triangle(material, a[i], b[i], b[j])
 					mesh.triangle(material, a[i], b[j], a[j])
 		elif material == "Deck":
-			indices = [[mesh.vertex(material, point, self.samples[begin + r]["u"], (across, along)) for point, across, along in row] for r, row in enumerate(rows)]
+			# Across, the texture is as wide as an 8 m track, whatever this one is, so that the lines stay at the edges.
+			indices = [[mesh.vertex(material, point, self.samples[begin + r]["u"], (across / self.samples[begin + r]["w"] * 8, along)) for point, across, along in row] for r, row in enumerate(rows)]
 			for a, b in zip(indices, indices[1:]):
 				for i in range(spans):
 					mesh.triangle(material, a[i], a[i + 1], b[i + 1])

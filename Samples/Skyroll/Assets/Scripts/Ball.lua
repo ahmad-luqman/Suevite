@@ -1,6 +1,7 @@
 -- The player's ball. It rolls along the track by itself; the player steers, speeds up, brakes and jumps. The body slides without
 -- friction and this script accelerates it, so the same input does the same everywhere; what rolls is the picture of the ball.
 local World = require("Assets.Scripts.Lib.World")
+local Save = require("Assets.Scripts.Lib.Save")
 local Ball = {}
 
 Ball.Properties = {
@@ -18,7 +19,10 @@ local Radius = 0.5
 
 function Ball:OnCreate()
 	self.Look = Scene.FindEntityByName("BallLook")
+	self.Look:SetComponent("Material", { Material = Save.FindSkin(Save.Get().Skin).Material })
 	self.Trail = Scene.FindEntityByName("Trail")
+	-- Only the night has one.
+	self.Light = Scene.FindEntityByName("BallLight")
 	self.Track = nil
 	self.Distance, self.Side, self.Speed = 0, 0, 0
 	self.Boost, self.Airborne, self.JumpWish, self.Flight = 0, 0, 0, 0
@@ -48,12 +52,19 @@ function Ball:PlaceAt(distance)
 	self.Ahead, self.Lost = ahead, false
 end
 
--- Pushes off upwards, with at least this speed away from the track.
-function Ball:Launch(up, speed)
+-- Pushes off upwards. A ball that is rolling up a ramp goes higher, and one that is rolling down no lower.
+function Ball:Launch(speed)
 	local velocity = self.Entity:GetLinearVelocity()
-	local rising = velocity:Dot(up)
-	self.Entity:SetLinearVelocity(velocity + up * (speed - math.min(rising, speed * 0.3)))
+	self.Entity:SetLinearVelocity(Vec3(velocity.x, Math.Clamp(velocity.y, 0, speed * 0.3) + speed, velocity.z))
 	self.Airborne, self.Jumping = 1, true
+end
+
+-- From a jump pad: always the same flight, whether the ball came boosted or braking, so a leap never depends on luck.
+function Ball:Throw(lift)
+	local flat = Vec3(self.Ahead.x, 0, self.Ahead.z):Normalized()
+	local aside = self.Entity:GetLinearVelocity():Dot(self.Right)
+	self.Entity:SetLinearVelocity(flat * self.Cruise + self.Right * (aside * 0.5) + Vec3(0, lift, 0))
+	self.Boost, self.Airborne, self.Jumping = 0, 1, true
 end
 
 function Ball:StartBoost()
@@ -114,7 +125,7 @@ function Ball:OnUpdate(dt)
 	self.JumpWish = intent.Jump and 0.12 or math.max(0, self.JumpWish - dt)
 	if self.JumpWish > 0 and self.Airborne < 0.1 and not self.Jumping then
 		self.JumpWish = 0
-		self:Launch(Vec3(0, 1, 0), self.JumpSpeed)
+		self:Launch(self.JumpSpeed)
 		World.Sound("Jump", place, 0.7)
 	end
 end
@@ -139,6 +150,7 @@ function Ball:OnLateUpdate(dt)
 	end
 	self.Look.WorldPosition, self.Look.Rotation = place, self.Roll
 	self.Trail.WorldPosition = place
+	if self.Light then self.Light.WorldPosition = place - self.Ahead * 2.2 + Vec3(0, 2, 0) end
 	local rolling = self.Airborne < 0.1 and Math.Clamp(speed / self.Fast, 0, 1.3) or 0
 	self.Loud = Math.Lerp(self.Loud or 0, rolling, math.min(1, dt * 12))
 	self.Look:SetComponent("AudioSource", { Volume = self.Loud * 0.35, Pitch = 0.6 + self.Loud * 0.6 })
