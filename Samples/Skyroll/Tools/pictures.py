@@ -58,7 +58,7 @@ def sky(path, zenith, middle, horizon, below, clouds=None, cover=0.55, stars=0, 
 	dice = random.Random(3)
 	for _ in range(stars):
 		row = int(math.acos(dice.uniform(0.03, 1)) / math.pi * height)
-		picture[row, dice.randrange(width)] += dice.uniform(0.5, 5.0)
+		picture[row, dice.randrange(width)] += dice.uniform(0.15, 1) ** 3 * 5
 	write_hdr(path, picture)
 
 
@@ -95,7 +95,7 @@ def write_hdr(path, picture):
 def skies(folder):
 	sky(folder / "Day.hdr", "1668d8", "4fb0f2", "cdeefb", "2f9fd0", ("b9d6ef", "ffffff"), 0.52)
 	sky(folder / "Candy.hdr", "8a7bf0", "f7a8dc", "ffe6cf", "f9b8d8", ("ffc4e2", "fffaf2"), 0.5)
-	sky(folder / "Night.hdr", "070822", "1a1250", "5a1f78", "0c0a26", stars=900, glow=("1a66ff", "d020c0"))
+	sky(folder / "Night.hdr", "070822", "1a1250", "5a1f78", "0c0a26", stars=1600, size=(2048, 1024), glow=("1a66ff", "d020c0"))
 
 
 # --- User interface ------------------------------------------------------------------------------------------------------

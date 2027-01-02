@@ -514,9 +514,14 @@ endforeach()
 # Samples/Skyroll/README.md.
 add_test(NAME SampleSkyroll
 	COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_game.json")
-add_test(NAME SampleSkyrollCoralCoast
-	COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_coral_coast.json")
-set(sueviteSkyrollTests SampleSkyroll SampleSkyrollCoralCoast)
+set(sueviteSkyrollTests SampleSkyroll)
+# One test for the menus and the saved game, and one per level, which run side by side.
+foreach(skyrollPart Title CoralCoast PalmSlalom Cliffhanger SugarRush LollipopLane DonutDrop NeonDash PowerLine Skyline)
+	string(TOLOWER ${skyrollPart} skyrollFile)
+	add_test(NAME SampleSkyroll${skyrollPart}
+		COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_${skyrollFile}.json")
+	list(APPEND sueviteSkyrollTests SampleSkyroll${skyrollPart})
+endforeach()
 foreach(skyrollTest IN LISTS sueviteSkyrollTests)
 	set_tests_properties(${skyrollTest} PROPERTIES ENVIRONMENT "SUEVITE_USER_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}/${skyrollTest}UserData")
 endforeach()

@@ -35,8 +35,8 @@
 	"ScriptInstructionLimit": 2000000000,
 	"ShadowQuality": "High",
 	"StartScene": {
-		"Path": "Assets/Scenes/CoralCoast.bscene",
-		"UUID": "978656424681362505"
+		"Path": "Assets/Scenes/Title.bscene",
+		"UUID": "4076582580383853035"
 	},
 	"TargetFrameRate": 60.0,
 	"VSync": true,

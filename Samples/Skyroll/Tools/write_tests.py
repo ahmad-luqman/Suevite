@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Writes the gameplay tests, batches that `suevite batch` runs: test_game.json (the controls and the rules, through real input) and
-one per level that the bot plays (TestBot.lua).
+"""Writes the gameplay tests, batches that `suevite batch` runs: test_game.json (the controls and the rules), test_title.json (the
+menus, the shop and the saved game), both through real input, and one per level that the bot plays (TestBot.lua).
 
   python3 Tools/write_tests.py"""
 
 import json
 from pathlib import Path
+
+from levels import LEVELS
 
 ROOT = Path(__file__).resolve().parent.parent
 WORLD = "local w = require('Assets.Scripts.Lib.World') local ball, level = w.Ball, w.Level "
@@ -84,18 +86,68 @@ def game():
 	batch.write("test_game.json")
 
 
-def level(name, file, seconds, stars, falls):
-	"""The bot plays a level through; seconds: how long it may take."""
+def title():
+	"""The menus, the shop, the saved game and the way from one level to the next, with the keys of a player."""
 	batch = Batch()
-	start(batch, name)
+	text = "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save') "
+	start(batch, "Title", "forget")
+	batch.lua("forget", "Storage.Clear() assert(Storage.Save())").add("forgotten", "play.stop").add("play", "play.start").step("title", 3)
+	batch.add("valid", "project.validate", assertValid=True)
+	titled = lambda name, condition, shown="''": batch.lua(name, f"{text} assert({condition}, '{name}: ' .. tostring({shown}))")
+	titled("only-the-first-is-open", "Seen('MainPanel') and not Seen('LevelsPanel') and not Seen('LevelLock1') and Seen('LevelLock2') and not Scene.FindEntityByName('Level2'):GetComponent('UIButton').Interactable")
+	batch.press("play-button", "Enter").step("level-loads", 10)
+	batch.lua("first-level", "assert(Scene.GetName() == 'CoralCoast', Scene.GetName())")
+	# To the last meters, with every coin.
+	batch.step("countdown", 200).lua("nearly-there", f"{WORLD}level.Collected = 70 ball:PlaceAt(level.Line.Finish - 4)").step("over-the-line", 300)
+	batch.check("finished", "level.State == 'Done' and level.Result.Stars == 3", "level.State")
+	titled("result", "Seen('ResultPanel')").press("next", "Enter").step("next-loads", 10)
+	batch.lua("second-level", "assert(Scene.GetName() == 'PalmSlalom', Scene.GetName())")
+	batch.step("second-countdown", 20).press("pause", "Escape").press("down", "Down").press("down-again", "Down").press("to-the-levels", "Enter").step("title-loads", 10)
+	titled("levels-page", "Scene.GetName() == 'Title' and Seen('LevelsPanel') and not Seen('MainPanel') and Time.GetScale() == 1")
+	titled("second-is-open", "not Seen('LevelLock2') and Seen('LevelLock3') and Text('StarCount') == '3/27' and Text('Purse') == '70'", "Text('Purse')")
+	batch.press("back", "Escape")
+	titled("main-again", "Seen('MainPanel') and Text('PlayButton') == 'Play level 2'", "Text('PlayButton')")
+	batch.press("to-levels", "Down").press("to-balls", "Down").press("balls", "Enter")
+	titled("shop", "Seen('BallsPanel') and Text('SkinPrice1') == 'In use' and Text('SkinPrice2') == '60'", "Text('SkinPrice2')")
+	batch.press("to-the-melon", "Right").press("buy-the-melon", "Enter")
+	titled("bought", "Text('SkinPrice2') == 'In use' and Text('SkinPrice1') == 'Yours' and Text('Purse') == '10'", "Text('Purse')")
+	batch.press("to-the-ladybug", "Down").press("too-dear", "Enter")
+	titled("not-bought", "Text('Purse') == '10' and save.Get().Skin == 'Melon' and not save.Get().Owned.Ladybug", "save.Get().Skin")
+	batch.press("leave-the-shop", "Escape")
+	for i in range(3):
+		batch.press(f"to-settings-{i}", "Down")
+	batch.press("settings", "Enter").lua("music-before", "MusicBefore = Audio.GetBusVolume('Music')").press("quieter", "Left").press("quieter-still", "Left")
+	titled("quieter", "Seen('SettingsPanel') and Audio.GetBusVolume('Music') < MusicBefore - 0.05", "Audio.GetBusVolume('Music')")
+	batch.press("keep-settings", "Escape").lua("kept", "Storage.Set('Before', Audio.GetBusVolume('Music')) assert(Storage.Save())")
+	# Another day.
+	batch.add("quit", "play.stop").add("play-again", "play.start").step("title-again", 3)
+	titled("remembered", "Text('Purse') == '10' and Text('SkinPrice2') == 'In use' and math.abs(Audio.GetBusVolume('Music') - Storage.Get('Before')) < 0.001", "Text('Purse')")
+	batch.press("play-on", "Enter").step("second-again", 10)
+	batch.lua("wears-the-melon", "assert(Scene.GetName() == 'PalmSlalom' and Scene.FindEntityByName('BallLook'):GetComponent('Material').Material:find('BallMelon'), Scene.GetName())")
+	# The last level leads back to the title.
+	batch.lua("to-the-last", "Scene.Load('Assets/Scenes/Skyline.bscene')").step("last-countdown", 220).lua("nearly-done", f"{WORLD}ball:PlaceAt(level.Line.Finish - 4)").step("over-the-last-line", 200)
+	titled("all-done", "Text('ResultFirst') == 'To the title'", "Text('ResultFirst')").press("the-end", "Enter").step("the-title", 10)
+	batch.lua("back-at-the-title", "assert(Scene.GetName() == 'Title', Scene.GetName())")
+	# A saved game that makes no sense is left aside.
+	batch.lua("spoil", "Storage.Set('Progress', { Version = 1, Coins = 'many' }) assert(Storage.Save())").add("quit-again", "play.stop").add("play-spoiled", "play.start").step("title-spoiled", 3)
+	titled("begins-anew", "Text('Purse') == '0' and Seen('LevelLock2')", "Text('Purse')")
+	batch.write("test_title.json")
+
+
+def level(name):
+	"""The bot plays a level through, at 30 frames per second, for all three stars and without a fall."""
+	batch = Batch()
+	start(batch, name.name)
 	batch.lua("bot", "Bot = require('TestBot') Bot.Start()")
-	for i in range(int(seconds / 5) + 1):
-		batch.step(f"play-{i + 1}", 300).lua(f"progress-{i + 1}", "return Bot.Progress()")
+	for i in range(int((name.par + 6) / 5) + 1):
+		batch.add(f"play-{i + 1}", "play.step", frames=150, dt=1 / 30, assertNoErrors=True).lua(f"progress-{i + 1}", "return Bot.Progress()")
 	batch.check("finished", "Bot.Done", "Bot.Progress()")
-	batch.check("stars", f"Bot.Done.Stars >= {stars} and Bot.Done.Falls <= {falls}", "'stars ' .. Bot.Done.Stars .. ', time ' .. Bot.Done.Time .. ', coins ' .. Bot.Done.Coins .. ', ' .. Bot.Progress()")
+	batch.check("stars", "Bot.Done.Stars == 3 and Bot.Done.Falls == 0", "'stars ' .. Bot.Done.Stars .. ', time ' .. Bot.Done.Time .. ', coins ' .. Bot.Done.Coins .. ', ' .. Bot.Progress()")
 	batch.check("result-shows", "Scene.FindEntityByName('ResultPanel'):GetComponent('UIRect').Visible and ball.Frozen and ball.Speed < 1", "ball.Speed")
-	batch.write(file)
+	batch.write(f"test_{name.name.lower()}.json")
 
 
 game()
-level("CoralCoast", "test_coral_coast.json", 60, 3, 0)
+title()
+for make in LEVELS:
+	level(make())

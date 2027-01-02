@@ -1,8 +1,9 @@
 # Skyroll (Suevite sample)
 
-A rolling ball race on tracks high above the sea. The ball rolls by itself; steer it through the curves, jump the gaps, collect
-coins and keep out of the way of hammers, sliding blocks and bumpers. A fall costs time: the ball returns to the last checkpoint.
-A level gives a star for finishing, one for four fifths of its coins and one for its time.
+A rolling ball race on tracks in the sky: nine levels in three worlds, a tropical coast, a land of sweets and a city at night. The
+ball rolls by itself; steer it through the curves, jump the gaps, collect coins and keep out of the way of hammers, turning bars,
+sliding blocks and bumpers. A fall costs time: the ball returns to the last checkpoint. A level gives a star for finishing, one for
+four fifths of its coins and one for its time, and opens the next one. Coins buy other balls.
 
 Play: `build/bin/SueviteRuntime --project Samples/Skyroll`.
 
@@ -25,9 +26,14 @@ Play: `build/bin/SueviteRuntime --project Samples/Skyroll`.
   distance covered, with its axis led back across the track. Jumps count a little before landing and after an edge.
 - **The camera** (`FollowCamera.lua`) follows along the track, not along the ball's own way, so steering never swings the view.
 - **What moves** (`Hammer.lua`, `Mover.lua`, `Spinner.lua`) are kinematic bodies whose place depends on the level's clock alone.
-- **Looks** come from four surface shaders in `Assets/Shaders`: the deck's pattern in meters along the track, the striped rails,
-  the ball and the sea.
-- **`Level.lua`** holds the rules: the countdown, coins, checkpoints, falls, stars, the pause menu and the HUD.
+- **Looks** come from four surface shaders in `Assets/Shaders`: the deck's patterns (lanes, a checkerboard, a grid of light), the striped
+  rails, the balls and the sea.
+- **Gaps** are at most as wide as a jump at the speed of the level reaches. A wider one has a jump pad across the whole deck,
+  which throws every ball just as far, whether it came boosted or braking.
+- **`Level.lua`** holds the rules: the countdown, coins, checkpoints, falls, stars, the pause menu and the HUD. `Title.lua` is the
+  title screen with its pages for levels, balls and settings.
+- **`Lib/Save.lua`** keeps the progress with `Storage`: coins, balls, the best of each level and the settings. One that cannot be
+  read is left aside for a new game.
 
 ## Changing it
 
@@ -43,5 +49,7 @@ Change the levels there, never in the scenes: the batch writes those anew. `Tool
 
 - `test_game.json` (`SampleSkyroll`) plays with injected keys, a gamepad and the mouse, and checks every control and rule: steering,
   jumping once per landing, braking, coins, falls with and without a checkpoint, crates, pads, bumpers, hammers, the pause menu.
-- `test_coral_coast.json` (`SampleSkyrollCoralCoast`) lets a bot (`TestBot.lua`) play the level. It answers in place of the player's
-  input, so the ball keeps to the game's rules, and it must take all three stars without a fall.
+- `test_title.json` (`SampleSkyrollTitle`) goes through the menus with the keys: a new game, a finished level opening the next, the
+  shop, the settings, coming back another day, the end of the last level and a damaged saved game.
+- `test_<level>.json` (`SampleSkyroll<Level>`) lets a bot (`TestBot.lua`) play each level. It answers in place of the player's input,
+  so the ball keeps to the game's rules, and it must take all three stars without a fall, at 30 frames per second.

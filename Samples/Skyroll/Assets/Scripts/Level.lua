@@ -1,12 +1,16 @@
 -- The rules of a level: the countdown, coins, checkpoints, falls, the finish with its stars, the pause menu and the HUD.
 local World = require("Assets.Scripts.Lib.World")
 local Track = require("Assets.Scripts.Lib.Track")
+local Save = require("Assets.Scripts.Lib.Save")
+local Levels = require("Assets.Scripts.Lib.Levels")
 local Level = {}
 
 Level.Properties = {
 	Track = "",
 	-- Seconds for the star of the clock, and the share of the coins for that of the coins.
 	Par = 60.0, CoinShare = 0.8,
+	-- The speed at which the ball rolls by itself.
+	Cruise = 15.0,
 	-- How long the countdown takes.
 	Countdown = 2.4
 }
@@ -21,13 +25,10 @@ end
 
 local function Show(name, visible) Need(name):SetComponent("UIRect", { Visible = visible }) end
 
-local function Clock(seconds)
-	return string.format("%d:%04.1f", math.floor(seconds / 60), math.floor(seconds % 60 * 10) / 10)
-end
-
 function Level:OnCreate()
 	World.Reset()
 	World.Level = self
+	Save.ApplySound()
 	Time.SetScale(1)
 	self.Line = Track.Load(self.Track)
 	self.State, self.Time, self.Falls, self.Collected, self.Checkpoint, self.Chain = "Ready", 0, 0, 0, 0, 0
@@ -41,7 +42,7 @@ function Level:OnCreate()
 	self.Texts = {}
 	for _, name in ipairs({ "ResultPanel", "PausePanel" }) do Show(name, false) end
 	self:Write("CoinText", "0/" .. self.CoinCount)
-	self:Write("TimeText", Clock(0))
+	self:Write("TimeText", World.Clocked(0))
 	self.Veil, self.VeilTarget = 1, 0
 end
 
@@ -65,7 +66,8 @@ function Level:Burst(name, place, count)
 end
 
 function Level:Start(distance)
-	World.Ball.Track = self.Line
+	local ball = World.Ball
+	ball.Track, ball.Cruise, ball.Fast = self.Line, self.Cruise, self.Cruise + 4
 	World.Ball:PlaceAt(distance)
 	Scene.GetPrimaryCamera():GetScript():Snap()
 end
@@ -89,7 +91,7 @@ function Level:OnUpdate(dt)
 		end
 	elseif self.State == "Run" then
 		self.Time = self.Time + dt
-		self:Write("TimeText", Clock(self.Time))
+		self:Write("TimeText", World.Clocked(self.Time))
 		self:UpdateCheckpoints(ball)
 	end
 	self:UpdateCoins(ball, dt)
@@ -108,7 +110,8 @@ function Level:OnLateUpdate()
 	local step = math.min(0.05, Time.GetUnscaledDelta())
 	if self.Veil ~= self.VeilTarget then
 		local way = self.VeilTarget - self.Veil
-		self.Veil = self.Veil + Math.Clamp(way, -step * 4, step * 5)
+		-- Clamped as a whole: rounding may step a little past the end, which the color would not take.
+		self.Veil = Math.Clamp(self.Veil + Math.Clamp(way, -step * 4, step * 5), 0, 1)
 		Need("Veil"):SetComponent("UIImage", { Color = { 1, 1, 1, self.Veil } })
 	end
 	if self.AnnounceLeft then
@@ -185,9 +188,15 @@ function Level:Finish()
 	for i = -1, 1 do self:Burst("Confetti", ball + World.Ball.Entity:GetRight() * (i * 3) + Vec3(0, 2, 0), 60) end
 	local count, stars = self:Stars()
 	self.Result = { Stars = count, Time = self.Time, Coins = self.Collected, Falls = self.Falls }
-	self:Write("ResultTime", string.format("Time  %s   (star: %s)", Clock(self.Time), Clock(self.Par)))
+	self:Write("ResultTime", string.format("Time  %s   (star: %s)", World.Clocked(self.Time), World.Clocked(self.Par)))
 	self:Write("ResultCoins", string.format("Coins  %d/%d   (star: %d)", self.Collected, self.CoinCount, math.ceil(self.CoinCount * self.CoinShare)))
 	self:Write("ResultFalls", self.Falls == 0 and "No falls!" or ("Falls  " .. self.Falls))
+	if Save.Finished(self.Track, self.Result) then self:Write("ResultTitle", "New best time!") end
+	local number = Save.LevelNumber(self.Track)
+	if number == #Levels then
+		self:Write("ResultTitle", "You rolled them all!")
+		Need("ResultFirst"):SetComponent("UIText", { Text = "To the title" })
+	end
 	Events.Emit("LevelDone", self.Result)
 	self:StartCoroutine(function()
 		Wait(1.1)
@@ -221,6 +230,18 @@ end
 
 function Level:OnRetry() Scene.Load(Scene.GetPath()) end
 
-function Level:OnQuit() Game.Quit() end
+function Level:OnNext()
+	local number = Save.LevelNumber(self.Track)
+	if number < #Levels then
+		Scene.Load("Assets/Scenes/" .. Levels[number + 1].Name .. ".bscene")
+	else
+		Scene.Load("Assets/Scenes/Title.bscene")
+	end
+end
+
+function Level:OnLevels()
+	World.TitlePanel = "Levels"
+	Scene.Load("Assets/Scenes/Title.bscene")
+end
 
 return Level

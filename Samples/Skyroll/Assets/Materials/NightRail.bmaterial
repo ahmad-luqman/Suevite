@@ -1,0 +1,22 @@
+{
+	"Version": 1,
+	"Roughness": 0.3,
+	"Shader": "Assets/Shaders/Rail.bshader",
+	"Parameters": {
+		"ColorA": [
+			1.0,
+			0.05,
+			0.5,
+			1
+		],
+		"ColorB": [
+			0.15,
+			0.02,
+			0.1,
+			1
+		],
+		"Length": 4.0,
+		"Share": 0.18,
+		"Glow": 1.3
+	}
+}

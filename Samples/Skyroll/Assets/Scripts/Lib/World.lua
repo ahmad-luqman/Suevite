@@ -16,4 +16,10 @@ function World.Sound(clip, place, volume, options)
 	Audio.PlayOneShot("Assets/Audio/" .. clip .. ".wav", place, volume or 1, "SFX", options)
 end
 
+-- Minutes, seconds and tenths; the little more keeps 61.8 from becoming 1:01.7.
+function World.Clocked(seconds)
+	local tenths = math.floor(seconds * 10 + 0.001)
+	return string.format("%d:%02d.%d", tenths // 600, tenths // 10 % 60, tenths % 10)
+end
+
 return World

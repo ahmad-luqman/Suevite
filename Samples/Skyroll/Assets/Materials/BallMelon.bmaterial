@@ -1,0 +1,35 @@
+{
+	"Version": 1,
+	"Roughness": 0.16,
+	"Metallic": 0.0,
+	"Clearcoat": 1.0,
+	"ClearcoatRoughness": 0.05,
+	"Shader": "Assets/Shaders/Ball.bshader",
+	"Parameters": {
+		"Pattern": 3,
+		"Base": [
+			0.25,
+			0.72,
+			0.15,
+			1
+		],
+		"Mark": [
+			0.03,
+			0.25,
+			0.06,
+			1
+		],
+		"Cap": [
+			0.95,
+			0.1,
+			0.13,
+			1
+		],
+		"Trim": [
+			0.9,
+			1.0,
+			0.8,
+			1
+		]
+	}
+}
