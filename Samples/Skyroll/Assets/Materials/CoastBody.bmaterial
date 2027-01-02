@@ -1,0 +1,10 @@
+{
+	"Version": 1,
+	"AlbedoColor": [
+		0.03,
+		0.12,
+		0.42,
+		1
+	],
+	"Roughness": 0.45
+}

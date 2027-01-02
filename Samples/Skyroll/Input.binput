@@ -1,0 +1,84 @@
+{
+	"Actions": [
+		{
+			"Bindings": [
+				{
+					"Key": "D"
+				},
+				{
+					"Key": "A",
+					"Scale": -1.0
+				},
+				{
+					"Key": "Right"
+				},
+				{
+					"Key": "Left",
+					"Scale": -1.0
+				},
+				{
+					"DeadZone": 0.11999999731779099,
+					"GamepadAxis": "LeftX"
+				}
+			],
+			"Name": "Steer",
+			"Type": "Axis"
+		},
+		{
+			"Bindings": [
+				{
+					"Key": "W"
+				},
+				{
+					"Key": "S",
+					"Scale": -1.0
+				},
+				{
+					"Key": "Up"
+				},
+				{
+					"Key": "Down",
+					"Scale": -1.0
+				},
+				{
+					"GamepadAxis": "RightTrigger"
+				},
+				{
+					"GamepadAxis": "LeftTrigger",
+					"Scale": -1.0
+				}
+			],
+			"Name": "Throttle",
+			"Type": "Axis"
+		},
+		{
+			"Bindings": [
+				{
+					"Key": "Space"
+				},
+				{
+					"MouseButton": "Right"
+				},
+				{
+					"GamepadButton": "A"
+				}
+			],
+			"Name": "Jump",
+			"Type": "Button"
+		},
+		{
+			"Bindings": [
+				{
+					"Key": "Escape"
+				},
+				{
+					"GamepadButton": "Start"
+				}
+			],
+			"Name": "Pause",
+			"Type": "Button"
+		}
+	],
+	"Format": "SueviteInput",
+	"Version": 1
+}

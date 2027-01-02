@@ -1,0 +1,19 @@
+// The round rails, striped along the track. UV: around the rail, and meters along the track.
+#pragma param color ColorA 1 0.6 0.05 1
+#pragma param color ColorB 1 0.9 0.5 1
+#pragma param float Length 6
+#pragma param float Share 0.15
+#pragma param float Twist 0
+#pragma param float Glow 0
+
+void SurfaceMain(SurfaceInput fragment, inout Surface surface)
+{
+	float along = fragment.UV.y / params.Length;
+	// Twisted stripes, as on a candy cane, must meet after one turn.
+	float place = along + fragment.UV.x * params.Twist;
+	float pixel = max(fwidth(along) + fwidth(fragment.UV.y / params.Length), 0.0001);
+	float stripe = smoothstep(-pixel, pixel, params.Share * 0.5 - abs(fract(place) - 0.5));
+	vec3 color = mix(params.ColorA.rgb, params.ColorB.rgb, stripe);
+	surface.Albedo = color;
+	surface.Emissive += color * params.Glow;
+}

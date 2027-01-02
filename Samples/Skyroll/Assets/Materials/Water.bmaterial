@@ -1,0 +1,6 @@
+{
+	"Version": 1,
+	"Roughness": 0.15,
+	"Shader": "Assets/Shaders/Water.bshader",
+	"Parameters": {}
+}

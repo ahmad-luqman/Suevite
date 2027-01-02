@@ -1,0 +1,47 @@
+{
+	"Company": "",
+	"DynamicResolution": false,
+	"FixedTimestep": 0.008333333767950535,
+	"Format": "SueviteProject",
+	"Fullscreen": false,
+	"GpuMemoryBudget": 0,
+	"Icon": "",
+	"InterpolatePhysics": true,
+	"MaxVoices": 64,
+	"MinRenderScale": 0.5,
+	"Name": "Skyroll",
+	"Network": {
+		"CorrectionSmoothing": 0.10000000149011612,
+		"InterpolationDelay": 0.10000000149011612,
+		"MaxBytesPerSecond": 65536,
+		"MaxClients": 8,
+		"MaxMessagesPerSecond": 120,
+		"Port": 7777,
+		"ReconnectSeconds": 120.0,
+		"TickRate": 30.0,
+		"TimeoutSeconds": 10.0
+	},
+	"OcclusionCulling": true,
+	"PhysicsLayers": {
+		"IgnoredPairs": [],
+		"Names": [
+			"Default"
+		]
+	},
+	"RandomSeed": 9067031,
+	"RenderScale": 1.0,
+	"SSAOQuality": "High",
+	"SSRQuality": "High",
+	"ScriptInstructionLimit": 2000000000,
+	"ShadowQuality": "High",
+	"StartScene": {
+		"Path": "Assets/Scenes/CoralCoast.bscene",
+		"UUID": "978656424681362505"
+	},
+	"TargetFrameRate": 60.0,
+	"VSync": true,
+	"Version": "1.0.0",
+	"VolumetricFogQuality": "High",
+	"WindowHeight": 900,
+	"WindowWidth": 1600
+}

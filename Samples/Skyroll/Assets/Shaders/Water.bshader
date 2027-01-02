@@ -1,0 +1,33 @@
+// A stylized sea: ripples in the normal, a lighter color where they crest, and lines of foam.
+#pragma param color Deep 0.0 0.12 0.35 1
+#pragma param color Shallow 0.02 0.45 0.65 1
+#pragma param float Scale 0.06
+
+float Hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+float Noise(vec2 p)
+{
+	vec2 cell = floor(p), part = fract(p);
+	part = part * part * (3.0 - 2.0 * part);
+	return mix(mix(Hash(cell), Hash(cell + vec2(1, 0)), part.x), mix(Hash(cell + vec2(0, 1)), Hash(cell + vec2(1, 1)), part.x), part.y);
+}
+
+float Waves(vec2 p, float time)
+{
+	return Noise(p + vec2(time * 0.35, time * 0.2)) * 0.6 + Noise(p * 2.3 - vec2(time * 0.5, time * 0.1)) * 0.4;
+}
+
+void SurfaceMain(SurfaceInput fragment, inout Surface surface)
+{
+	vec2 p = fragment.WorldPosition.xz * params.Scale;
+	float time = fragment.Time;
+	float height = Waves(p, time);
+	vec2 slope = vec2(Waves(p + vec2(0.08, 0.0), time), Waves(p + vec2(0.0, 0.08), time)) - height;
+	// Far away the ripples are smaller than a pixel: let them lie down instead of sparkling.
+	float near = 1.0 - smoothstep(0.15, 0.9, fwidth(p.x) + fwidth(p.y));
+	surface.Normal = normalize(vec3(-slope.x * 2.2 * near, 1.0, -slope.y * 2.2 * near));
+	surface.Albedo = mix(params.Deep.rgb, params.Shallow.rgb, smoothstep(0.25, 0.8, mix(0.5, height, near)));
+	float foam = smoothstep(0.035, 0.0, abs(height - 0.62)) * smoothstep(0.55, 0.8, Noise(p * 0.7 + 9.0));
+	surface.Albedo = mix(surface.Albedo, vec3(0.9, 0.97, 1.0), foam * near * 0.7);
+	surface.Roughness = mix(0.25, 0.12, near);
+}

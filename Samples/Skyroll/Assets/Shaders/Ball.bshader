@@ -1,0 +1,58 @@
+// The player's ball: two caps around the axis it rolls on, a belt of color between them, and a pattern on the belt.
+#pragma param int Pattern 0
+#pragma param color Base 0.02 0.03 0.1 1
+#pragma param color Mark 0.2 1 0.2 1
+#pragma param color Cap 0.3 0.8 0.2 1
+#pragma param color Trim 0.6 0.7 1 1
+#pragma param float Glow 0
+
+const float Pi = 3.14159265;
+
+float Inside(float distance)
+{
+	float pixel = max(fwidth(distance), 0.0005);
+	return 1.0 - smoothstep(-pixel, pixel, distance);
+}
+
+// Distance to a five-pointed star.
+float Star(vec2 p, float radius)
+{
+	float angle = mod(atan(p.x, p.y) + Pi / 5.0, 2.0 * Pi / 5.0) - Pi / 5.0;
+	p = length(p) * vec2(abs(sin(angle)), cos(angle));
+	vec2 tip = vec2(0.0, radius), notch = 0.45 * radius * vec2(sin(Pi / 5.0), cos(Pi / 5.0));
+	vec2 edge = notch - tip;
+	return dot(p - tip, normalize(vec2(-edge.y, edge.x))) * (edge.x > 0.0 ? -1.0 : 1.0) * -1.0;
+}
+
+void SurfaceMain(SurfaceInput fragment, inout Surface surface)
+{
+	// The sphere's texture runs around its Y axis, which the game turns to lie across the track.
+	float around = fragment.UV.x, height = cos(fragment.UV.y * Pi);
+	float side = abs(height);
+	vec3 color = params.Base.rgb;
+	float glow = 0.0;
+	// The pattern repeats six times around the belt; cell is about square at its middle.
+	vec2 cell = vec2(fract(around * 6.0) - 0.5, height * 0.95);
+	float mark = 0.0;
+	if (params.Pattern == 0)
+		mark = Inside(abs(cell.y * 0.0 + cell.x - 0.45 * abs(height) + 0.1) - 0.13) * step(side, 0.5);
+	else if (params.Pattern == 1)
+		mark = Inside(-Star(cell, 0.42));
+	else if (params.Pattern == 2)
+		mark = Inside(length(cell) - 0.3);
+	else if (params.Pattern == 3)
+		mark = Inside(abs(cell.x) - 0.25);
+	else if (params.Pattern == 4)
+		mark = step(0.0, sin(around * 12.0 * Pi)) == step(0.0, sin(height * 2.0 * Pi)) ? 1.0 : 0.0;
+	else
+		mark = Inside(abs(height - 0.22 * sin(around * 12.0 * Pi)) - 0.11);
+	color = mix(color, params.Mark.rgb, mark);
+	glow += mark;
+
+	float cap = Inside(0.66 - side), ring = Inside(abs(side - 0.66) - 0.035) + Inside(abs(side - 0.56) - 0.015);
+	color = mix(color, params.Cap.rgb, cap);
+	color = mix(color, params.Trim.rgb, clamp(ring, 0.0, 1.0));
+	color = mix(color, params.Base.rgb, Inside(0.95 - side));
+	surface.Albedo = color;
+	surface.Emissive += color * params.Glow * clamp(glow * (1.0 - cap) + ring, 0.0, 1.0);
+}
