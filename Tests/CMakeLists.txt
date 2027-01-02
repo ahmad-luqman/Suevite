@@ -522,6 +522,13 @@ foreach(skyrollPart Title CoralCoast PalmSlalom Cliffhanger SugarRush LollipopLa
 		COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_${skyrollFile}.json")
 	list(APPEND sueviteSkyrollTests SampleSkyroll${skyrollPart})
 endforeach()
+# All nine levels in one session, seven minutes of play, which takes an unoptimized or sanitized build too long.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+	add_test(NAME SampleSkyrollPlaythrough
+		COMMAND SueviteCLI --project "${PROJECT_SOURCE_DIR}/Samples/Skyroll" --no-save batch "${PROJECT_SOURCE_DIR}/Samples/Skyroll/test_playthrough.json")
+	list(APPEND sueviteSkyrollTests SampleSkyrollPlaythrough)
+	set_tests_properties(SampleSkyrollPlaythrough PROPERTIES COST 100)
+endif()
 foreach(skyrollTest IN LISTS sueviteSkyrollTests)
 	set_tests_properties(${skyrollTest} PROPERTIES ENVIRONMENT "SUEVITE_USER_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}/${skyrollTest}UserData")
 endforeach()

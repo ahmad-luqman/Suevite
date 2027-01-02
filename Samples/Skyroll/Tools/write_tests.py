@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes the gameplay tests, batches that `suevite batch` runs: test_game.json (the controls and the rules), test_title.json (the
-menus, the shop and the saved game), both through real input, and one per level that the bot plays (TestBot.lua).
+menus, the shop and the saved game), both through real input, one per level that the bot plays
+(TestBot.lua), and test_playthrough.json (the whole game in one session).
 
   python3 Tools/write_tests.py"""
 
@@ -152,7 +153,34 @@ def level(name):
 	batch.write(f"test_{name.name.lower()}.json")
 
 
+def playthrough(levels):
+	"""A whole game in one session: from a new one through the menus and all nine levels to the title with every star, and a ball bought
+	with what the bot collected."""
+	batch = Batch()
+	start(batch, "Title", "forget")
+	batch.lua("forget", "Storage.Clear() assert(Storage.Save())").add("forgotten", "play.stop").add("play", "play.start").step("title", 3).press("play-button", "Enter")
+	for number, made in enumerate(levels, 1):
+		name = made.name
+		batch.step(f"{name}-loads", 10).lua(f"{name}-open", f"assert(Scene.GetName() == '{name}', Scene.GetName())")
+		batch.lua(f"{name}-bot", "Bot = Bot or require('TestBot') Bot.Log = {} Bot.Start()")
+		for i in range(int((made.par + 6) / 5) + 1):
+			batch.add(f"{name}-play-{i + 1}", "play.step", frames=150, dt=1 / 30, assertNoErrors=True).lua(f"{name}-progress-{i + 1}", "return Bot.Progress()")
+		batch.check(f"{name}-finished", "Bot.Done and Bot.Done.Stars == 3", "Bot.Progress()")
+		batch.lua(f"{name}-saved", f"local save = require('Assets.Scripts.Lib.Save') assert(save.Stars() == {number * 3}, save.Stars())")
+		batch.press(f"{name}-next", "Enter")
+	text = "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local save = require('Assets.Scripts.Lib.Save') "
+	batch.step("the-title", 10).lua("every-star", text + "assert(Scene.GetName() == 'Title' and Text('StarCount') == '27/27', Scene.GetName())")
+	batch.lua("purse", text + "Purse = save.Get().Coins assert(Purse >= 450 and Text('Purse') == tostring(Purse), Purse)")
+	batch.press("to-levels", "Down").press("to-balls", "Down").press("balls", "Enter")
+	for i in range(3):
+		batch.press(f"down-{i + 1}", "Down")
+	batch.press("buy-the-neon", "Enter")
+	batch.lua("bought", text + "assert(save.Get().Skin == 'Neon' and save.Get().Coins == Purse - 450, save.Get().Skin .. ' ' .. save.Get().Coins)")
+	batch.write("test_playthrough.json")
+
+
 game()
 title()
+playthrough([make() for make in LEVELS])
 for make in LEVELS:
 	level(make())

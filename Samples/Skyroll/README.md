@@ -5,7 +5,12 @@ ball rolls by itself; steer it through the curves, jump the gaps, collect coins 
 sliding blocks and bumpers. A fall costs time: the ball returns to the last checkpoint. A level gives a star for finishing, one for
 four fifths of its coins and one for its time, and opens the next one. Coins buy other balls.
 
-Play: `build/bin/SueviteRuntime --project Samples/Skyroll`.
+Play: `build/bin/SueviteRuntime --project Samples/Skyroll`. To make a package for your desktop (an app, an executable or an
+AppImage), build a `Dist` configuration first (`scripts/build.sh Dist`):
+
+```bash
+build-dist/bin/suevite --project Samples/Skyroll project.export '{"output": "Dist/Skyroll", "package": true, "archive": true, "smokeTestFrames": 120}'
+```
 
 | | Keyboard | Gamepad | Mouse |
 |---|---|---|---|
@@ -43,7 +48,8 @@ uv run Tools/build_game.py            # tracks, materials and build_scene.json (
 python3 Tools/write_tests.py          # the gameplay tests
 ```
 
-Change the levels there, never in the scenes: the batch writes those anew. `Tools/prepare_music.py` encodes the music.
+Change the levels there, never in the scenes: the batch writes those anew. `Tools/prepare_music.py` encodes the music, and
+`Tools/make_icon.py` renders the icon from the title screen.
 
 ## The gameplay tests
 
@@ -53,3 +59,5 @@ Change the levels there, never in the scenes: the batch writes those anew. `Tool
   shop, the settings, coming back another day, the end of the last level and a damaged saved game.
 - `test_<level>.json` (`SampleSkyroll<Level>`) lets a bot (`TestBot.lua`) play each level. It answers in place of the player's input,
   so the ball keeps to the game's rules, and it must take all three stars without a fall, at 30 frames per second.
+- `test_playthrough.json` (`SampleSkyrollPlaythrough`, Release builds only) is the whole game in one session: from a new game
+  through the menus and all nine levels to every star, and a ball bought with the coins.

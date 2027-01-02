@@ -423,7 +423,7 @@ def main():
 	for level in levels:
 		print(f"{level.name}: {level.end:.0f} m, {sum(thing[0] == 'Coin' for thing in level.things)} coins")
 		write_level(level)
-	command("project.set", startScene="Assets/Scenes/Title.bscene")
+	command("project.set", startScene="Assets/Scenes/Title.bscene", icon="Assets/Textures/Icon.png")
 	(ROOT / "build_scene.json").write_text("[\n" + ",\n".join("\t" + json.dumps(request) for request in requests) + "\n]\n")
 
 
