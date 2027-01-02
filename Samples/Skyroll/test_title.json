@@ -141,5 +141,20 @@
 	{"id": "quit-again", "command": "play.stop", "params": {}},
 	{"id": "play-spoiled", "command": "play.start", "params": {}},
 	{"id": "title-spoiled", "command": "play.step", "params": {"frames": 3, "assertNoErrors": true}},
-	{"id": "begins-anew", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  assert(Text('Purse') == '0' and Seen('LevelLock2'), 'begins-anew: ' .. tostring(Text('Purse')))"}}
+	{"id": "begins-anew", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  assert(Text('Purse') == '0' and Seen('LevelLock2'), 'begins-anew: ' .. tostring(Text('Purse')))"}},
+	{"id": "spoil-half-a-level", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  local data = save.Get() data.Coins = 5 data.Levels = { CoralCoast = { Stars = 1 } } assert(save.Write())"}},
+	{"id": "quit-half-a-level", "command": "play.stop", "params": {}},
+	{"id": "play-half-a-level", "command": "play.start", "params": {}},
+	{"id": "title-half-a-level", "command": "play.step", "params": {"frames": 3, "assertNoErrors": true}},
+	{"id": "anew-after-half-a-level", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  assert(Text('Purse') == '0' and Seen('LevelLock2') and Text('SkinPrice1') == 'In use', 'anew-after-half-a-level: ' .. tostring(Text('Purse')))"}},
+	{"id": "spoil-no-level", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  local data = save.Get() data.Coins = 5 data.Levels = { CoralCoast = 3 } assert(save.Write())"}},
+	{"id": "quit-no-level", "command": "play.stop", "params": {}},
+	{"id": "play-no-level", "command": "play.start", "params": {}},
+	{"id": "title-no-level", "command": "play.step", "params": {"frames": 3, "assertNoErrors": true}},
+	{"id": "anew-after-no-level", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  assert(Text('Purse') == '0' and Seen('LevelLock2') and Text('SkinPrice1') == 'In use', 'anew-after-no-level: ' .. tostring(Text('Purse')))"}},
+	{"id": "spoil-stolen-ball", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  local data = save.Get() data.Coins = 5 data.Skin = 'Crown' assert(save.Write())"}},
+	{"id": "quit-stolen-ball", "command": "play.stop", "params": {}},
+	{"id": "play-stolen-ball", "command": "play.start", "params": {}},
+	{"id": "title-stolen-ball", "command": "play.step", "params": {"frames": 3, "assertNoErrors": true}},
+	{"id": "anew-after-stolen-ball", "command": "lua.exec", "params": {"code": "local function Text(name) return Scene.FindEntityByName(name):GetComponent('UIText').Text end local function Seen(name) return Scene.FindEntityByName(name):GetComponent('UIRect').Visible end local save = require('Assets.Scripts.Lib.Save')  assert(Text('Purse') == '0' and Seen('LevelLock2') and Text('SkinPrice1') == 'In use', 'anew-after-stolen-ball: ' .. tostring(Text('Purse')))"}}
 ]

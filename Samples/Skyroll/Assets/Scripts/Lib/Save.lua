@@ -9,9 +9,16 @@ local function Fresh()
 	return { Version = Version, Coins = 0, Skin = Skins[1].Name, Owned = { [Skins[1].Name] = true }, Levels = {}, Music = 0.7, Sound = 0.9 }
 end
 
+-- Checks all that the game reads, down to each level: one bad value would stop the title screen at every start.
 local function Valid(data)
-	return type(data) == "table" and data.Version == Version and type(data.Coins) == "number" and type(data.Owned) == "table" and type(data.Levels) == "table"
-		and type(data.Music) == "number" and type(data.Sound) == "number" and Save.FindSkin(data.Skin) ~= nil
+	if type(data) ~= "table" or data.Version ~= Version or type(data.Owned) ~= "table" or type(data.Levels) ~= "table" then return false end
+	for _, name in ipairs({ "Coins", "Music", "Sound" }) do
+		if type(data[name]) ~= "number" then return false end
+	end
+	for _, best in pairs(data.Levels) do
+		if type(best) ~= "table" or type(best.Stars) ~= "number" or type(best.Time) ~= "number" or type(best.Coins) ~= "number" then return false end
+	end
+	return Save.FindSkin(data.Skin) ~= nil and data.Owned[data.Skin] == true
 end
 
 function Save.FindSkin(name)
